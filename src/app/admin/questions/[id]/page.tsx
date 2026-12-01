@@ -6,7 +6,7 @@ import { buildPrompt, listModels, newOrder } from "@/server/models";
 import { imageSrc } from "@/server/storage";
 import { questionDetail } from "@/server/stats";
 import { getTaxonomy } from "@/server/taxonomy";
-import { manualModelAnswerAction, moveQuestionAction, reviewAction, runModelAction } from "../../../actions/admin";
+import { deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, reviewAction, runModelAction } from "../../../actions/admin";
 import { PageHeader, StatusBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import ZoomImage from "../../../ui/ZoomImage";
@@ -309,6 +309,22 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
             </ul>
           </section>
         )}
+
+        <details className={`${card} border-red-500/30`}>
+          <summary className="cursor-pointer p-4 text-sm text-red-600 dark:text-red-400">Delete this question</summary>
+          <ActionForm action={deleteQuestionAction} className="space-y-2 border-t border-line p-4">
+            <input type="hidden" name="question_id" value={q.id} />
+            <p className="text-sm text-muted">
+              Removes it for good, with its {q.checks.length} check{q.checks.length === 1 ? "" : "s"} and{" "}
+              {q.modelAnswers.length} model answer{q.modelAnswers.length === 1 ? "" : "s"}. The setter loses it from their
+              list and it stops counting toward their target. The image is kept. To take it out of the benchmark but let
+              the setter fix it, drop it instead.
+            </p>
+            <SubmitButton className={buttonDanger} pending="Deleting…" confirm={`Delete question ${q.code} for good? This can't be undone.`}>
+              Delete question
+            </SubmitButton>
+          </ActionForm>
+        </details>
       </div>
     </div>
   );

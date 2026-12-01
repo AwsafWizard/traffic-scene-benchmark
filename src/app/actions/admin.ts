@@ -7,7 +7,7 @@ import { actionUser, AuthError } from "@/server/auth";
 import { sql } from "@/server/db";
 import { deleteConnection, listRemoteModels, saveConnection } from "@/server/connections";
 import { deleteModel, recordManualAnswer, runModelApi, saveModel } from "@/server/models";
-import { reviewQuestion, type ReviewAction } from "@/server/questions";
+import { adminDeleteQuestion, reviewQuestion, type ReviewAction } from "@/server/questions";
 import {
   addAssignment,
   closeSprint,
@@ -374,6 +374,18 @@ export async function reviewAction(_prev: AdminState, form: FormData): Promise<A
     revalidatePath(`/admin/questions/${id}`);
     return { ok: "Saved." };
   });
+}
+
+export async function deleteQuestionAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  const result = await guarded(async () => {
+    const me = await admin();
+    const deleted = await adminDeleteQuestion(me.id, text(form, "question_id"));
+    if (!deleted.ok) return { error: deleted.error };
+    revalidatePath("/admin/questions");
+    return { ok: `Deleted ${deleted.code}.` };
+  });
+  if (result?.error) return result;
+  redirect("/admin/questions");
 }
 
 // Models -------------------------------------------------------------------------------------------

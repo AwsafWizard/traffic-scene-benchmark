@@ -194,6 +194,25 @@ export async function deleteQuestion(userId: string, questionId: string): Promis
   return { ok: true };
 }
 
+/**
+ * The admin removing a question for good, at any stage. Its checks, model answers
+ * and model-sample entry go with it; the image stays with its uploader. The audit
+ * log keeps a copy of what was deleted. Its code is never reused.
+ */
+export async function adminDeleteQuestion(adminId: string, questionId: string): Promise<Result & { code?: string }> {
+  return sql.begin(async (tx) => {
+    const [q] = await tx<{ code: string; status: string; author_id: string; sprint_id: number; subtype_id: number; image_id: string; prompt: string; options: Option[]; correct_option: string; checks: number; model_answers: number }[]>`
+      select q.code, q.status, q.author_id, q.sprint_id, q.subtype_id, q.image_id, q.prompt, q.options, q.correct_option,
+        (select count(*)::int from checks c where c.question_id = q.id) as checks,
+        (select count(*)::int from model_answers m where m.question_id = q.id) as model_answers
+      from questions q where q.id = ${questionId} for update`;
+    if (!q) return fail("Question not found.");
+    await tx`delete from questions where id = ${questionId}`;
+    await audit(adminId, "question.delete", questionId, q, tx);
+    return { ok: true, code: q.code };
+  });
+}
+
 /** A setter sending a returned or dropped question back to the admin after fixing it. */
 export async function resubmitQuestion(userId: string, questionId: string): Promise<Result> {
   const [q] = await sql`select 1 from questions where id = ${questionId} and author_id = ${userId} and status in ('returned', 'dropped')`;
