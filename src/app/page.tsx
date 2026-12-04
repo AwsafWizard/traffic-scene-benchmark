@@ -56,7 +56,11 @@ export default async function Home() {
 
       {!sprint && <Notice>No sprint is running right now. Your admin will start one.</Notice>}
 
-      {sprint?.status === "writing" && (
+      {sprint?.status === "writing" && user.grounder && (
+        <Notice>Writing is under way. Your checks will appear here once verification starts.</Notice>
+      )}
+
+      {sprint?.status === "writing" && !user.grounder && (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Your topics</h2>
           {topics.length === 0 ? (
@@ -108,11 +112,13 @@ export default async function Home() {
         </section>
       )}
 
-      <div className="flex gap-2">
-        <Link href="/questions" className={buttonSecondary}>
-          My questions
-        </Link>
-      </div>
+      {!user.grounder && (
+        <div className="flex gap-2">
+          <Link href="/questions" className={buttonSecondary}>
+            My questions
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

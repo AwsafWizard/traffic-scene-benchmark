@@ -156,7 +156,7 @@ export async function updateQuestion(
 
 /**
  * After the setter edits a question that was being checked or was flagged: the
- * same checkers answer it again from scratch, on new tasks (so a page still open
+ * topic's checkers answer it again from scratch, on new tasks (so a page still open
  * on the old version can't answer the new one). Earlier checker and model
  * answers were about the old wording, so they're removed here and returned for
  * the audit log. If verification is over, the admin reviews it instead.
@@ -172,10 +172,15 @@ async function restartChecking(tx: Tx, questionId: string, verifying: boolean) {
     await tx`update questions set status = 'flagged', resolution = 'resubmitted', updated_at = now() where id = ${questionId}`;
     return { again: false, removed };
   }
-  const [q] = await tx<{ options: Option[] }[]>`select options from questions where id = ${questionId}`;
+  const [q] = await tx<{ options: Option[]; assignment_id: number }[]>`select options, assignment_id from questions where id = ${questionId}`;
+  // A checker the admin has since swapped out of the topic hands over to whoever
+  // replaced them.
+  const slots = (await tx<{ checker_id: string }[]>`
+    select checker_id from checker_slots where assignment_id = ${q.assignment_id} order by slot`).map((s) => s.checker_id);
+  const spare = slots.filter((id) => !checks.some((c) => c.checker_id === id));
   const rows = checks.map((c) => ({
     question_id: questionId,
-    checker_id: c.checker_id,
+    checker_id: slots.includes(c.checker_id) ? c.checker_id : (spare.shift() ?? c.checker_id),
     // I roles go to whoever answers first, as before.
     role: c.role === "v" || c.role === "c" ? c.role : null,
     option_order: shuffled(q.options.map((o) => o.id)),

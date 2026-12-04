@@ -20,6 +20,8 @@ export interface SessionUser {
   username: string;
   display_name: string;
   role: Role;
+  /** An annotator who only checks. */
+  grounder: boolean;
 }
 
 const COOKIE = "dvqa_session";
@@ -49,7 +51,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   const [user] = await sql<SessionUser[]>`
-    select u.id, u.username, u.display_name, u.role
+    select u.id, u.username, u.display_name, u.role, u.grounder
     from sessions s join users u on u.id = s.user_id
     where s.id = ${hashToken(token)} and s.expires_at > now() and u.active`;
   return user ?? null;

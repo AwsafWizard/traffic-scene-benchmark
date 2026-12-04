@@ -387,6 +387,40 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });
 
+  it("adds a grounder during verification, who takes over a checker's unanswered checks", async () => {
+    const created = await m.users.createAnnotator(ids.admin, "gil", "Gil", true);
+    expect(created.ok).toBe(true);
+    const [gil] = await m.sql<{ id: string; grounder: boolean }[]>`select id, grounder from users where username = 'gil'`;
+    expect(gil.grounder).toBe(true);
+
+    // Grounders are never given a topic.
+    const [st] = await m.sql<{ category_id: number }[]>`select category_id from subtypes where id = ${subtype["1.1"]}`;
+    const refused = await m.sprints.addAssignment(ids.admin, sprintId, {
+      annotatorId: gil.id, categoryId: st.category_id, subtypeId: subtype["1.1"], target: 1,
+    });
+    expect(refused.ok).toBe(false);
+
+    const [open] = await checkFor("dan1");
+    const danTopic = (await m.sprints.sprintAssignments(sprintId)).find((a) => a.annotator_id === ids.dan)!;
+    const slot = danTopic.checkers.find((c) => c.id === open.checker_id)!.slot;
+    const answeredBefore = await m.sql<{ id: string }[]>`
+      select c.id from checks c join questions q on q.id = c.question_id
+      where q.assignment_id = ${danTopic.id} and c.checker_id = ${open.checker_id} and c.blind_choice is not null`;
+
+    expect(await m.sprints.setCheckerSlot(ids.admin, danTopic.id, slot, gil.id)).toEqual({ ok: true });
+    const [moved] = await m.sql<{ checker_id: string }[]>`select checker_id from checks where id = ${open.id}`;
+    expect(moved.checker_id).toBe(gil.id);
+    expect((await m.checks.myQueue(gil.id)).todo.some((t) => t.check_id === open.id)).toBe(true);
+    expect((await m.checks.myQueue(open.checker_id)).todo.some((t) => t.check_id === open.id)).toBe(false);
+    // What the old checker already answered stays theirs.
+    for (const c of answeredBefore) {
+      const [row] = await m.sql<{ checker_id: string }[]>`select checker_id from checks where id = ${c.id}`;
+      expect(row.checker_id).toBe(open.checker_id);
+    }
+    // The topic's writer still can't be swapped in.
+    expect((await m.sprints.setCheckerSlot(ids.admin, danTopic.id, slot, ids.dan)).ok).toBe(false);
+  });
+
   it("closes the sprint and stops further checking", async () => {
     expect(await m.sprints.closeSprint(ids.admin, sprintId)).toEqual({ ok: true });
     const [a] = await checkFor("dan1");

@@ -38,6 +38,7 @@ import {
   renameAnnotator,
   resetAnnotatorPassword,
   setAnnotatorActive,
+  setAnnotatorGrounder,
 } from "@/server/users";
 
 export type AdminState = { error?: string; ok?: string; secret?: { username: string; password: string } } | undefined;
@@ -65,7 +66,7 @@ async function guarded(run: () => Promise<AdminState>): Promise<AdminState> {
 export async function createAnnotatorAction(_prev: AdminState, form: FormData): Promise<AdminState> {
   return guarded(async () => {
     const me = await admin();
-    const result = await createAnnotator(me.id, text(form, "username"), text(form, "display_name"));
+    const result = await createAnnotator(me.id, text(form, "username"), text(form, "display_name"), flag(form, "grounder"));
     if (!result.ok) return { error: result.error };
     revalidatePath("/admin/annotators");
     return { ok: "Account created.", secret: { username: result.username, password: result.password } };
@@ -85,6 +86,17 @@ export async function setActiveAction(form: FormData): Promise<void> {
   const me = await admin();
   await setAnnotatorActive(me.id, text(form, "user_id"), flag(form, "active"));
   revalidatePath("/admin/annotators");
+}
+
+export async function setGrounderAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const grounder = flag(form, "grounder");
+    const error = await setAnnotatorGrounder(me.id, text(form, "user_id"), grounder);
+    if (error) return { error };
+    revalidatePath("/admin/annotators");
+    return { ok: grounder ? "Now a grounder: they only check." : "Now a writer: they can be given topics." };
+  });
 }
 
 export async function renameAnnotatorAction(_prev: AdminState, form: FormData): Promise<AdminState> {

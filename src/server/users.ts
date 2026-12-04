@@ -18,20 +18,22 @@ export interface Annotator {
   username: string;
   display_name: string;
   active: boolean;
+  /** Only checks: never given a topic to write in. */
+  grounder: boolean;
   last_login_at: Date | null;
   created_at: Date;
 }
 
 export async function listAnnotators({ activeOnly = false } = {}): Promise<Annotator[]> {
   return sql<Annotator[]>`
-    select id, number, username, display_name, active, last_login_at, created_at from users
+    select id, number, username, display_name, active, grounder, last_login_at, created_at from users
     where role = 'annotator' and ${activeOnly ? sql`active` : sql`true`}
     order by active desc, display_name`;
 }
 
 export async function getAnnotator(id: string): Promise<Annotator | null> {
   const [row] = await sql<Annotator[]>`
-    select id, number, username, display_name, active, last_login_at, created_at from users
+    select id, number, username, display_name, active, grounder, last_login_at, created_at from users
     where id = ${id} and role = 'annotator'`;
   return row ?? null;
 }
@@ -41,6 +43,7 @@ export async function createAnnotator(
   adminId: string,
   usernameInput: string,
   displayName: string,
+  grounder = false,
 ): Promise<{ ok: true; username: string; password: string } | { ok: false; error: string }> {
   const username = normalizeUsername(usernameInput);
   const name = displayName.trim();
@@ -53,9 +56,9 @@ export async function createAnnotator(
 
   const password = generatePassword();
   const [row] = await sql<{ id: string }[]>`
-    insert into users (username, display_name, role, password_hash)
-    values (${username}, ${name}, 'annotator', ${await hashPassword(password)}) returning id`;
-  await audit(adminId, "user.create", row.id, { username });
+    insert into users (username, display_name, role, password_hash, grounder)
+    values (${username}, ${name}, 'annotator', ${await hashPassword(password)}, ${grounder}) returning id`;
+  await audit(adminId, "user.create", row.id, { username, grounder });
   return { ok: true, username, password };
 }
 
@@ -74,6 +77,22 @@ export async function setAnnotatorActive(adminId: string, userId: string, active
   await sql`update users set active = ${active} where id = ${userId} and role = 'annotator'`;
   if (!active) await endAllSessions(userId);
   await audit(adminId, active ? "user.restore" : "user.revoke", userId);
+}
+
+/**
+ * Makes someone a grounder (checks only) or a writer again. Someone with a topic
+ * in a sprint that isn't closed yet can't become a grounder until it's removed.
+ */
+export async function setAnnotatorGrounder(adminId: string, userId: string, grounder: boolean): Promise<string | null> {
+  if (grounder) {
+    const [topic] = await sql`
+      select 1 from assignments a join sprints s on s.id = a.sprint_id
+      where a.annotator_id = ${userId} and s.status <> 'closed'`;
+    if (topic) return "They have a topic in a sprint that isn't closed. Remove it first, or wait until the sprint closes.";
+  }
+  await sql`update users set grounder = ${grounder} where id = ${userId} and role = 'annotator'`;
+  await audit(adminId, grounder ? "user.make_grounder" : "user.make_writer", userId);
+  return null;
 }
 
 export async function renameAnnotator(adminId: string, userId: string, displayName: string): Promise<string | null> {

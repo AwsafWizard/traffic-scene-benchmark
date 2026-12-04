@@ -34,6 +34,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const totalWritten = assignments.reduce((sum, a) => sum + a.written, 0);
   const editableTopics = sprint.status === "setup" || sprint.status === "writing";
   const drawn = assignments.some((a) => a.checkers.length > 0);
+  const swappable = sprint.status === "writing" || sprint.status === "verifying";
+  const writers = annotators.filter((p) => !p.grounder);
   const op = (name: string) => <input type="hidden" name="op" value={name} />;
   const hidden = <input type="hidden" name="sprint_id" value={id} />;
 
@@ -93,6 +95,10 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           <>
             <h2 className="font-medium">3. Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
             <Progress value={counts.checks_done} max={counts.checks_total} />
+            <p className="text-sm text-muted">
+              To bring in a new grounder, create their account on the <Link href="/admin/annotators" className="underline">Annotators</Link> page,
+              then swap them in as a topic&apos;s checker below. The checks the old checker hasn&apos;t answered yet move to them.
+            </p>
             <div className="flex flex-wrap gap-2">
               <ActionForm action={sprintOpAction}>
                 {hidden}{op("sample")}
@@ -166,7 +172,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                   <td className={`${td} text-right`}>{a.accepted}</td>
                   <td className={`${td} text-right`}>{a.flagged}</td>
                   <td className={td}>
-                    {sprint.status === "writing" && a.checkers.length > 0 ? (
+                    {swappable && a.checkers.length > 0 ? (
                       <div className="space-y-1">
                         {[1, 2].map((slot) => (
                           <ActionForm key={slot} action={sprintOpAction} className="flex items-center gap-1">
@@ -175,10 +181,16 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                             <input type="hidden" name="slot" value={slot} />
                             <select name="checker_id" defaultValue={a.checkers.find((c) => c.slot === slot)?.id} className="rounded border border-line bg-background px-1 py-0.5 text-xs">
                               {annotators.filter((p) => p.id !== a.annotator_id).map((p) => (
-                                <option key={p.id} value={p.id}>{p.display_name}</option>
+                                <option key={p.id} value={p.id}>{p.display_name}{p.grounder ? " (grounder)" : ""}</option>
                               ))}
                             </select>
-                            <SubmitButton className="text-xs text-accent" pending="…">Swap</SubmitButton>
+                            <SubmitButton
+                              className="text-xs text-accent"
+                              pending="…"
+                              confirm={sprint.status === "verifying" ? "Swap this checker? The checks they haven't answered yet on this topic move to the new person." : undefined}
+                            >
+                              Swap
+                            </SubmitButton>
                           </ActionForm>
                         ))}
                       </div>
@@ -202,7 +214,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         </div>
 
         {editableTopics && (
-          annotators.length === 0 ? (
+          writers.length === 0 ? (
             <Notice>Create annotator accounts first, on the <Link href="/admin/annotators" className="underline">Annotators</Link> page.</Notice>
           ) : (
             <ActionForm action={addAssignmentAction} className={`${card} grid gap-3 p-5 sm:grid-cols-[1fr_2fr_7rem_auto] sm:items-end`}>
@@ -210,7 +222,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               <div>
                 <label className={label} htmlFor="annotator_id">Annotator</label>
                 <select id="annotator_id" name="annotator_id" className={select} required>
-                  {annotators.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                  {writers.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
                 </select>
               </div>
               <div>

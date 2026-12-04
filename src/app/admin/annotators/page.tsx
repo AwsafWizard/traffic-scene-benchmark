@@ -36,6 +36,16 @@ export default async function AnnotatorsPage({ searchParams }: PageProps<"/admin
           </div>
           <SubmitButton pending="Creating…">Create account</SubmitButton>
         </div>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" name="grounder" className="mt-0.5" />
+          <span>
+            Grounder only
+            <span className="block text-xs text-muted">
+              Checks questions but is never given a topic to write. You can add one at any stage, even during verification,
+              and swap them in as a topic&apos;s checker on the sprint page.
+            </span>
+          </span>
+        </label>
         <p className="mt-2 text-xs text-muted">The app generates the password and shows it to you once.</p>
       </ActionForm>
 
@@ -65,7 +75,7 @@ export default async function AnnotatorsPage({ searchParams }: PageProps<"/admin
                   <Link href={`/admin/annotators/${r.id}?sprint=${value}`} className="font-medium hover:underline">
                     {r.display_name}
                   </Link>
-                  <span className="ml-2 text-xs text-muted">@{r.username}{!r.active && " · revoked"}</span>
+                  <span className="ml-2 text-xs text-muted">@{r.username}{r.grounder && " · grounder"}{!r.active && " · revoked"}</span>
                 </td>
                 <td className={`${td} text-right tabular-nums`}>{r.written}</td>
                 <td className={`${td} text-right tabular-nums`}>{r.accepted}</td>

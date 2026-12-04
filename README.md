@@ -16,6 +16,7 @@ It runs as one Next.js app on Vercel, with Postgres on Supabase and images on Cl
 | --- | --- |
 | **Admin** (one fixed account) | Creates and revokes annotator accounts and resets their passwords; edits the taxonomy and scene tags; runs sprints; settles flagged questions; runs the model check; sees all statistics; exports. |
 | **Annotator** | Signs in with the username and password the admin issued. Writes questions on assigned topics; checks other people's questions during verification. |
+| **Grounder** (an annotator who only checks) | Never given a topic, and doesn't see the Write page. Drawn as a checker like anyone else. Tick *Grounder only* when creating the account, or switch an existing annotator on their page. |
 
 There is no sign-up and annotators can't change their own password. A new password is shown to the admin once, with a copy button, and stored only as a hash.
 
@@ -23,7 +24,7 @@ There is no sign-up and annotators can't change their own password. A new passwo
 
 1. **Set up** — the admin assigns each annotator a whole type or specific subtypes, with a target count.
 2. **Write** — annotators upload images (tagged with view, time of day, weather, density, location) and write questions with 2–5 options and the correct one marked.
-3. **Start verification** — the admin draws two checkers per topic (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks.
+3. **Start verification** — the admin draws two checkers per topic (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks. Checkers can still be swapped during verification, for example to bring in a grounder added late: the checks the old checker hadn't answered move to the new one, and what they'd already answered stays theirs.
 4. **Check** — every checker answers **blind** first. What happens next depends on the subtype's verifiability:
 
    | | Checkers | After the blind answer | Accepted when |
@@ -36,7 +37,7 @@ There is no sign-up and annotators can't change their own password. A new passwo
 5. **Model check** — the admin draws a sample (10% by default, at least one per subtype) and gets model answers by API or records them by hand (see [Models](#models)).
 6. **Review and close** — the admin accepts, fixes, sends back or drops flagged questions (a drop needs a reason, which the setter sees), closes the sprint and exports.
 
-Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the same checkers answer it again on fresh tasks. After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
+Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the topic's checkers answer it again on fresh tasks (if one was swapped out, their replacement does). After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
 
 ### Question codes
 

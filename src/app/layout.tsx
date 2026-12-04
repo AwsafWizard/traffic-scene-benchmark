@@ -20,6 +20,9 @@ const ANNOTATOR_NAV = [
   { href: "/check", label: "Check" },
 ];
 
+// Grounders only check, so they have nothing to write.
+const GROUNDER_NAV = ANNOTATOR_NAV.filter((item) => item.href !== "/write" && item.href !== "/questions");
+
 const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/sprints", label: "Sprints" },
@@ -31,7 +34,7 @@ const ADMIN_NAV = [
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const user = await getSessionUser();
-  const nav = !user ? [] : user.role === "admin" ? ADMIN_NAV : ANNOTATOR_NAV;
+  const nav = !user ? [] : user.role === "admin" ? ADMIN_NAV : user.grounder ? GROUNDER_NAV : ANNOTATOR_NAV;
 
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>

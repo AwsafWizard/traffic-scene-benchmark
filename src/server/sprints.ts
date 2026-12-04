@@ -125,8 +125,10 @@ export async function addAssignment(
     return fail("Topics can only be assigned while the sprint is being set up or written.");
   }
   if (!Number.isInteger(input.target) || input.target < 1 || input.target > 10000) return fail("Target is a whole number from 1.");
-  const [annotator] = await sql`select 1 from users where id = ${input.annotatorId} and role = 'annotator' and active`;
+  const [annotator] = await sql<{ grounder: boolean }[]>`
+    select grounder from users where id = ${input.annotatorId} and role = 'annotator' and active`;
   if (!annotator) return fail("Pick an active annotator.");
+  if (annotator.grounder) return fail("That person is a grounder: they only check, so they can't be given a topic.");
   const [category] = await sql`select 1 from categories where id = ${input.categoryId}`;
   if (!category) return fail("Pick a type.");
   if (input.subtypeId) {
@@ -229,12 +231,22 @@ export async function drawSprintCheckers(adminId: string, sprintId: number): Pro
   return { ok: true };
 }
 
-/** The admin swapping a drawn checker by hand. The same eligibility rule applies. */
+/**
+ * The admin swapping a topic's checker by hand. The same eligibility rule applies.
+ *
+ * During verification the swap also hands over work: every check the old checker
+ * hasn't answered yet on this topic's questions moves to the new one. Checks
+ * they've already answered stay theirs.
+ */
 export async function setCheckerSlot(adminId: string, assignmentId: number, slot: number, checkerId: string): Promise<Result> {
   const [a] = await sql<{ sprint_id: number; status: SprintStatus }[]>`
     select a.sprint_id, s.status from assignments a join sprints s on s.id = a.sprint_id where a.id = ${assignmentId}`;
-  if (!a || a.status !== "writing") return fail("Checkers can only be changed before verification starts.");
+  if (!a || (a.status !== "writing" && a.status !== "verifying")) {
+    return fail("Checkers can only be changed while the sprint is being written or verified.");
+  }
   if (slot !== 1 && slot !== 2) return fail("Bad slot.");
+  const [person] = await sql`select 1 from users where id = ${checkerId} and role = 'annotator' and active`;
+  if (!person) return fail("Pick an active annotator.");
   const { facts, topics } = await sprintTopics(a.sprint_id);
   const topic = topics.find((t) => t.assignmentId === assignmentId)!;
   const conflicts = facts.filter(
@@ -243,10 +255,35 @@ export async function setCheckerSlot(adminId: string, assignmentId: number, slot
   if (conflicts.length) return fail("That person writes in this topic (or one that overlaps it), so they can't check it.");
   const [other] = await sql`select 1 from checker_slots where assignment_id = ${assignmentId} and slot <> ${slot} and checker_id = ${checkerId}`;
   if (other) return fail("That person is already this topic's other checker.");
-  await sql`insert into checker_slots (assignment_id, slot, checker_id) values (${assignmentId}, ${slot}, ${checkerId})
-            on conflict (assignment_id, slot) do update set checker_id = excluded.checker_id`;
-  await audit(adminId, "assignment.set_checker", assignmentId, { slot, checkerId });
-  return { ok: true };
+
+  if (a.status === "writing") {
+    await sql`insert into checker_slots (assignment_id, slot, checker_id) values (${assignmentId}, ${slot}, ${checkerId})
+              on conflict (assignment_id, slot) do update set checker_id = excluded.checker_id`;
+    await audit(adminId, "assignment.set_checker", assignmentId, { slot, checkerId });
+    return { ok: true };
+  }
+
+  return sql.begin(async (tx) => {
+    const [current] = await tx<{ checker_id: string }[]>`
+      select checker_id from checker_slots where assignment_id = ${assignmentId} and slot = ${slot} for update`;
+    if (!current) return fail("This topic had no checkers when verification started.");
+    if (current.checker_id === checkerId) return { ok: true } as Result;
+    const open = await tx<{ id: string; question_id: string }[]>`
+      select c.id, c.question_id from checks c join questions q on q.id = c.question_id
+      where q.assignment_id = ${assignmentId} and c.checker_id = ${current.checker_id} and c.blind_choice is null
+      for update of c`;
+    // Someone can check a question only once: an earlier swap may have left the
+    // new person with an answered check on one of these questions.
+    const [clash] = await tx`
+      select 1 from checks where checker_id = ${checkerId}
+        and question_id = any(${open.map((c) => c.question_id)}::uuid[])`;
+    if (clash) return fail("That person has already checked some of this topic's questions, so they can't take over these.");
+
+    await tx`update checker_slots set checker_id = ${checkerId} where assignment_id = ${assignmentId} and slot = ${slot}`;
+    await tx`update checks set checker_id = ${checkerId}, opened_at = null where id = any(${open.map((c) => c.id)}::uuid[])`;
+    await audit(adminId, "assignment.set_checker", assignmentId, { slot, checkerId, from: current.checker_id, moved: open.length }, tx);
+    return { ok: true } as Result;
+  });
 }
 
 /**

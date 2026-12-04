@@ -4,7 +4,7 @@ import { requireAdmin } from "@/server/auth";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { annotatorDetail, annotatorTable } from "@/server/stats";
 import { getAnnotator } from "@/server/users";
-import { renameAnnotatorAction, resetPasswordAction, setActiveAction } from "../../../actions/admin";
+import { renameAnnotatorAction, resetPasswordAction, setActiveAction, setGrounderAction } from "../../../actions/admin";
 import { PageHeader, pct, Stat, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, input, td, th } from "../../../ui/styles";
@@ -39,7 +39,7 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
       <SettingsTabs />
       <PageHeader
         title={person.display_name}
-        sub={<>{person.number !== null && <>Setter {String(person.number).padStart(2, "0")} · </>}@{person.username} · {person.active ? "active" : "revoked"} · last sign-in {person.last_login_at ? person.last_login_at.toLocaleString() : "never"}</>}
+        sub={<>{person.number !== null && <>Setter {String(person.number).padStart(2, "0")} · </>}@{person.username}{person.grounder && " · grounder"} · {person.active ? "active" : "revoked"} · last sign-in {person.last_login_at ? person.last_login_at.toLocaleString() : "never"}</>}
         actions={<ScopePicker path={`/admin/annotators/${id}`} sprints={sprints} value={value} />}
       />
 
@@ -133,6 +133,16 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
           <input type="hidden" name="user_id" value={id} />
           <input name="display_name" defaultValue={person.display_name} className={`${input} max-w-xs`} aria-label="Display name" />
           <SubmitButton className={buttonSecondary}>Rename</SubmitButton>
+        </ActionForm>
+        <ActionForm action={setGrounderAction} className="flex flex-wrap items-center gap-3">
+          <input type="hidden" name="user_id" value={id} />
+          <input type="hidden" name="grounder" value={person.grounder ? "false" : "true"} />
+          <span className="text-sm text-muted">
+            {person.grounder ? "Grounder: only checks, never given a topic." : "Writes and checks."}
+          </span>
+          <SubmitButton className={buttonSecondary} pending="Saving…">
+            {person.grounder ? "Let them write too" : "Make grounder only"}
+          </SubmitButton>
         </ActionForm>
         <ActionForm action={resetPasswordAction}>
           <input type="hidden" name="user_id" value={id} />
