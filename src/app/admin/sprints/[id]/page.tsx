@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/server/auth";
 import { sql } from "@/server/db";
-import { getSprint, sprintAssignments } from "@/server/sprints";
+import { getSprint, sprintAssignments, sprintGrounders } from "@/server/sprints";
 import { getTaxonomy } from "@/server/taxonomy";
 import { listAnnotators } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
@@ -17,10 +17,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const sprint = Number.isInteger(id) ? await getSprint(id) : null;
   if (!sprint) notFound();
 
-  const [assignments, annotators, taxonomy] = await Promise.all([
+  const [assignments, annotators, taxonomy, grounders] = await Promise.all([
     sprintAssignments(id),
     listAnnotators({ activeOnly: true }),
     getTaxonomy({ activeOnly: true }),
+    sprintGrounders(id),
   ]);
   const [counts] = await sql<{ written: number; checks_total: number; checks_done: number; sample: number }[]>`
     select
@@ -36,7 +37,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const editableTopics = sprint.status === "setup" || sprint.status === "writing";
   const drawn = assignments.some((a) => a.checkers.length > 0);
   const swappable = sprint.status === "writing" || sprint.status === "verifying";
-  const writers = annotators.filter((p) => !p.grounder);
+  const grounderIds = new Set(grounders.map((g) => g.id));
+  const writerIds = new Set(assignments.map((a) => a.annotator_id));
+  // Anyone but this sprint's grounders can be given a topic here.
+  const assignable = annotators.filter((p) => !grounderIds.has(p.id));
+  const addableGrounders = annotators.filter((p) => !writerIds.has(p.id) && !grounderIds.has(p.id));
   const op = (name: string) => <input type="hidden" name="op" value={name} />;
   const hidden = <input type="hidden" name="sprint_id" value={id} />;
 
@@ -97,8 +102,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <h2 className="font-medium">3. Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
             <Progress value={counts.checks_done} max={counts.checks_total} />
             <p className="text-sm text-muted">
-              To bring in a new grounder, create their account on the <Link href="/admin/annotators" className="underline">Annotators</Link> page,
-              then swap them in as a topic&apos;s checker below. The checks the old checker hasn&apos;t answered yet move to them.
+              To bring in someone new, add them under Grounders below, then swap them in as a topic&apos;s checker. The checks the old
+              checker hasn&apos;t answered yet move to them.
             </p>
             <div className="flex flex-wrap gap-2">
               <ActionForm action={sprintOpAction}>
@@ -182,7 +187,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                             <input type="hidden" name="slot" value={slot} />
                             <select name="checker_id" defaultValue={a.checkers.find((c) => c.slot === slot)?.id} className="rounded border border-line bg-background px-1 py-0.5 text-xs">
                               {annotators.filter((p) => p.id !== a.annotator_id).map((p) => (
-                                <option key={p.id} value={p.id}>{p.display_name}{p.grounder ? " (grounder)" : ""}</option>
+                                <option key={p.id} value={p.id}>{p.display_name}{grounderIds.has(p.id) ? " (grounder)" : ""}</option>
                               ))}
                             </select>
                             <SubmitButton
@@ -215,7 +220,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         </div>
 
         {editableTopics && (
-          writers.length === 0 ? (
+          assignable.length === 0 ? (
             <Notice>Create annotator accounts first, on the <Link href="/admin/annotators" className="underline">Annotators</Link> page.</Notice>
           ) : (
             <ActionForm action={addAssignmentAction} className={`${card} grid gap-3 p-5 sm:grid-cols-[1fr_2fr_7rem_auto] sm:items-end`}>
@@ -223,7 +228,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               <div>
                 <label className={label} htmlFor="annotator_id">Annotator</label>
                 <select id="annotator_id" name="annotator_id" className={select} required>
-                  {writers.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                  {assignable.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
                 </select>
               </div>
               <div>
@@ -244,6 +249,46 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               <SubmitButton pending="Adding…">Assign</SubmitButton>
             </ActionForm>
           )
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="font-medium">Grounders</h2>
+          <p className="text-sm text-muted">
+            People who only check in this sprint. They can&apos;t be given a topic here and don&apos;t see the Write page while this
+            sprint is live. Add one at any stage, even during verification, then swap them in as a topic&apos;s checker above.
+          </p>
+        </div>
+        <div className={`${card} divide-y divide-line`}>
+          {grounders.length === 0 && <p className="p-4 text-sm text-muted">No grounders in this sprint.</p>}
+          {grounders.map((g) => (
+            <div key={g.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
+              <Link href={`/admin/annotators/${g.id}?sprint=${id}`} className="font-medium hover:underline">{g.display_name}</Link>
+              <span className="text-xs text-muted">
+                {g.slots === 0 ? "not checking a topic yet" : `checker on ${g.slots} topic${g.slots === 1 ? "" : "s"}`}
+              </span>
+              {sprint.status !== "closed" && (
+                <ActionForm action={sprintOpAction} className="ml-auto">
+                  {hidden}{op("remove_grounder")}
+                  <input type="hidden" name="user_id" value={g.id} />
+                  <SubmitButton className="text-xs text-red-600" pending="…">Remove</SubmitButton>
+                </ActionForm>
+              )}
+            </div>
+          ))}
+        </div>
+        {sprint.status !== "closed" && addableGrounders.length > 0 && (
+          <ActionForm action={sprintOpAction} className={`${card} flex flex-wrap items-end gap-3 p-5`}>
+            {hidden}{op("add_grounder")}
+            <div className="min-w-48 flex-1">
+              <label className={label} htmlFor="grounder_id">Annotator</label>
+              <select id="grounder_id" name="user_id" className={select} required>
+                {addableGrounders.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+              </select>
+            </div>
+            <SubmitButton pending="Adding…">Add as grounder</SubmitButton>
+          </ActionForm>
         )}
       </section>
 

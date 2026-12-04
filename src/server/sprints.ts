@@ -126,10 +126,11 @@ export async function addAssignment(
     return fail("Topics can only be assigned while the sprint is being set up or written.");
   }
   if (!Number.isInteger(input.target) || input.target < 1 || input.target > 10000) return fail("Target is a whole number from 1.");
-  const [annotator] = await sql<{ grounder: boolean }[]>`
-    select grounder from users where id = ${input.annotatorId} and role = 'annotator' and active`;
+  const [annotator] = await sql`select 1 from users where id = ${input.annotatorId} and role = 'annotator' and active`;
   if (!annotator) return fail("Pick an active annotator.");
-  if (annotator.grounder) return fail("That person is a grounder: they only check, so they can't be given a topic.");
+  if (await isGrounder(sprintId, input.annotatorId)) {
+    return fail("That person is a grounder in this sprint: they only check, so they can't be given a topic here.");
+  }
   const [category] = await sql`select 1 from categories where id = ${input.categoryId}`;
   if (!category) return fail("Pick a type.");
   if (input.subtypeId) {
@@ -172,6 +173,69 @@ export async function startWriting(adminId: string, sprintId: number): Promise<R
   if (n === 0) return fail("Assign at least one topic first.");
   await sql`update sprints set status = 'writing', writing_started_at = now() where id = ${sprintId}`;
   await audit(adminId, "sprint.start_writing", sprintId);
+  return { ok: true };
+}
+
+// Grounders ----------------------------------------------------------------------
+
+/**
+ * A grounder only checks in the sprint they were added to: they can't be given a
+ * topic there, and don't see the Write page while it's live. The same person can
+ * write in another sprint. Like every active annotator, they can be drawn or
+ * swapped in as a checker.
+ */
+export interface SprintGrounder {
+  id: string;
+  display_name: string;
+  /** Topics they're a checker on in this sprint. */
+  slots: number;
+}
+
+export async function sprintGrounders(sprintId: number): Promise<SprintGrounder[]> {
+  return sql<SprintGrounder[]>`
+    select u.id, u.display_name,
+      (select count(*)::int from checker_slots cs join assignments a on a.id = cs.assignment_id
+        where a.sprint_id = ${sprintId} and cs.checker_id = u.id) as slots
+    from sprint_grounders g join users u on u.id = g.user_id
+    where g.sprint_id = ${sprintId} order by u.display_name`;
+}
+
+export async function isGrounder(sprintId: number, userId: string): Promise<boolean> {
+  const [row] = await sql`select 1 from sprint_grounders where sprint_id = ${sprintId} and user_id = ${userId}`;
+  return Boolean(row);
+}
+
+/** Whether this person is only checking in the live sprint, so has nothing to write. */
+export async function groundingInLiveSprint(userId: string): Promise<boolean> {
+  const [row] = await sql`
+    select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
+    where g.user_id = ${userId} and s.status in ('writing', 'verifying')`;
+  return Boolean(row);
+}
+
+export async function addSprintGrounder(adminId: string, sprintId: number, userId: string): Promise<Result> {
+  const sprint = await getSprint(sprintId);
+  if (!sprint || sprint.status === "closed") return fail("Grounders can only be added before the sprint closes.");
+  const [person] = await sql`select 1 from users where id = ${userId} and role = 'annotator' and active`;
+  if (!person) return fail("Pick an active annotator.");
+  const [topic] = await sql`select 1 from assignments where sprint_id = ${sprintId} and annotator_id = ${userId}`;
+  if (topic) return fail("That person has a topic in this sprint. Remove it first to make them a grounder here.");
+  await sql`insert into sprint_grounders (sprint_id, user_id) values (${sprintId}, ${userId}) on conflict do nothing`;
+  await audit(adminId, "sprint.add_grounder", sprintId, { userId });
+  return { ok: true };
+}
+
+export async function removeSprintGrounder(adminId: string, sprintId: number, userId: string): Promise<Result> {
+  const [slot] = await sql`
+    select 1 from checker_slots cs join assignments a on a.id = cs.assignment_id
+    where a.sprint_id = ${sprintId} and cs.checker_id = ${userId}`;
+  if (slot) return fail("They're a checker on a topic in this sprint. Swap them out first.");
+  const [check] = await sql`
+    select 1 from checks c join questions q on q.id = c.question_id
+    where q.sprint_id = ${sprintId} and c.checker_id = ${userId}`;
+  if (check) return fail("They've already been given checks in this sprint, so they stay.");
+  await sql`delete from sprint_grounders where sprint_id = ${sprintId} and user_id = ${userId}`;
+  await audit(adminId, "sprint.remove_grounder", sprintId, { userId });
   return { ok: true };
 }
 

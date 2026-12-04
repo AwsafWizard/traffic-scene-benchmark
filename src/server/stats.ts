@@ -193,7 +193,6 @@ export interface AnnotatorRow {
   display_name: string;
   username: string;
   active: boolean;
-  grounder: boolean;
   written: number;
   accepted: number;
   flagged: number;
@@ -207,7 +206,7 @@ export interface AnnotatorRow {
 export async function annotatorTable(sprintId: number | null): Promise<AnnotatorRow[]> {
   const where = scope(sprintId);
   return sql<AnnotatorRow[]>`
-    select u.id, u.number, u.display_name, u.username, u.active, u.grounder,
+    select u.id, u.number, u.display_name, u.username, u.active,
       coalesce(w.written, 0)::int as written, coalesce(w.accepted, 0)::int as accepted, coalesce(w.flagged, 0)::int as flagged,
       coalesce(k.total, 0)::int as checks_total, coalesce(k.done, 0)::int as checks_done,
       coalesce(k.blind, 0)::int as blind_answers, coalesce(k.matches, 0)::int as blind_matches, k.avg_seconds

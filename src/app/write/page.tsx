@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAnnotator } from "@/server/auth";
 import { listMyImages, myTopics } from "@/server/questions";
+import { groundingInLiveSprint } from "@/server/sprints";
 import { imageSrc } from "@/server/storage";
 import { getTagGroups } from "@/server/taxonomy";
 import { hfConfigured } from "@/server/hf";
@@ -11,7 +12,7 @@ import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
 
 export default async function WritePage({ searchParams }: PageProps<"/write">) {
   const user = await requireAnnotator();
-  if (user.grounder) redirect("/");
+  if (await groundingInLiveSprint(user.id)) redirect("/");
   const { topic } = await searchParams;
   const { sprint, topics: all } = await myTopics(user.id);
   // A topic whose subtypes were all hidden or deleted has nothing left to write in.

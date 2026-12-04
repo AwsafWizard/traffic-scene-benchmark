@@ -387,21 +387,29 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });
 
-  it("adds a grounder during verification, who takes over a checker's unanswered checks", async () => {
-    const created = await m.users.createAnnotator(ids.admin, "gil", "Gil", true);
+  it("adds a grounder to the sprint during verification, who takes over a checker's unanswered checks", async () => {
+    const created = await m.users.createAnnotator(ids.admin, "gil", "Gil");
     expect(created.ok).toBe(true);
-    const [gil] = await m.sql<{ id: string; grounder: boolean }[]>`select id, grounder from users where username = 'gil'`;
-    expect(gil.grounder).toBe(true);
+    const [gil] = await m.sql<{ id: string }[]>`select id from users where username = 'gil'`;
+    const danTopic = (await m.sprints.sprintAssignments(sprintId)).find((a) => a.annotator_id === ids.dan)!;
 
-    // Grounders are never given a topic.
+    expect(await m.sprints.addSprintGrounder(ids.admin, sprintId, gil.id)).toEqual({ ok: true });
+    expect(await m.sprints.groundingInLiveSprint(gil.id)).toBe(true);
+    expect(await m.sprints.groundingInLiveSprint(ids.ann)).toBe(false);
+    // A writer in this sprint can't also be a grounder in it.
+    expect((await m.sprints.addSprintGrounder(ids.admin, sprintId, ids.ann)).ok).toBe(false);
+
+    // Grounding is per sprint: Gil can still write in the next one, and a
+    // grounder there can't be given a topic in it.
+    const [next] = await m.sql<{ id: number }[]>`select id from sprints where name = 'Second'`;
     const [st] = await m.sql<{ category_id: number }[]>`select category_id from subtypes where id = ${subtype["1.1"]}`;
-    const refused = await m.sprints.addAssignment(ids.admin, sprintId, {
-      annotatorId: gil.id, categoryId: st.category_id, subtypeId: subtype["1.1"], target: 1,
-    });
-    expect(refused.ok).toBe(false);
+    const topic = (who: string) => ({ annotatorId: who, categoryId: st.category_id, subtypeId: subtype["1.1"], target: 1 });
+    expect(await m.sprints.addAssignment(ids.admin, next.id, topic(gil.id))).toEqual({ ok: true });
+    expect((await m.sprints.addSprintGrounder(ids.admin, next.id, gil.id)).ok).toBe(false);
+    expect(await m.sprints.addSprintGrounder(ids.admin, next.id, ids.bob)).toEqual({ ok: true });
+    expect((await m.sprints.addAssignment(ids.admin, next.id, topic(ids.bob))).ok).toBe(false);
 
     const [open] = await checkFor("dan1");
-    const danTopic = (await m.sprints.sprintAssignments(sprintId)).find((a) => a.annotator_id === ids.dan)!;
     const slot = danTopic.checkers.find((c) => c.id === open.checker_id)!.slot;
     const answeredBefore = await m.sql<{ id: string }[]>`
       select c.id from checks c join questions q on q.id = c.question_id
@@ -419,6 +427,8 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     }
     // The topic's writer still can't be swapped in.
     expect((await m.sprints.setCheckerSlot(ids.admin, danTopic.id, slot, ids.dan)).ok).toBe(false);
+    // A grounder holding a checker slot can't be removed from the sprint.
+    expect((await m.sprints.removeSprintGrounder(ids.admin, sprintId, gil.id)).ok).toBe(false);
   });
 
   it("closes the sprint and stops further checking", async () => {

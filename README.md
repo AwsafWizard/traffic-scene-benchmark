@@ -16,7 +16,7 @@ It runs as one Next.js app on Vercel, with Postgres on Supabase and images on Cl
 | --- | --- |
 | **Admin** (one fixed account) | Creates and revokes annotator accounts and resets their passwords; edits the taxonomy and scene tags; runs sprints; settles flagged questions; runs the model check; sees all statistics; exports. |
 | **Annotator** | Signs in with the username and password the admin issued. Writes questions on assigned topics; checks other people's questions during verification. |
-| **Grounder** (an annotator who only checks) | Never given a topic, and doesn't see the Write page. Drawn as a checker like anyone else. Tick *Grounder only* when creating the account, or switch an existing annotator on their page. |
+| **Grounder** (an annotator who only checks, in one sprint) | Added from the sprint's page, at any stage before it closes. In that sprint they can't be given a topic and don't see the Write page; in other sprints they can write as usual. Drawn as a checker like anyone else. |
 
 There is no sign-up and annotators can't change their own password. A new password is shown to the admin once, with a copy button, and stored only as a hash.
 

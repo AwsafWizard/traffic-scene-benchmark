@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { getSessionUser } from "@/server/auth";
+import { groundingInLiveSprint } from "@/server/sprints";
 import NavBar from "./ui/NavBar";
 import "./globals.css";
 
@@ -20,7 +21,7 @@ const ANNOTATOR_NAV = [
   { href: "/check", label: "Check" },
 ];
 
-// Grounders only check, so they have nothing to write.
+// A grounder in the live sprint only checks, so has nothing to write.
 const GROUNDER_NAV = ANNOTATOR_NAV.filter((item) => item.href !== "/write" && item.href !== "/questions");
 
 const ADMIN_NAV = [
@@ -34,7 +35,13 @@ const ADMIN_NAV = [
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const user = await getSessionUser();
-  const nav = !user ? [] : user.role === "admin" ? ADMIN_NAV : user.grounder ? GROUNDER_NAV : ANNOTATOR_NAV;
+  const nav = !user
+    ? []
+    : user.role === "admin"
+      ? ADMIN_NAV
+      : (await groundingInLiveSprint(user.id))
+        ? GROUNDER_NAV
+        : ANNOTATOR_NAV;
 
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>

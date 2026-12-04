@@ -3,12 +3,14 @@ import { requireAnnotator } from "@/server/auth";
 import { myQueue } from "@/server/checks";
 import { sql } from "@/server/db";
 import { myTopics } from "@/server/questions";
+import { groundingInLiveSprint } from "@/server/sprints";
 import { Notice, PageHeader, Progress, StatusBadge } from "./ui/components";
 import { button, buttonSecondary, card } from "./ui/styles";
 
 export default async function Home() {
   const user = await requireAnnotator();
   const { sprint, topics } = await myTopics(user.id);
+  const grounder = await groundingInLiveSprint(user.id);
   const queue = sprint?.status === "verifying" ? await myQueue(user.id) : null;
   const [{ returned }] = await sql<{ returned: number }[]>`
     select count(*)::int as returned from questions where author_id = ${user.id} and status = 'returned'`;
@@ -56,11 +58,11 @@ export default async function Home() {
 
       {!sprint && <Notice>No sprint is running right now. Your admin will start one.</Notice>}
 
-      {sprint?.status === "writing" && user.grounder && (
+      {sprint?.status === "writing" && grounder && (
         <Notice>Writing is under way. Your checks will appear here once verification starts.</Notice>
       )}
 
-      {sprint?.status === "writing" && !user.grounder && (
+      {sprint?.status === "writing" && !grounder && (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Your topics</h2>
           {topics.length === 0 ? (
@@ -112,7 +114,7 @@ export default async function Home() {
         </section>
       )}
 
-      {!user.grounder && (
+      {!grounder && (
         <div className="flex gap-2">
           <Link href="/questions" className={buttonSecondary}>
             My questions
