@@ -365,13 +365,17 @@ export default function QuestionForm({
         </button>
       </div>
 
-      <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+      {/* Full width above both columns on large screens, so the video is big enough to pick a frame from. */}
+      <div className="lg:order-first lg:col-span-2">
         <VideoFramePicker
           enabled={videosEnabled}
           videos={videos}
           busy={uploading}
           onCapture={(frame) => upload(frame.file, frame.source)}
         />
+      </div>
+
+      <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
         <section className={`${card} space-y-3 p-5`}>
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium">Image</span>

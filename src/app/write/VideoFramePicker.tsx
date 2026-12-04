@@ -249,7 +249,7 @@ export default function VideoFramePicker({
                   controls
                   playsInline
                   preload="metadata"
-                  className="aspect-video w-full rounded-lg bg-black"
+                  className="aspect-video max-h-[70vh] w-full rounded-lg bg-black"
                   onLoadedMetadata={(e) => {
                     setError(null);
                     const saved = resumeAt.current ?? Number(store.get(timeKey(video.id)));
