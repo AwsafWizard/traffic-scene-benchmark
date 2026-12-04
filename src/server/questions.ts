@@ -142,6 +142,8 @@ export async function updateQuestion(
                verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
                updated_at = now()
              where id = ${questionId}`;
+    // The admin answered the old version; they answer the new one blind again.
+    await tx`delete from admin_answers where question_id = ${questionId}`;
     if (!editRestartsChecking(now.status)) return { ok: true };
     const rechecking = await restartChecking(tx, questionId, now.sprint_status === "verifying");
     await audit(userId, "question.edit_resubmit", questionId, {
@@ -314,6 +316,20 @@ export async function setImageTags(userId: string, imageId: string, tagIds: numb
 // Admin review --------------------------------------------------------------------------
 
 export type ReviewAction = "accept" | "fix" | "send_back" | "drop" | "restore";
+
+/**
+ * The admin's blind answer, given before the question page shows the setter's
+ * answer. Answering again replaces it.
+ */
+export async function recordAdminAnswer(adminId: string, questionId: string, choice: string): Promise<Result> {
+  const q = await getQuestion(questionId);
+  if (!q) return fail("Question not found.");
+  if (choice !== "none" && choice !== "cant_tell" && !q.options.some((o) => o.id === choice)) return fail("Pick an answer.");
+  await sql`insert into admin_answers (question_id, choice) values (${questionId}, ${choice})
+            on conflict (question_id) do update set choice = excluded.choice, answered_at = now()`;
+  await audit(adminId, "question.admin_answer", questionId, { choice, setter: q.correct_option });
+  return { ok: true };
+}
 
 export async function reviewQuestion(
   adminId: string,

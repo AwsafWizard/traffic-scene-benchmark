@@ -292,6 +292,8 @@ export interface QuestionDetail {
   image: StoredImage;
   tags: { group: string; tag: string }[];
   in_sample: boolean;
+  /** The admin's own blind answer; null until they've given one, and the answers stay hidden till then. */
+  admin_choice: string | null;
   checks: {
     id: string;
     checker_name: string;
@@ -315,7 +317,8 @@ export async function questionDetail(id: string): Promise<QuestionDetail | null>
     select q.*, s.name as sprint_name, u.display_name as author_name,
       c.code || '. ' || c.name as category, st.code || ' ' || st.name as subtype, st.system as uncategorised,
       i.storage, i.storage_key, i.version,
-      exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample
+      exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample,
+      (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice
     from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
     join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
     join images i on i.id = q.image_id where q.id = ${id}`;

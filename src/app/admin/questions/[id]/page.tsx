@@ -6,7 +6,7 @@ import { buildPrompt, listModels, newOrder } from "@/server/models";
 import { imageSrc } from "@/server/storage";
 import { questionDetail } from "@/server/stats";
 import { getTaxonomy } from "@/server/taxonomy";
-import { deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, reviewAction, runModelAction } from "../../../actions/admin";
+import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, reviewAction, runModelAction } from "../../../actions/admin";
 import { PageHeader, StatusBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import ZoomImage from "../../../ui/ZoomImage";
@@ -53,6 +53,15 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
     );
   };
 
+  // The admin answers blind first: until then, nothing on the page gives away the
+  // setter's answer (or the checkers' and models', which point at it).
+  const answered = q.admin_choice !== null;
+  const adminChoiceText =
+    q.admin_choice === "none" ? "None of these is correct"
+    : q.admin_choice === "cant_tell" ? "Can't tell from the image"
+    : q.options.find((o) => o.id === q.admin_choice)?.text ?? q.admin_choice;
+  const hiddenUntilAnswered = <p className="p-4 text-sm text-muted">Shown once you&apos;ve answered the question above.</p>;
+
   const manualOrder = newOrder(q.options);
   const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder);
   const latest = new Map<string, (typeof q.modelAnswers)[number]>();
@@ -85,14 +94,41 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
 
         <section className={`${card} space-y-3 p-5`}>
           <p className="text-base">{q.prompt}</p>
-          <ol className="space-y-1.5">
-            {q.options.map((o, i) => (
-              <li key={o.id} className={`rounded-md border px-3 py-1.5 text-sm ${o.id === q.correct_option ? "border-emerald-500/50 bg-emerald-500/10" : "border-line"}`}>
-                <span className="mr-2 text-muted">{LETTERS[i]}</span>{o.text}
-                {o.id === q.correct_option && <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-400">setter&apos;s answer</span>}
-              </li>
-            ))}
-          </ol>
+          {answered ? (
+            <>
+              <ol className="space-y-1.5">
+                {q.options.map((o, i) => (
+                  <li key={o.id} className={`rounded-md border px-3 py-1.5 text-sm ${o.id === q.correct_option ? "border-emerald-500/50 bg-emerald-500/10" : "border-line"}`}>
+                    <span className="mr-2 text-muted">{LETTERS[i]}</span>{o.text}
+                    {o.id === q.correct_option && <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-400">setter&apos;s answer</span>}
+                    {o.id === q.admin_choice && <span className="ml-2 text-xs text-muted">your answer</span>}
+                  </li>
+                ))}
+              </ol>
+              <p className={`text-sm ${q.admin_choice === q.correct_option ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                You answered &ldquo;{adminChoiceText}&rdquo; —{" "}
+                {q.admin_choice === q.correct_option ? "same as the setter." : "not the setter's answer."}
+              </p>
+            </>
+          ) : (
+            <ActionForm action={adminAnswerAction} className="space-y-1.5">
+              <input type="hidden" name="question_id" value={q.id} />
+              {[...q.options, { id: "none", text: "None of these is correct" }, { id: "cant_tell", text: "Can't tell from the image" }].map((o, i) => (
+                <label
+                  key={o.id}
+                  className="flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/10"
+                >
+                  <input type="radio" name="choice" value={o.id} required className="sr-only" />
+                  {i < q.options.length ? <span className="text-muted">{LETTERS[i]}</span> : <span className="text-muted">·</span>}
+                  <span className={i < q.options.length ? "" : "text-muted"}>{o.text}</span>
+                </label>
+              ))}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <SubmitButton pending="Checking…">Answer and show the setter&apos;s</SubmitButton>
+                <span className="text-xs text-muted">The setter&apos;s, checkers&apos; and models&apos; answers stay hidden until you answer.</span>
+              </div>
+            </ActionForm>
+          )}
           {q.status === "flagged" && q.resolution && (
             <p className="text-sm text-red-600 dark:text-red-400">
               {FLAG_LABEL[q.resolution as FlagReason] ?? (q.resolution === "resubmitted" ? "The setter fixed it and sent it back for review." : q.resolution)}
@@ -135,6 +171,8 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
           <h2 className="px-4 pt-4 font-medium">Checks</h2>
           {q.checks.length === 0 ? (
             <p className="p-4 text-sm text-muted">Not sent for checking yet.</p>
+          ) : !answered ? (
+            hiddenUntilAnswered
           ) : (
             <table className="mt-2 w-full text-sm">
               <thead>
@@ -174,77 +212,88 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
 
         <section className={`${card} space-y-4 p-5`}>
           <h2 className="font-medium">Review</h2>
-          <div className="flex flex-wrap gap-2">
-            {["flagged", "returned", "checking"].includes(q.status) && (
-              <ActionForm action={reviewAction}>
-                <input type="hidden" name="question_id" value={q.id} />
-                <input type="hidden" name="action" value="accept" />
-                <SubmitButton className={buttonSecondary} confirm="Accept the setter's answer as it stands?">Accept as is</SubmitButton>
-              </ActionForm>
-            )}
-            {q.status === "dropped" && (
-              <ActionForm action={reviewAction}>
-                <input type="hidden" name="question_id" value={q.id} />
-                <input type="hidden" name="action" value="restore" />
-                <SubmitButton className={buttonSecondary}>Restore</SubmitButton>
-              </ActionForm>
-            )}
-          </div>
-          {q.status === "dropped" && (
-            <p className="text-sm text-muted">
-              Dropped. The setter sees the reason on their dashboard and can fix it and send it back for review.
-            </p>
-          )}
+          {!answered ? (
+            <p className="text-sm text-muted">Answer the question above first.</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2">
+                {["flagged", "returned", "checking"].includes(q.status) && (
+                  <ActionForm action={reviewAction}>
+                    <input type="hidden" name="question_id" value={q.id} />
+                    <input type="hidden" name="action" value="accept" />
+                    <SubmitButton className={buttonSecondary} confirm="Accept the setter's answer as it stands?">Accept as is</SubmitButton>
+                  </ActionForm>
+                )}
+                {q.status === "dropped" && (
+                  <ActionForm action={reviewAction}>
+                    <input type="hidden" name="question_id" value={q.id} />
+                    <input type="hidden" name="action" value="restore" />
+                    <SubmitButton className={buttonSecondary}>Restore</SubmitButton>
+                  </ActionForm>
+                )}
+              </div>
+              {q.status === "dropped" && (
+                <p className="text-sm text-muted">
+                  Dropped. The setter sees the reason on their dashboard and can fix it and send it back for review.
+                </p>
+              )}
 
-          {q.status !== "dropped" && (
-            <details>
-              <summary className="cursor-pointer text-sm text-red-600 dark:text-red-400">Drop from the benchmark</summary>
-              <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                <input type="hidden" name="question_id" value={q.id} />
-                <input type="hidden" name="action" value="drop" />
-                <textarea name="note" rows={2} className={input} placeholder="Why? The setter sees this and can fix it and resubmit." required />
-                <SubmitButton className={buttonDanger}>Drop</SubmitButton>
-              </ActionForm>
-            </details>
-          )}
+              {q.status !== "dropped" && (
+                <details>
+                  <summary className="cursor-pointer text-sm text-red-600 dark:text-red-400">Drop from the benchmark</summary>
+                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
+                    <input type="hidden" name="question_id" value={q.id} />
+                    <input type="hidden" name="action" value="drop" />
+                    <textarea name="note" rows={2} className={input} placeholder="Why? The setter sees this and can fix it and resubmit." required />
+                    <SubmitButton className={buttonDanger}>Drop</SubmitButton>
+                  </ActionForm>
+                </details>
+              )}
 
-          {q.status === "flagged" && (
-            <details>
-              <summary className="cursor-pointer text-sm text-accent">Send back to the setter</summary>
-              <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                <input type="hidden" name="question_id" value={q.id} />
-                <input type="hidden" name="action" value="send_back" />
-                <textarea name="note" rows={2} className={input} placeholder="What should they change?" required />
-                <SubmitButton className={buttonSecondary}>Send back</SubmitButton>
-              </ActionForm>
-            </details>
-          )}
+              {q.status === "flagged" && (
+                <details>
+                  <summary className="cursor-pointer text-sm text-accent">Send back to the setter</summary>
+                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
+                    <input type="hidden" name="question_id" value={q.id} />
+                    <input type="hidden" name="action" value="send_back" />
+                    <textarea name="note" rows={2} className={input} placeholder="What should they change?" required />
+                    <SubmitButton className={buttonSecondary}>Send back</SubmitButton>
+                  </ActionForm>
+                </details>
+              )}
 
-          {q.status !== "dropped" && (
-            <details>
-              <summary className="cursor-pointer text-sm text-accent">Fix the question or answer and accept it</summary>
-              <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                <input type="hidden" name="question_id" value={q.id} />
-                <input type="hidden" name="action" value="fix" />
-                <label className={label}>Question</label>
-                <textarea name="prompt" rows={2} defaultValue={q.prompt} className={input} />
-                <span className={label}>Options — mark the correct one</span>
-                {q.options.map((o, i) => (
-                  <div key={o.id} className="flex items-center gap-2">
-                    <input type="radio" name="correct" value={i} defaultChecked={o.id === q.correct_option} aria-label={`Option ${i + 1} is correct`} />
-                    <input name="option" defaultValue={o.text} className={input} />
-                  </div>
-                ))}
-                <input name="note" placeholder="Note (optional)" className={input} />
-                <SubmitButton>Save fix and accept</SubmitButton>
-              </ActionForm>
-            </details>
+              {q.status !== "dropped" && (
+                <details>
+                  <summary className="cursor-pointer text-sm text-accent">Fix the question or answer and accept it</summary>
+                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
+                    <input type="hidden" name="question_id" value={q.id} />
+                    <input type="hidden" name="action" value="fix" />
+                    <label className={label}>Question</label>
+                    <textarea name="prompt" rows={2} defaultValue={q.prompt} className={input} />
+                    <span className={label}>Options — mark the correct one</span>
+                    {q.options.map((o, i) => (
+                      <div key={o.id} className="flex items-center gap-2">
+                        <input type="radio" name="correct" value={i} defaultChecked={o.id === q.correct_option} aria-label={`Option ${i + 1} is correct`} />
+                        <input name="option" defaultValue={o.text} className={input} />
+                      </div>
+                    ))}
+                    <input name="note" placeholder="Note (optional)" className={input} />
+                    <SubmitButton>Save fix and accept</SubmitButton>
+                  </ActionForm>
+                </details>
+              )}
+            </>
           )}
         </section>
 
         <section className={`${card} space-y-4 p-5`}>
           <h2 className="font-medium">Model answers {q.in_sample && <span className="ml-1 rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">in the model-check sample</span>}</h2>
-          {latest.size > 0 && (
+          {latest.size > 0 && !answered && (
+            <p className="text-sm text-muted">
+              {latest.size} model answer{latest.size === 1 ? "" : "s"}, shown once you&apos;ve answered the question above.
+            </p>
+          )}
+          {latest.size > 0 && answered && (
             <ul className="space-y-2 text-sm">
               {[...latest.values()].map((a) => (
                 <li key={a.id} className="rounded-md border border-line p-2">

@@ -7,7 +7,7 @@ import { actionUser, AuthError } from "@/server/auth";
 import { sql } from "@/server/db";
 import { deleteConnection, listRemoteModels, saveConnection } from "@/server/connections";
 import { deleteModel, recordManualAnswer, runModelApi, saveModel } from "@/server/models";
-import { adminDeleteQuestion, reviewQuestion, type ReviewAction } from "@/server/questions";
+import { adminDeleteQuestion, recordAdminAnswer, reviewQuestion, type ReviewAction } from "@/server/questions";
 import {
   addAssignment,
   closeSprint,
@@ -373,6 +373,17 @@ export async function reviewAction(_prev: AdminState, form: FormData): Promise<A
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/questions/${id}`);
     return { ok: "Saved." };
+  });
+}
+
+export async function adminAnswerAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const id = text(form, "question_id");
+    const result = await recordAdminAnswer(me.id, id, text(form, "choice"));
+    if (!result.ok) return { error: result.error };
+    revalidatePath(`/admin/questions/${id}`);
+    return undefined;
   });
 }
 
