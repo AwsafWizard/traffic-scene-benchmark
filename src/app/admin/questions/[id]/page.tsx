@@ -6,12 +6,14 @@ import { buildPrompt, listModels, newOrder } from "@/server/models";
 import { imageSrc } from "@/server/storage";
 import { questionDetail } from "@/server/stats";
 import { getTaxonomy } from "@/server/taxonomy";
-import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, reviewAction, runModelAction } from "../../../actions/admin";
+import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, runModelAction } from "../../../actions/admin";
 import { PageHeader, StatusBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import ZoomImage from "../../../ui/ZoomImage";
-import { buttonDanger, buttonSecondary, card, input, label, select, td, th } from "../../../ui/styles";
+import { buttonDanger, buttonSecondary, card, input, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
+import CopyQuestion from "./CopyQuestion";
+import ReviewPanel from "./ReviewPanel";
 
 // Server actions started from this page may wait on a slow model.
 export const maxDuration = 300;
@@ -62,6 +64,8 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
     : q.options.find((o) => o.id === q.admin_choice)?.text ?? q.admin_choice;
   const hiddenUntilAnswered = <p className="p-4 text-sm text-muted">Shown once you&apos;ve answered the question above.</p>;
 
+  const copyText = [q.prompt, "", ...q.options.map((o, i) => `${LETTERS[i]}. ${o.text}`)].join("\n");
+
   const manualOrder = newOrder(q.options);
   const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder);
   const latest = new Map<string, (typeof q.modelAnswers)[number]>();
@@ -71,6 +75,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
         <ZoomImage src={imageSrc(q.image)} alt="Traffic scene" />
+        <CopyQuestion src={imageSrc(q.image)} text={copyText} />
         {q.tags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {q.tags.map((t) => (
@@ -215,74 +220,13 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
           {!answered ? (
             <p className="text-sm text-muted">Answer the question above first.</p>
           ) : (
-            <>
-              <div className="flex flex-wrap gap-2">
-                {["flagged", "returned", "checking"].includes(q.status) && (
-                  <ActionForm action={reviewAction}>
-                    <input type="hidden" name="question_id" value={q.id} />
-                    <input type="hidden" name="action" value="accept" />
-                    <SubmitButton className={buttonSecondary} confirm="Accept the setter's answer as it stands?">Accept as is</SubmitButton>
-                  </ActionForm>
-                )}
-                {q.status === "dropped" && (
-                  <ActionForm action={reviewAction}>
-                    <input type="hidden" name="question_id" value={q.id} />
-                    <input type="hidden" name="action" value="restore" />
-                    <SubmitButton className={buttonSecondary}>Restore</SubmitButton>
-                  </ActionForm>
-                )}
-              </div>
-              {q.status === "dropped" && (
-                <p className="text-sm text-muted">
-                  Dropped. The setter sees the reason on their dashboard and can fix it and send it back for review.
-                </p>
-              )}
-
-              {q.status !== "dropped" && (
-                <details>
-                  <summary className="cursor-pointer text-sm text-red-600 dark:text-red-400">Drop from the benchmark</summary>
-                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                    <input type="hidden" name="question_id" value={q.id} />
-                    <input type="hidden" name="action" value="drop" />
-                    <textarea name="note" rows={2} className={input} placeholder="Why? The setter sees this and can fix it and resubmit." required />
-                    <SubmitButton className={buttonDanger}>Drop</SubmitButton>
-                  </ActionForm>
-                </details>
-              )}
-
-              {q.status === "flagged" && (
-                <details>
-                  <summary className="cursor-pointer text-sm text-accent">Send back to the setter</summary>
-                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                    <input type="hidden" name="question_id" value={q.id} />
-                    <input type="hidden" name="action" value="send_back" />
-                    <textarea name="note" rows={2} className={input} placeholder="What should they change?" required />
-                    <SubmitButton className={buttonSecondary}>Send back</SubmitButton>
-                  </ActionForm>
-                </details>
-              )}
-
-              {q.status !== "dropped" && (
-                <details>
-                  <summary className="cursor-pointer text-sm text-accent">Fix the question or answer and accept it</summary>
-                  <ActionForm action={reviewAction} className="mt-2 space-y-2">
-                    <input type="hidden" name="question_id" value={q.id} />
-                    <input type="hidden" name="action" value="fix" />
-                    <label className={label}>Question</label>
-                    <textarea name="prompt" rows={2} defaultValue={q.prompt} className={input} />
-                    <span className={label}>Options — mark the correct one</span>
-                    {q.options.map((o, i) => (
-                      <div key={o.id} className="flex items-center gap-2">
-                        <input type="radio" name="correct" value={i} defaultChecked={o.id === q.correct_option} aria-label={`Option ${i + 1} is correct`} />
-                        <input name="option" defaultValue={o.text} className={input} />
-                      </div>
-                    ))}
-                    <input name="note" placeholder="Note (optional)" className={input} />
-                    <SubmitButton>Save fix and accept</SubmitButton>
-                  </ActionForm>
-                </details>
-              )}
-            </>
+            <ReviewPanel
+              questionId={q.id}
+              status={q.status}
+              prompt={q.prompt}
+              options={q.options}
+              correctOption={q.correct_option}
+            />
           )}
         </section>
 

@@ -372,8 +372,8 @@ export async function reviewQuestion(
       break;
     case "drop":
       // The setter sees the reason on their dashboard and can fix and resubmit.
-      if (!note) return fail("Tell the setter why it was dropped.");
-      if (q.status === "dropped") return fail("It's already dropped.");
+      if (!note) return fail("Tell the setter why it was rejected.");
+      if (q.status === "dropped") return fail("It's already rejected.");
       await sql`update questions set status = 'dropped', resolution = 'dropped', admin_note = ${note},
                 updated_at = now() where id = ${questionId}`;
       break;

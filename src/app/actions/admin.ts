@@ -372,7 +372,8 @@ export async function reviewAction(_prev: AdminState, form: FormData): Promise<A
     });
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/questions/${id}`);
-    return { ok: "Saved." };
+    const done = { accept: "Accepted.", fix: "Fix saved and accepted.", send_back: "Sent back to the setter.", drop: "Rejected.", restore: "Restored." };
+    return { ok: done[action] };
   });
 }
 
