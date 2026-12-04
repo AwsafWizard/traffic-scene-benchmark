@@ -348,7 +348,8 @@ export async function reviewQuestion(
 
   switch (action) {
     case "accept":
-      if (!["flagged", "returned", "checking"].includes(q.status)) return fail("Only flagged questions need accepting.");
+      if (q.status === "accepted") return fail("It's already accepted.");
+      if (q.status === "dropped") return fail("Restore the question before accepting it.");
       await sql`update questions set status = 'accepted', resolution = 'admin_accepted', admin_note = coalesce(${note}, admin_note),
                 updated_at = now() where id = ${questionId}`;
       break;

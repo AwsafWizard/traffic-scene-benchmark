@@ -97,6 +97,16 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
           }
         />
 
+        <section className={`${card} p-5`}>
+          <ReviewPanel
+            questionId={q.id}
+            status={q.status}
+            prompt={q.prompt}
+            options={q.options}
+            correctOption={q.correct_option}
+          />
+        </section>
+
         <section className={`${card} space-y-3 p-5`}>
           <p className="text-base">{q.prompt}</p>
           {answered ? (
@@ -212,21 +222,6 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
                 ))}
               </tbody>
             </table>
-          )}
-        </section>
-
-        <section className={`${card} space-y-4 p-5`}>
-          <h2 className="font-medium">Review</h2>
-          {!answered ? (
-            <p className="text-sm text-muted">Answer the question above first.</p>
-          ) : (
-            <ReviewPanel
-              questionId={q.id}
-              status={q.status}
-              prompt={q.prompt}
-              options={q.options}
-              correctOption={q.correct_option}
-            />
           )}
         </section>
 

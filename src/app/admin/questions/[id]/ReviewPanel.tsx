@@ -7,7 +7,7 @@ import { buttonSecondary, input, label } from "../../../ui/styles";
 const LETTERS = "ABCDE";
 
 const STATUS_NOTE: Record<string, string> = {
-  written: "Not sent for checking yet.",
+  written: "Not sent for checking yet. Accepting it skips the checks.",
   checking: "Still being checked. You can decide now without waiting for the checkers.",
   flagged: "Flagged by the checks.",
   returned: "Sent back to the setter. You can still decide it yourself.",
@@ -15,10 +15,9 @@ const STATUS_NOTE: Record<string, string> = {
   dropped: "Rejected and out of the benchmark. The setter sees your feedback and can fix it and send it back for review.",
 };
 
-const accept =
-  "inline-flex items-center justify-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50";
-const reject =
-  "inline-flex items-center justify-center rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-red-700 disabled:opacity-50";
+const big = "inline-flex flex-1 items-center justify-center rounded-lg px-6 py-3 text-base font-semibold text-white transition disabled:opacity-50";
+const accept = `${big} bg-emerald-600 hover:bg-emerald-700`;
+const reject = `${big} bg-red-600 hover:bg-red-700`;
 const toggle = (on: boolean) =>
   `rounded-md border px-2.5 py-1 text-xs transition ${on ? "border-accent bg-accent/10 text-accent" : "border-line hover:bg-background"}`;
 
@@ -60,7 +59,7 @@ export default function ReviewPanel({
   const feedback = useRef<HTMLTextAreaElement>(null);
 
   const dropped = status === "dropped";
-  const canAccept = ["flagged", "returned", "checking"].includes(status);
+  const canAccept = status !== "accepted";
   const acceptValue: Action = fixing ? "fix" : "accept";
   const acceptLabel = !fixing ? "Accept" : status === "accepted" ? "Save fix" : "Save fix and accept";
 
@@ -86,8 +85,8 @@ export default function ReviewPanel({
         </button>
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            {(canAccept || fixing) && (
+          <div className="flex gap-3">
+            {canAccept || fixing ? (
               <button
                 type="submit"
                 name="action"
@@ -98,6 +97,8 @@ export default function ReviewPanel({
               >
                 {busy(acceptValue, acceptLabel)}
               </button>
+            ) : (
+              <span className={`${big} bg-emerald-600/40 cursor-default`}>Accepted ✓</span>
             )}
             <button
               type="submit"
@@ -112,13 +113,15 @@ export default function ReviewPanel({
             >
               {busy("drop", "Reject")}
             </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             {status === "flagged" && (
               <button
                 type="submit"
                 name="action"
                 value="send_back"
                 disabled={pending}
-                className={buttonSecondary}
+                className={toggle(false)}
                 onClick={(e) => {
                   setClicked("send_back");
                   requireFeedback(e, "Tell the setter what to change.");
@@ -127,8 +130,6 @@ export default function ReviewPanel({
                 {busy("send_back", "Send back to setter")}
               </button>
             )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={toggle(feedbackOpen)} aria-pressed={feedbackOpen} onClick={() => setFeedbackOpen((v) => !v)}>
               {feedbackOpen ? "− Feedback" : "+ Feedback"}
             </button>
