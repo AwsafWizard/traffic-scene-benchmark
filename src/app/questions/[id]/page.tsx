@@ -11,7 +11,7 @@ import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/anno
 import { Notice, PageHeader } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary } from "../../ui/styles";
-import QuestionForm from "../../write/QuestionForm";
+import QuestionForm, { type QuestionType } from "../../write/QuestionForm";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
   const user = await requireAnnotator();
@@ -39,8 +39,8 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
     );
   }
 
-  const subtypes = await sql<{ id: number; code: string; name: string; verifiability: string }[]>`
-    select id, code, name, verifiability from subtypes
+  const subtypes = await sql<{ id: number; code: string; name: string; verifiability: string; question_type: QuestionType }[]>`
+    select id, code, name, verifiability, question_type from subtypes
     where category_id = ${meta.category_id} and ${meta.topic_subtype ? sql`id = ${meta.topic_subtype}` : sql`(active or id = ${question.subtype_id})`}
     order by sort, code`;
   const images = (await listMyImages(user.id)).map((i) => ({
@@ -104,6 +104,7 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
           subtypeId: question.subtype_id,
           imageId: question.image.id,
           prompt: question.prompt,
+          questionType: question.question_type,
           options: question.options.map((o) => o.text),
           correctIndex: question.options.findIndex((o) => o.id === question.correct_option),
           questionId: question.id,

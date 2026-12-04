@@ -18,6 +18,18 @@ export function VBadge({ v, long = false }: { v: string; long?: boolean }) {
   );
 }
 
+const TYPE_SHORT: Record<string, string> = { mcq: "MCQ", true_false: "T/F", description: "Desc" };
+const TYPE_NAME: Record<string, string> = { mcq: "Multiple choice", true_false: "True / false", description: "Description" };
+
+/** A question type: multiple choice, true/false or description. */
+export function TypeBadge({ type, long = false }: { type: string; long?: boolean }) {
+  return (
+    <span title={TYPE_NAME[type]} className="inline-block rounded border border-line px-1.5 py-0.5 text-xs text-muted">
+      {long ? TYPE_NAME[type] ?? type : TYPE_SHORT[type] ?? type}
+    </span>
+  );
+}
+
 const STATUS_STYLE: Record<string, string> = {
   written: "border-line text-muted",
   checking: "border-accent/30 bg-accent/10 text-accent",

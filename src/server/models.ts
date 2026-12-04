@@ -136,6 +136,8 @@ export async function saveModel(
   return { ok: true };
 }
 
+const NOT_FOR_DESCRIPTION = "Description questions aren't part of the model check.";
+
 /** The question as a model sees it: options lettered in a fresh random order. */
 export function buildPrompt(prompt: string, options: Option[], order: string[]): string {
   const byId = new Map(options.map((o) => [o.id, o.text]));
@@ -277,8 +279,9 @@ export async function recordManualAnswer(
   chosen: string,
   raw: string,
 ): Promise<Result> {
-  const [q] = await sql<{ options: Option[] }[]>`select options from questions where id = ${questionId}`;
+  const [q] = await sql<{ options: Option[]; question_type: string }[]>`select options, question_type from questions where id = ${questionId}`;
   if (!q) return fail("Question not found.");
+  if (q.question_type === "description") return fail(NOT_FOR_DESCRIPTION);
   const ids = q.options.map((o) => o.id);
   if (!ids.includes(chosen)) return fail("Pick the option the model chose.");
   if (order.length !== ids.length || !order.every((id) => ids.includes(id))) return fail("Bad option order.");
@@ -293,10 +296,12 @@ export async function runModelApi(adminId: string, questionId: string, modelDbId
   if (!model || !model.api_ready || !model.connection_id) return fail("That model has no working API connection; record its answer by hand.");
   const connection = await resolveConnection(model.connection_id);
   if (!connection) return fail("The model's connection is switched off or has no key.");
-  const [q] = await sql<{ prompt: string; options: Option[]; image_id: string; storage: StoredImage["storage"]; storage_key: string; version: string | null }[]>`
-    select q.prompt, q.options, i.id as image_id, i.storage, i.storage_key, i.version
+  const [q] = await sql<{ prompt: string; options: Option[]; question_type: string; image_id: string; storage: StoredImage["storage"]; storage_key: string; version: string | null }[]>`
+    select q.prompt, q.options, q.question_type, i.id as image_id, i.storage, i.storage_key, i.version
     from questions q join images i on i.id = q.image_id where q.id = ${questionId}`;
   if (!q) return fail("Question not found.");
+  // Its one "option" is the setter's answer, so asking would give it away.
+  if (q.question_type === "description") return fail(NOT_FOR_DESCRIPTION);
 
   const order = newOrder(q.options);
   const prompt = buildPrompt(q.prompt, q.options, order);

@@ -1,6 +1,6 @@
 import "server-only";
 import { sql } from "./db";
-import type { Verifiability } from "./engine";
+import type { QuestionType, Verifiability } from "./engine";
 import { fleissKappa, pairwiseAgreement } from "./metrics";
 import type { Option } from "./questions";
 import type { StoredImage } from "./storage";
@@ -14,7 +14,11 @@ const scope = (sprintId: number | null) => (sprintId ? sql`q.sprint_id = ${sprin
 
 /** SQL for "this check has nothing left to do", mirroring engine.checkComplete. */
 const COMPLETE = sql`(c.blind_choice is not null and (c.judgment is not null or not (
-  q.verifiability = 'I' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option))))`;
+  q.verifiability = 'I' or q.question_type = 'description' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option))))`;
+
+/** SQL for "this checker's blind answer matched the setter's"; on description questions, the checker said so. */
+const MATCHED = sql`(case when q.question_type = 'description' then c.judgment in ('same', 'agree')
+  else c.blind_choice = q.correct_option end)`;
 
 export interface StatusCounts {
   written: number;
@@ -123,9 +127,9 @@ export async function overview(sprintId: number | null): Promise<Overview> {
 }
 
 async function agreementStats(sprintId: number | null): Promise<AgreementStats> {
-  const rows = await sql<{ question_id: string; verifiability: Verifiability; correct_option: string; status: string;
+  const rows = await sql<{ question_id: string; verifiability: Verifiability; question_type: QuestionType; correct_option: string; status: string;
     role: string | null; blind_choice: string | null; judgment: string | null }[]>`
-    select q.id as question_id, q.verifiability, q.correct_option, q.status, c.role, c.blind_choice, c.judgment
+    select q.id as question_id, q.verifiability, q.question_type, q.correct_option, q.status, c.role, c.blind_choice, c.judgment
     from checks c join questions q on q.id = c.question_id
     where ${scope(sprintId)} and q.status <> 'dropped' and c.blind_choice is not null`;
 
@@ -142,9 +146,10 @@ async function agreementStats(sprintId: number | null): Promise<AgreementStats> 
 
   for (const checks of byQuestion.values()) {
     const q = checks[0];
+    const open = q.question_type === "description";
     if (q.verifiability === "V") {
       const c = checks[0];
-      if (c.blind_choice === q.correct_option) {
+      if (open ? c.judgment === "same" : c.blind_choice === q.correct_option) {
         stats.V.checked++;
         stats.V.matched++;
       } else if (c.judgment) {
@@ -152,6 +157,11 @@ async function agreementStats(sprintId: number | null): Promise<AgreementStats> 
         if (c.judgment === "misread") stats.V.misread++;
         else stats.V.setterMistake++;
       }
+    } else if (q.verifiability === "C" && open) {
+      // Typed answers aren't categories, so they count toward agreement but not kappa.
+      if (checks.length !== 2 || checks.some((c) => !c.judgment)) continue;
+      stats.C.complete++;
+      if (checks.every((c) => c.judgment === "agree")) stats.C.allAgree++;
     } else if (q.verifiability === "C" && checks.length === 2) {
       stats.C.complete++;
       const ratings = [q.correct_option, checks[0].blind_choice!, checks[1].blind_choice!];
@@ -162,8 +172,9 @@ async function agreementStats(sprintId: number | null): Promise<AgreementStats> 
       const third = checks.find((c) => c.role === "third");
       if (!second?.judgment || !third?.judgment) continue;
       stats.I.complete++;
-      if (second.blind_choice === q.correct_option) stats.I.blindMatchSecond++;
-      if (third.blind_choice === q.correct_option) stats.I.blindMatchThird++;
+      // Typed answers have no blind match to count; their judgments below still do.
+      if (!open && second.blind_choice === q.correct_option) stats.I.blindMatchSecond++;
+      if (!open && third.blind_choice === q.correct_option) stats.I.blindMatchThird++;
       if (second.judgment === "agree") stats.I.secondAgreed++;
       if (third.judgment === "all_agree") stats.I.thirdAllAgree++;
       if (second.judgment === "agree" && third.judgment === "all_agree") stats.I.accepted++;
@@ -209,7 +220,7 @@ export async function annotatorTable(sprintId: number | null): Promise<Annotator
     left join (
       select c.checker_id, count(*) as total, count(*) filter (where ${COMPLETE}) as done,
         count(*) filter (where c.blind_choice is not null) as blind,
-        count(*) filter (where c.blind_choice = q.correct_option) as matches,
+        count(*) filter (where ${MATCHED}) as matches,
         round(avg(extract(epoch from (c.blind_at - c.opened_at))) filter (where c.blind_at is not null)::numeric, 1)::float as avg_seconds
       from checks c join questions q on q.id = c.question_id where ${where} and q.status <> 'dropped'
       group by c.checker_id
@@ -278,6 +289,7 @@ export interface QuestionDetail {
   resolution: string | null;
   admin_note: string | null;
   verifiability: Verifiability;
+  question_type: QuestionType;
   created_at: Date;
   updated_at: Date;
   sprint_id: number;
@@ -295,6 +307,8 @@ export interface QuestionDetail {
   in_sample: boolean;
   /** The admin's own blind answer; null until they've given one, and the answers stay hidden till then. */
   admin_choice: string | null;
+  /** The admin's typed answer on a description question. */
+  admin_note_answer: string | null;
   checks: {
     id: string;
     checker_name: string;
@@ -319,7 +333,8 @@ export async function questionDetail(id: string): Promise<QuestionDetail | null>
       c.code || '. ' || c.name as category, st.code || ' ' || st.name as subtype, st.system as uncategorised,
       i.storage, i.storage_key, i.version,
       exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample,
-      (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice
+      (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice,
+      (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer
     from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
     join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
     join images i on i.id = q.image_id where q.id = ${id}`;

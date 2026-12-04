@@ -31,12 +31,14 @@ export default function ReviewPanel({
   questionId,
   status,
   prompt,
+  questionType,
   options,
   correctOption,
 }: {
   questionId: string;
   status: string;
   prompt: string;
+  questionType: "mcq" | "true_false" | "description";
   options: { id: string; text: string }[];
   correctOption: string;
 }) {
@@ -159,14 +161,37 @@ export default function ReviewPanel({
               <legend className="px-1 text-sm font-medium">Fix the question</legend>
               <label htmlFor="review-prompt" className="block text-xs text-muted">Question</label>
               <textarea id="review-prompt" name="prompt" rows={2} defaultValue={prompt} className={input} />
-              <span className="block text-xs text-muted">Options — mark the correct one</span>
-              {options.map((o, i) => (
-                <div key={o.id} className="flex items-center gap-2">
-                  <input type="radio" name="correct" value={i} defaultChecked={o.id === correctOption} aria-label={`Option ${LETTERS[i]} is correct`} />
-                  <span className="w-3 text-sm text-muted">{LETTERS[i]}</span>
-                  <input name="option" defaultValue={o.text} className={input} aria-label={`Option ${LETTERS[i]}`} />
-                </div>
-              ))}
+              {questionType === "description" ? (
+                <>
+                  <label htmlFor="review-answer" className="block text-xs text-muted">Answer</label>
+                  <input type="hidden" name="correct" value={0} />
+                  <textarea id="review-answer" name="option" rows={2} defaultValue={options[0]?.text} className={input} />
+                </>
+              ) : questionType === "true_false" ? (
+                <>
+                  <span className="block text-xs text-muted">The statement is</span>
+                  <div className="flex gap-4">
+                    {options.map((o, i) => (
+                      <label key={o.id} className="flex items-center gap-2 text-sm">
+                        <input type="radio" name="correct" value={i} defaultChecked={o.id === correctOption} />
+                        {o.text}
+                        <input type="hidden" name="option" value={o.text} />
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="block text-xs text-muted">Options — mark the correct one</span>
+                  {options.map((o, i) => (
+                    <div key={o.id} className="flex items-center gap-2">
+                      <input type="radio" name="correct" value={i} defaultChecked={o.id === correctOption} aria-label={`Option ${LETTERS[i]} is correct`} />
+                      <span className="w-3 text-sm text-muted">{LETTERS[i]}</span>
+                      <input name="option" defaultValue={o.text} className={input} aria-label={`Option ${LETTERS[i]}`} />
+                    </div>
+                  ))}
+                </>
+              )}
               <p className="text-xs text-muted">Saved when you press {acceptLabel}.</p>
             </fieldset>
           )}

@@ -9,6 +9,7 @@ import { button, buttonSecondary, card, input, label } from "../../ui/styles";
 type View = TaskView extends infer T ? (T extends unknown ? Omit<T, "image"> : never) : never;
 
 function describe(task: View, choice: string, note: string | null): string {
+  if (choice === "typed") return note ?? "";
   if (choice === "none") return `None of these — "${note}"`;
   if (choice === "cant_tell") return `Can't tell from the image — "${note}"`;
   return task.options.find((o) => o.id === choice)?.text ?? "?";
@@ -21,6 +22,51 @@ function Answer({ who, text, highlight }: { who: string; text: string; highlight
       <div className="text-sm font-medium">{text}</div>
     </div>
   );
+}
+
+/** What a checker can say once they see the setter's answer. */
+function judgmentChoices(role: View["role"], open: boolean, mine: string): { id: string; text: string }[] {
+  if (role === "v" && open) {
+    return [
+      // A "can't tell" answer can't mean the same as the setter's.
+      ...(mine === "typed" ? [{ id: "same", text: "Our answers mean the same" }] : []),
+      { id: "setter_mistake", text: "The setter made a mistake" },
+      { id: "misread", text: "I was wrong — the setter is right" },
+    ];
+  }
+  switch (role) {
+    case "v":
+      return [
+        { id: "setter_mistake", text: "The setter made a mistake" },
+        { id: "misread", text: "I misread it — the setter is right" },
+      ];
+    case "c":
+      return [
+        { id: "agree", text: "The setter's answer is right" },
+        { id: "disagree", text: "I disagree" },
+      ];
+    case "second":
+      return [
+        { id: "agree", text: "I agree with the setter's answer" },
+        { id: "disagree", text: "I disagree" },
+      ];
+    default:
+      return [
+        { id: "all_agree", text: "Yes, all three agree" },
+        { id: "not_all_agree", text: "No, they don't all agree" },
+      ];
+  }
+}
+
+function judgmentPrompt(role: View["role"], open: boolean): string {
+  if (role === "v") {
+    return open
+      ? "Compare the two answers. Do they mean the same thing? If not, who is right?"
+      : "Your answer differs from the setter's. Look again: who is right?";
+  }
+  if (role === "c") return "Does the setter's answer mean the same as yours, or is it otherwise right?";
+  if (role === "second") return "Is the setter's answer reasonable? It doesn't have to be the option you picked.";
+  return "Do all three answers agree? Judge whether they're reasonable, not just whether the options match.";
 }
 
 export default function CheckTask({ task }: { task: View }) {
@@ -56,8 +102,46 @@ export default function CheckTask({ task }: { task: View }) {
     <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>
   );
 
+  if (task.step === "blind" && task.question_type === "description") {
+    const cantTell = choice === "cant_tell";
+    return (
+      <div className="space-y-4">
+        {question}
+        <p className="text-sm text-muted">
+          Answer in your own words, from the image alone. You&apos;ll see the setter&apos;s answer only after you commit yours.
+        </p>
+        <div>
+          <label className={label} htmlFor="note">{cantTell ? "Why can't it be told?" : "Your answer"}</label>
+          <textarea id="note" rows={3} className={input} value={note} onChange={(e) => setNote(e.target.value)} />
+        </div>
+        <label
+          className={`flex cursor-pointer items-center gap-2 rounded-lg border border-dashed p-2.5 text-sm transition ${
+            cantTell ? "border-amber-500 bg-amber-500/10" : "border-line hover:bg-background"
+          }`}
+        >
+          <input type="checkbox" checked={cantTell} onChange={(e) => setChoice(e.target.checked ? "cant_tell" : null)} />
+          Can&apos;t tell from the image
+        </label>
+        {errorBox}
+        <button
+          type="button"
+          className={button}
+          disabled={busy || !note.trim()}
+          onClick={() => run(() => submitBlindAction(task.check_id, cantTell ? "cant_tell" : "typed", note))}
+        >
+          {busy ? "Saving…" : "Submit answer"}
+        </button>
+      </div>
+    );
+  }
+
   if (task.step === "blind") {
     const special = choice === "none" || choice === "cant_tell";
+    // "None of these" makes no sense when the options are True and False.
+    const extras = [
+      ...(task.question_type === "true_false" ? [] : [{ id: "none", text: "None of these is correct" }]),
+      { id: "cant_tell", text: "Can't tell from the image" },
+    ];
     return (
       <div className="space-y-4">
         {question}
@@ -75,10 +159,7 @@ export default function CheckTask({ task }: { task: View }) {
             </label>
           ))}
           <div className="grid gap-2 pt-1 sm:grid-cols-2">
-            {[
-              { id: "none", text: "None of these is correct" },
-              { id: "cant_tell", text: "Can't tell from the image" },
-            ].map((o) => (
+            {extras.map((o) => (
               <label
                 key={o.id}
                 className={`flex cursor-pointer items-center gap-2 rounded-lg border border-dashed p-2.5 text-sm transition ${
@@ -116,27 +197,9 @@ export default function CheckTask({ task }: { task: View }) {
     const mine = describe(task, task.mine.choice, task.mine.note);
     const setter = describe(task, task.setter, null);
     const needsReason = judgment === "setter_mistake" || judgment === "disagree" || judgment === "not_all_agree";
-    const choices =
-      task.role === "v"
-        ? [
-            { id: "setter_mistake", text: "The setter made a mistake" },
-            { id: "misread", text: "I misread it — the setter is right" },
-          ]
-        : task.role === "second"
-          ? [
-              { id: "agree", text: "I agree with the setter's answer" },
-              { id: "disagree", text: "I disagree" },
-            ]
-          : [
-              { id: "all_agree", text: "Yes, all three agree" },
-              { id: "not_all_agree", text: "No, they don't all agree" },
-            ];
-    const prompt =
-      task.role === "v"
-        ? "Your answer differs from the setter's. Look again: who is right?"
-        : task.role === "second"
-          ? "Is the setter's answer reasonable? It doesn't have to be the option you picked."
-          : "Do all three answers agree? Judge whether they're reasonable, not just whether the options match.";
+    const open = task.question_type === "description";
+    const choices = judgmentChoices(task.role, open, task.mine.choice);
+    const prompt = judgmentPrompt(task.role, open);
 
     return (
       <div className="space-y-4">

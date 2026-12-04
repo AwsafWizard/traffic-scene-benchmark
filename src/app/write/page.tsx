@@ -62,7 +62,7 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
     <>
       <PageHeader
         title="Write a question"
-        sub="Pick the subtype, choose or upload the image, then write a multiple-choice question and mark the correct option."
+        sub="Pick the subtype, choose or upload the image, then write the question and its answer. The subtype decides the kind of question: multiple choice, true/false or description."
       />
       <QuestionForm
         mode="create"

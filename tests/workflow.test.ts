@@ -513,4 +513,81 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const [frames] = await m.sql<{ n: number }[]>`select count(*)::int as n from images where source_video = 'mirpur/a.mp4'`;
     expect(frames.n).toBe(3);
   });
+  it("writes and checks true/false and description questions, as their subtypes say", async () => {
+    // The type is set per subtype.
+    const [s11] = await m.sql<{ category_id: number; verifiability: string }[]>`select category_id, verifiability from subtypes where id = ${subtype["1.1"]}`;
+    const base = { category_id: s11.category_id, keywords: "", regional: false, sort: 1, active: true };
+    expect((await m.taxonomy.saveSubtype({ ...base, id: subtype["1.1"], code: "1.1", name: "TF", verifiability: s11.verifiability, question_type: "essay" })).ok).toBe(false);
+    expect(await m.taxonomy.saveSubtype({ ...base, id: subtype["1.1"], code: "1.1", name: "TF", verifiability: "V", question_type: "true_false" })).toEqual({ ok: true });
+    await m.sql`update subtypes set question_type = 'description' where id = ${subtype["1.4"]}`;
+    // Questions already written keep their type.
+    const [old] = await m.sql<{ question_type: string }[]>`select question_type from questions where id = ${question.ann1}`;
+    expect(old.question_type).toBe("mcq");
+
+    const created = await m.sprints.createSprint(ids.admin, "Types", 100);
+    const typesSprint = created.id!;
+    for (const [who, code] of [["ann", "1.1"], ["bob", "1.4"]] as const) {
+      const [st] = await m.sql<{ category_id: number }[]>`select category_id from subtypes where id = ${subtype[code]}`;
+      expect(await m.sprints.addAssignment(ids.admin, typesSprint, { annotatorId: ids[who], categoryId: st.category_id, subtypeId: subtype[code], target: 1 })).toEqual({ ok: true });
+    }
+    expect(await m.sprints.startWriting(ids.admin, typesSprint)).toEqual({ ok: true });
+
+    const [annTopic] = (await m.questions.myTopics(ids.ann)).topics;
+    expect(annTopic.subtypes[0].question_type).toBe("true_false");
+    const tf = { subtypeId: subtype["1.1"], imageId: ids.ann_image, prompt: "The light is red.", options: ["whatever"], correctIndex: 2 };
+    expect((await m.questions.createQuestion(ids.ann, annTopic.id, tf)).ok).toBe(false);
+    const tfMade = await m.questions.createQuestion(ids.ann, annTopic.id, { ...tf, correctIndex: 1 });
+    expect(tfMade.ok).toBe(true);
+    const [tfRow] = await m.sql<{ question_type: string; options: unknown; correct_option: string }[]>`
+      select question_type, options, correct_option from questions where id = ${tfMade.id!}`;
+    expect(tfRow).toEqual({ question_type: "true_false", options: [{ id: "a", text: "True" }, { id: "b", text: "False" }], correct_option: "b" });
+
+    const [bobTopic] = (await m.questions.myTopics(ids.bob)).topics;
+    const answer = "The traffic police officer has stopped it";
+    const desc = { subtypeId: subtype["1.4"], imageId: ids.bob_image, prompt: "Why has the left lane stopped?", options: ["  "], correctIndex: 0 };
+    expect((await m.questions.createQuestion(ids.bob, bobTopic.id, desc)).ok).toBe(false);
+    const descMade = await m.questions.createQuestion(ids.bob, bobTopic.id, { ...desc, options: [answer] });
+    expect(descMade.ok).toBe(true);
+
+    expect(await m.sprints.drawSprintCheckers(ids.admin, typesSprint)).toEqual({ ok: true });
+    expect(await m.sprints.startVerification(ids.admin, typesSprint)).toEqual({ ok: true });
+
+    // True/false: options always in order, checked like any multiple choice.
+    const [tfCheck] = await m.sql<{ id: string; checker_id: string; option_order: string[] }[]>`
+      select id, checker_id, option_order from checks where question_id = ${tfMade.id!}`;
+    expect(tfCheck.option_order).toEqual(["a", "b"]);
+    expect(await m.checks.submitBlind(tfCheck.checker_id, tfCheck.id, "b", "")).toEqual({ ok: true });
+    expect((await m.sql`select status from questions where id = ${tfMade.id!}`)[0].status).toBe("accepted");
+
+    // Description: the answer stays hidden until each checker has typed theirs, then they judge it.
+    const descChecks = await m.sql<{ id: string; checker_id: string }[]>`
+      select id, checker_id from checks where question_id = ${descMade.id!} order by created_at, id`;
+    expect(descChecks).toHaveLength(2);
+    for (const c of descChecks) {
+      const blind = await m.checks.getTask(c.checker_id, c.id);
+      expect(blind?.step).toBe("blind");
+      expect(JSON.stringify(blind)).not.toContain(answer);
+      expect((await m.checks.submitBlind(c.checker_id, c.id, "a", "")).ok).toBe(false);
+      expect((await m.checks.submitBlind(c.checker_id, c.id, "typed", " ")).ok).toBe(false);
+      expect(await m.checks.submitBlind(c.checker_id, c.id, "typed", "A policeman is holding it")).toEqual({ ok: true });
+      const judging = await m.checks.getTask(c.checker_id, c.id);
+      expect(judging?.step).toBe("judgment");
+      expect(JSON.stringify(judging)).toContain(answer);
+      expect((await m.checks.submitJudgment(c.checker_id, c.id, "same", "", null)).ok).toBe(false); // not a C judgment
+      expect(await m.checks.submitJudgment(c.checker_id, c.id, "agree", "", null)).toEqual({ ok: true });
+    }
+    expect((await m.sql`select status, resolution from questions where id = ${descMade.id!}`)[0]).toEqual({ status: "accepted", resolution: "agreed" });
+
+    // The admin types their own blind answer on a description question.
+    expect((await m.questions.recordAdminAnswer(ids.admin, descMade.id!, "a")).ok).toBe(false);
+    expect(await m.questions.recordAdminAnswer(ids.admin, descMade.id!, "typed", "Police")).toEqual({ ok: true });
+    expect((await m.stats.questionDetail(descMade.id!))?.admin_note_answer).toBe("Police");
+
+    // Models are only asked about questions with options.
+    expect(await m.sprints.drawModelSample(ids.admin, typesSprint)).toEqual({ ok: true, size: 1 });
+    const records = await m.exporter.exportRecords({ sprintId: typesSprint });
+    const byId = Object.fromEntries(records.map((r) => [r.id, r]));
+    expect(byId[descMade.id!]).toMatchObject({ type: "description", options: [], answer });
+    expect(byId[tfMade.id!]).toMatchObject({ type: "true_false", options: ["True", "False"], answer: "False" });
+  });
 });

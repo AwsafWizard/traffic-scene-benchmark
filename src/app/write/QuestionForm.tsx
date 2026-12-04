@@ -10,7 +10,7 @@ import {
   saveImageTagsAction,
   updateQuestionAction,
 } from "../actions/annotator";
-import { VBadge } from "../ui/components";
+import { TypeBadge, VBadge } from "../ui/components";
 import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
 
@@ -22,8 +22,10 @@ export interface FormTopic {
   label: string;
   written: number;
   target: number;
-  subtypes: { id: number; code: string; name: string; verifiability: string }[];
+  subtypes: { id: number; code: string; name: string; verifiability: string; question_type: QuestionType }[];
 }
+
+export type QuestionType = "mcq" | "true_false" | "description";
 
 export interface FormImage {
   id: string;
@@ -46,6 +48,8 @@ interface Initial {
   subtypeId: number;
   imageId?: string;
   prompt?: string;
+  /** The type the question was saved with, which says how to read the fields below. */
+  questionType?: QuestionType;
   options?: string[];
   correctIndex?: number;
   questionId?: string;
@@ -117,8 +121,14 @@ export default function QuestionForm({
   const [images, setImages] = useState(initialImages);
   const [imageId, setImageId] = useState<string | null>(initial.imageId ?? null);
   const [prompt, setPrompt] = useState(initial.prompt ?? "");
-  const [options, setOptions] = useState<string[]>(initial.options ?? ["", ""]);
-  const [correct, setCorrect] = useState<number>(initial.correctIndex ?? -1);
+  // Each type keeps its own answer, so switching subtype back and forth loses nothing.
+  const savedAs = initial.questionType ?? "mcq";
+  const [options, setOptions] = useState<string[]>(savedAs === "mcq" ? (initial.options ?? ["", ""]) : ["", ""]);
+  const [correct, setCorrect] = useState<number>(savedAs === "mcq" ? (initial.correctIndex ?? -1) : -1);
+  const [truth, setTruth] = useState<number>(savedAs === "true_false" ? (initial.correctIndex ?? -1) : -1);
+  const [answer, setAnswer] = useState<string>(
+    savedAs === "description" ? (initial.options?.[0] ?? "") : (initial.options?.[initial.correctIndex ?? -1] ?? ""),
+  );
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,6 +137,7 @@ export default function QuestionForm({
 
   const topic = topics.find((t) => t.assignmentId === assignmentId) ?? topics[0];
   const subtype = topic.subtypes.find((s) => s.id === subtypeId);
+  const type: QuestionType = subtype?.question_type ?? "mcq";
   const image = images.find((i) => i.id === imageId) ?? null;
   const missingTags = useMemo(() => {
     if (!image) return [];
@@ -200,8 +211,15 @@ export default function QuestionForm({
     if (!imageId) return setError("Choose or upload the image first.");
     if (missingTags.length) return setError(`Tag the image first: ${missingTags.join(", ")}.`);
     if (resubmit && !window.confirm(resubmit)) return;
+    if (type === "true_false" && truth < 0) return setError("Mark whether the statement is true or false.");
+    if (type === "description" && !answer.trim()) return setError("Write the answer.");
     setSaving(true);
-    const payload = { subtypeId, imageId, prompt, options, correctIndex: correct };
+    const payload =
+      type === "true_false"
+        ? { subtypeId, imageId, prompt, options: ["True", "False"], correctIndex: truth }
+        : type === "description"
+          ? { subtypeId, imageId, prompt, options: [answer], correctIndex: 0 }
+          : { subtypeId, imageId, prompt, options, correctIndex: correct };
     const result =
       mode === "create"
         ? await createQuestionAction(assignmentId, payload)
@@ -224,6 +242,8 @@ export default function QuestionForm({
     setPrompt("");
     setOptions(["", ""]);
     setCorrect(-1);
+    setTruth(-1);
+    setAnswer("");
     router.refresh();
   }
 
@@ -292,10 +312,14 @@ export default function QuestionForm({
               ))}
             </select>
             {subtype && (
-              <p className={`${hint} flex items-center gap-2`}>
+              <p className={`${hint} flex flex-wrap items-center gap-2`}>
+                <TypeBadge type={subtype.question_type} long />
                 <VBadge v={subtype.verifiability} long />
                 {subtype.verifiability === "V" && "One other annotator will check it."}
-                {subtype.verifiability === "C" && "Two other annotators will answer it blind; all three must agree."}
+                {subtype.verifiability === "C" &&
+                  (type === "description"
+                    ? "Two other annotators will answer it blind, then each judge whether your answer is right."
+                    : "Two other annotators will answer it blind; all three must agree.")}
                 {subtype.verifiability === "I" && "Two other annotators will judge whether your answer is reasonable."}
               </p>
             )}
@@ -304,58 +328,103 @@ export default function QuestionForm({
 
         <section className={`${card} space-y-4 p-5`}>
           <div>
-            <label className={label} htmlFor="prompt">Question</label>
+            <label className={label} htmlFor="prompt">{type === "true_false" ? "Statement" : "Question"}</label>
             <textarea
               id="prompt"
               rows={3}
               className={input}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="e.g. How many rickshaws are waiting at the stop line?"
+              placeholder={
+                type === "true_false"
+                  ? "e.g. The bus in the right lane is blocking the crosswalk."
+                  : type === "description"
+                    ? "e.g. Why has the traffic on the left stopped?"
+                    : "e.g. How many rickshaws are waiting at the stop line?"
+              }
             />
           </div>
-          <div className="space-y-2">
-            <span className={label}>Options — mark the correct one</span>
-            {options.map((option, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="correct"
-                  aria-label={`Option ${i + 1} is correct`}
-                  checked={correct === i}
-                  onChange={() => setCorrect(i)}
-                  className="h-4 w-4 accent-[var(--accent)]"
-                />
-                <input
-                  className={input}
-                  value={option}
-                  placeholder={`Option ${i + 1}`}
-                  onChange={(e) => setOptions((list) => list.map((o, j) => (j === i ? e.target.value : o)))}
-                />
-                {options.length > 2 && (
+          {type === "true_false" && (
+            <div>
+              <span className={label}>Is the statement true or false?</span>
+              <div className="grid grid-cols-2 gap-2">
+                {["True", "False"].map((t, i) => (
                   <button
+                    key={t}
                     type="button"
-                    className="px-2 text-muted hover:text-foreground"
-                    aria-label={`Remove option ${i + 1}`}
-                    onClick={() => {
-                      setOptions((list) => list.filter((_, j) => j !== i));
-                      setCorrect((c) => (c === i ? -1 : c > i ? c - 1 : c));
-                    }}
+                    aria-pressed={truth === i}
+                    onClick={() => setTruth(i)}
+                    className={`rounded-lg border p-3 text-sm font-medium transition ${
+                      truth === i ? "border-accent bg-accent/5 text-accent" : "border-line bg-surface hover:bg-background"
+                    }`}
                   >
-                    ✕
+                    {t}
                   </button>
-                )}
+                ))}
               </div>
-            ))}
-            {options.length < 5 && (
-              <button type="button" className={buttonSecondary} onClick={() => setOptions((list) => [...list, ""])}>
-                Add option
-              </button>
-            )}
-            <p className={hint}>
-              2–5 options. Yes/no questions are just two options. Checkers see the options in a shuffled order.
-            </p>
-          </div>
+              <p className={hint}>Checkers see the statement and answer True or False themselves.</p>
+            </div>
+          )}
+          {type === "description" && (
+            <div>
+              <label className={label} htmlFor="answer">Answer</label>
+              <textarea
+                id="answer"
+                rows={3}
+                className={input}
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                placeholder="The answer, in a sentence or two."
+              />
+              <p className={hint}>
+                Checkers write their own answer without seeing yours, then judge whether the two mean the same.
+              </p>
+            </div>
+          )}
+          {type === "mcq" && (
+            <div className="space-y-2">
+              <span className={label}>Options — mark the correct one</span>
+              {options.map((option, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="correct"
+                    aria-label={`Option ${i + 1} is correct`}
+                    checked={correct === i}
+                    onChange={() => setCorrect(i)}
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  <input
+                    className={input}
+                    value={option}
+                    placeholder={`Option ${i + 1}`}
+                    onChange={(e) => setOptions((list) => list.map((o, j) => (j === i ? e.target.value : o)))}
+                  />
+                  {options.length > 2 && (
+                    <button
+                      type="button"
+                      className="px-2 text-muted hover:text-foreground"
+                      aria-label={`Remove option ${i + 1}`}
+                      onClick={() => {
+                        setOptions((list) => list.filter((_, j) => j !== i));
+                        setCorrect((c) => (c === i ? -1 : c > i ? c - 1 : c));
+                      }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {options.length < 5 && (
+                <button type="button" className={buttonSecondary} onClick={() => setOptions((list) => [...list, ""])}>
+                  Add option
+                </button>
+              )}
+              <p className={hint}>
+                2–5 options. Yes/no questions are just two options. Checkers see the options in a shuffled order.
+              </p>
+            </div>
+          )}
         </section>
 
         {error && <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>}

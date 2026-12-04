@@ -9,7 +9,8 @@ import {
   saveTagAction,
   saveTagGroupAction,
 } from "../../actions/admin";
-import { PageHeader, VBadge } from "../../ui/components";
+import { QUESTION_TYPE_LABEL, QUESTION_TYPES } from "@/server/engine";
+import { PageHeader, TypeBadge, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, hint, input, label, select } from "../../ui/styles";
 import ActionForm from "../ActionForm";
@@ -27,7 +28,7 @@ export default async function TaxonomyPage() {
       <SettingsTabs />
       <PageHeader
         title="Taxonomy"
-        sub="Types, subtypes and scene tags. Changes apply to new questions; existing questions keep the verifiability they were written with. Deleting a subtype moves its questions to Uncategorised, where you can file them again."
+        sub="Types, subtypes and scene tags. Each subtype sets how its questions are checked (verifiability) and what kind of question annotators write in it: multiple choice, true/false or description. Changes apply to new questions; existing questions keep the verifiability and question type they were written with. Deleting a subtype moves its questions to Uncategorised, where you can file them again."
       />
 
       {taxonomy.map((category) => (
@@ -56,6 +57,7 @@ export default async function TaxonomyPage() {
                   <summary className="flex cursor-pointer items-start gap-3 px-4 py-2.5 text-sm">
                     <span className="w-10 shrink-0 text-muted">{s.code}</span>
                     <VBadge v={s.verifiability} />
+                    <TypeBadge type={s.question_type} />
                     <span className="min-w-0 flex-1">
                       {s.name} {s.regional && "★"}
                       {s.keywords && <span className="block text-xs text-muted">{s.keywords}</span>}
@@ -215,6 +217,24 @@ function SubtypeForm({
           <option value="I">I · Inferential (2 in turn)</option>
         </select>
       </div>
+      <fieldset className="sm:col-span-3">
+        <legend className={label}>Question type</legend>
+        <div className="inline-flex flex-wrap overflow-hidden rounded-lg border border-line">
+          {QUESTION_TYPES.map((t) => (
+            <label
+              key={t}
+              className="cursor-pointer border-line px-3 py-1.5 text-sm not-last:border-r hover:bg-background has-[:checked]:bg-accent has-[:checked]:text-white has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50"
+            >
+              <input type="radio" name="question_type" value={t} defaultChecked={(subtype?.question_type ?? "mcq") === t} className="sr-only" />
+              {QUESTION_TYPE_LABEL[t]}
+            </label>
+          ))}
+        </div>
+        <p className={hint}>
+          Every question in this subtype is written this way.
+          {used && " Questions already written keep the type they were written with."}
+        </p>
+      </fieldset>
       <div className="sm:col-span-2">
         <label className={label}>Keywords / example</label>
         <input name="keywords" defaultValue={subtype?.keywords ?? ""} className={input} />

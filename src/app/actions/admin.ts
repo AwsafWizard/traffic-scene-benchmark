@@ -203,6 +203,7 @@ export async function saveSubtypeAction(_prev: AdminState, form: FormData): Prom
       name: text(form, "name"),
       keywords: text(form, "keywords"),
       verifiability: text(form, "verifiability"),
+      question_type: text(form, "question_type") || "mcq",
       regional: flag(form, "regional"),
       sort: num(form, "sort") || 0,
       active: flag(form, "active"),
@@ -393,7 +394,7 @@ export async function adminAnswerAction(_prev: AdminState, form: FormData): Prom
   return guarded(async () => {
     const me = await admin();
     const id = text(form, "question_id");
-    const result = await recordAdminAnswer(me.id, id, text(form, "choice"));
+    const result = await recordAdminAnswer(me.id, id, text(form, "choice"), text(form, "answer"));
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/questions/${id}`);
     return undefined;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkComplete, decide, needsJudgment, shuffled, type CheckFacts, type QuestionFacts } from "../src/server/engine";
+import { allowedJudgments, checkComplete, decide, needsJudgment, optionOrder, shuffled, type CheckFacts, type QuestionFacts } from "../src/server/engine";
 
 const q = (verifiability: QuestionFacts["verifiability"]): QuestionFacts => ({ verifiability, correct_option: "a" });
 const check = (partial: Partial<CheckFacts>): CheckFacts => ({ role: null, blind_choice: null, judgment: null, ...partial });
@@ -78,6 +78,39 @@ describe("I: two checkers in turn", () => {
         check({ role: "third", blind_choice: "b", judgment: "not_all_agree" }),
       ]),
     ).toEqual({ state: "flagged", reason: "third_disagreed" });
+  });
+});
+
+describe("description questions: typed answers, always compared", () => {
+  const d = (verifiability: QuestionFacts["verifiability"]): QuestionFacts => ({ verifiability, correct_option: "a", question_type: "description" });
+  it("V: always asks the checker to compare, then accepts 'same'", () => {
+    const blind = check({ role: "v", blind_choice: "typed" });
+    expect(needsJudgment(d("V"), blind)).toBe(true);
+    expect(decide(d("V"), [blind])).toEqual({ state: "pending" });
+    expect(decide(d("V"), [{ ...blind, judgment: "same" }])).toEqual({ state: "accepted", resolution: "agreed" });
+    expect(decide(d("V"), [{ ...blind, judgment: "misread" }])).toEqual({ state: "accepted", resolution: "misread" });
+    expect(decide(d("V"), [{ ...blind, judgment: "setter_mistake" }])).toEqual({ state: "flagged", reason: "setter_mistake" });
+  });
+  it("C: each checker judges the setter's answer; all must agree", () => {
+    const a = check({ role: "c", blind_choice: "typed" });
+    expect(needsJudgment(d("C"), a)).toBe(true);
+    expect(decide(d("C"), [{ ...a, judgment: "agree" }, a])).toEqual({ state: "pending" });
+    expect(decide(d("C"), [{ ...a, judgment: "agree" }, { ...a, judgment: "agree" }])).toEqual({ state: "accepted", resolution: "agreed" });
+    expect(decide(d("C"), [{ ...a, judgment: "agree" }, { ...a, judgment: "disagree" }]).state).toBe("flagged");
+  });
+  it("offers 'same' only on description V checks, and a judgment to C checkers", () => {
+    expect(allowedJudgments("v", true)).toContain("same");
+    expect(allowedJudgments("v")).not.toContain("same");
+    expect(allowedJudgments("c", true)).toEqual(["agree", "disagree"]);
+    expect(allowedJudgments("c")).toEqual([]);
+  });
+});
+
+describe("optionOrder", () => {
+  it("keeps true/false in order and shuffles multiple choice", () => {
+    const tf = [{ id: "a" }, { id: "b" }];
+    for (let i = 0; i < 20; i++) expect(optionOrder("true_false", tf)).toEqual(["a", "b"]);
+    expect(optionOrder("mcq", [{ id: "a" }, { id: "b" }, { id: "c" }]).sort()).toEqual(["a", "b", "c"]);
   });
 });
 

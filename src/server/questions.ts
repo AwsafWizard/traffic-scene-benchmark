@@ -1,7 +1,7 @@
 import "server-only";
 import { audit } from "./audit";
 import { sql, type Tx } from "./db";
-import { shuffled, type Verifiability } from "./engine";
+import { optionOrder, type QuestionType, type Verifiability } from "./engine";
 import { liveSprint, sprintAssignments, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
@@ -11,6 +11,9 @@ export type Option = {
 };
 
 const OPTION_IDS = ["a", "b", "c", "d", "e"];
+/** A true/false question's options, always in this order. */
+export const TRUE_FALSE = ["True", "False"];
+const MAX_ANSWER = 1000;
 const fail = (error: string): Result => ({ ok: false, error });
 
 export interface QuestionInput {
@@ -21,13 +24,31 @@ export interface QuestionInput {
   correctIndex: number;
 }
 
-/** The rules for a question's content, shared by writing, editing and admin fixes. */
-export function validateQuestionContent(input: Pick<QuestionInput, "prompt" | "options" | "correctIndex">):
+/**
+ * The rules for a question's content, shared by writing, editing and admin fixes.
+ * A true/false question always has the options True and False; a description
+ * question keeps the setter's written answer as its one option.
+ */
+export function validateQuestionContent(
+  input: Pick<QuestionInput, "prompt" | "options" | "correctIndex">,
+  type: QuestionType = "mcq",
+):
   | { ok: true; prompt: string; options: Option[]; correct: string }
   | { ok: false; error: string } {
   const prompt = input.prompt.trim();
-  if (!prompt) return { ok: false, error: "Write the question." };
+  if (!prompt) return { ok: false, error: type === "true_false" ? "Write the statement." : "Write the question." };
   if (prompt.length > 2000) return { ok: false, error: "Keep the question under 2,000 characters." };
+  if (type === "true_false") {
+    if (input.correctIndex !== 0 && input.correctIndex !== 1) return { ok: false, error: "Mark whether it's true or false." };
+    const options = TRUE_FALSE.map((text, i) => ({ id: OPTION_IDS[i], text }));
+    return { ok: true, prompt, options, correct: options[input.correctIndex].id };
+  }
+  if (type === "description") {
+    const answer = (input.options[0] ?? "").trim();
+    if (!answer) return { ok: false, error: "Write the answer." };
+    if (answer.length > MAX_ANSWER) return { ok: false, error: "Keep the answer under 1,000 characters." };
+    return { ok: true, prompt, options: [{ id: OPTION_IDS[0], text: answer }], correct: OPTION_IDS[0] };
+  }
   const texts = input.options.map((o) => o.trim());
   if (texts.some((t) => !t)) return { ok: false, error: "Fill in every option, or remove the empty ones." };
   if (texts.length < 2 || texts.length > 5) return { ok: false, error: "Give 2 to 5 options." };
@@ -40,15 +61,23 @@ export function validateQuestionContent(input: Pick<QuestionInput, "prompt" | "o
   return { ok: true, prompt, options, correct: options[input.correctIndex].id };
 }
 
+export interface TopicSubtype {
+  id: number;
+  code: string;
+  name: string;
+  verifiability: Verifiability;
+  question_type: QuestionType;
+}
+
 /** The live sprint's topics for one annotator, with the subtypes each allows. */
 export async function myTopics(userId: string) {
   const sprint = await liveSprint();
-  if (!sprint) return { sprint: null, topics: [] as (Assignment & { subtypes: { id: number; code: string; name: string; verifiability: Verifiability }[] })[] };
+  if (!sprint) return { sprint: null, topics: [] as (Assignment & { subtypes: TopicSubtype[] })[] };
   const assignments = await sprintAssignments(sprint.id, userId);
   const topics = [];
   for (const a of assignments) {
-    const subtypes = await sql<{ id: number; code: string; name: string; verifiability: Verifiability }[]>`
-      select id, code, name, verifiability from subtypes
+    const subtypes = await sql<TopicSubtype[]>`
+      select id, code, name, verifiability, question_type from subtypes
       where active and ${a.subtype_id ? sql`id = ${a.subtype_id}` : sql`category_id = ${a.category_id}`}
       order by sort, code`;
     topics.push({ ...a, subtypes });
@@ -67,30 +96,30 @@ async function missingRequiredTags(imageId: string): Promise<string[]> {
 }
 
 export async function createQuestion(userId: string, assignmentId: number, input: QuestionInput): Promise<Result & { id?: string }> {
-  const content = validateQuestionContent(input);
-  if (!content.ok) return content;
-
   const sprint = await liveSprint();
   if (sprint?.status !== "writing") return fail("Writing is closed right now.");
   const [assignment] = await sql<{ category_id: number; subtype_id: number | null }[]>`
     select category_id, subtype_id from assignments
     where id = ${assignmentId} and annotator_id = ${userId} and sprint_id = ${sprint.id}`;
   if (!assignment) return fail("That topic isn't assigned to you.");
-  const [subtype] = await sql<{ verifiability: Verifiability }[]>`
-    select verifiability from subtypes where id = ${input.subtypeId} and active
+  const [subtype] = await sql<{ verifiability: Verifiability; question_type: QuestionType }[]>`
+    select verifiability, question_type from subtypes where id = ${input.subtypeId} and active
       and category_id = ${assignment.category_id}
       and ${assignment.subtype_id ? sql`id = ${assignment.subtype_id}` : sql`true`}`;
   if (!subtype) return fail("Pick a subtype from your topic.");
+  // The subtype decides the question's type.
+  const content = validateQuestionContent(input, subtype.question_type);
+  if (!content.ok) return content;
   const [image] = await sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`;
   if (!image) return fail("Pick one of your images.");
   const missing = await missingRequiredTags(input.imageId);
   if (missing.length) return fail(`Tag the image first: ${missing.join(", ")}.`);
 
   const [row] = await sql<{ id: string }[]>`
-    insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability,
+    insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, question_type,
                            prompt, options, correct_option)
     values (${sprint.id}, ${assignmentId}, ${userId}, ${input.imageId}, ${input.subtypeId}, ${subtype.verifiability},
-            ${content.prompt}, ${sql.json(content.options)}, ${content.correct})
+            ${subtype.question_type}, ${content.prompt}, ${sql.json(content.options)}, ${content.correct})
     returning id`;
   return { ok: true, id: row.id };
 }
@@ -114,18 +143,19 @@ export async function updateQuestion(
   questionId: string,
   input: QuestionInput,
 ): Promise<Result & { rechecking?: boolean }> {
-  const content = validateQuestionContent(input);
-  if (!content.ok) return content;
   const [q] = await sql<{ status: string; sprint_status: string; assignment_id: number; category_id: number; topic_subtype: number | null }[]>`
     select q.status, s.status as sprint_status, q.assignment_id, a.category_id, a.subtype_id as topic_subtype
     from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
     where q.id = ${questionId} and q.author_id = ${userId}`;
   if (!q) return fail("Question not found.");
   if (!setterCanEdit(q.status, q.sprint_status)) return fail("This question can't be edited any more.");
-  const [subtype] = await sql<{ verifiability: Verifiability }[]>`
-    select verifiability from subtypes where id = ${input.subtypeId} and category_id = ${q.category_id}
+  const [subtype] = await sql<{ verifiability: Verifiability; question_type: QuestionType }[]>`
+    select verifiability, question_type from subtypes where id = ${input.subtypeId} and category_id = ${q.category_id}
       and ${q.topic_subtype ? sql`id = ${q.topic_subtype}` : sql`true`}`;
   if (!subtype) return fail("Pick a subtype from your topic.");
+  // The form is laid out for the subtype's type, so saving gives the question that type.
+  const content = validateQuestionContent(input, subtype.question_type);
+  if (!content.ok) return content;
   const [image] = await sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`;
   if (!image) return fail("Pick one of your images.");
 
@@ -139,6 +169,7 @@ export async function updateQuestion(
     // A question that has been checked keeps the verifiability it was checked under.
     await tx`update questions set subtype_id = ${input.subtypeId}, image_id = ${input.imageId},
                prompt = ${content.prompt}, options = ${tx.json(content.options)}, correct_option = ${content.correct},
+               question_type = ${subtype.question_type},
                verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
                updated_at = now()
              where id = ${questionId}`;
@@ -172,7 +203,8 @@ async function restartChecking(tx: Tx, questionId: string, verifying: boolean) {
     await tx`update questions set status = 'flagged', resolution = 'resubmitted', updated_at = now() where id = ${questionId}`;
     return { again: false, removed };
   }
-  const [q] = await tx<{ options: Option[]; assignment_id: number }[]>`select options, assignment_id from questions where id = ${questionId}`;
+  const [q] = await tx<{ options: Option[]; assignment_id: number; question_type: QuestionType }[]>`
+    select options, assignment_id, question_type from questions where id = ${questionId}`;
   // A checker the admin has since swapped out of the topic hands over to whoever
   // replaced them.
   const slots = (await tx<{ checker_id: string }[]>`
@@ -183,7 +215,7 @@ async function restartChecking(tx: Tx, questionId: string, verifying: boolean) {
     checker_id: slots.includes(c.checker_id) ? c.checker_id : (spare.shift() ?? c.checker_id),
     // I roles go to whoever answers first, as before.
     role: c.role === "v" || c.role === "c" ? c.role : null,
-    option_order: shuffled(q.options.map((o) => o.id)),
+    option_order: optionOrder(q.question_type, q.options),
   }));
   await tx`insert into checks (question_id, checker_id, role, option_order)
            select question_id, checker_id, role, option_order
@@ -265,6 +297,7 @@ export interface QuestionRecord {
   author_id: string;
   subtype_id: number;
   verifiability: Verifiability;
+  question_type: QuestionType;
   prompt: string;
   options: Option[];
   correct_option: string;
@@ -326,13 +359,21 @@ export type ReviewAction = "accept" | "fix" | "send_back" | "drop" | "restore";
  * The admin's blind answer, given before the question page shows the setter's
  * answer. Answering again replaces it.
  */
-export async function recordAdminAnswer(adminId: string, questionId: string, choice: string): Promise<Result> {
+export async function recordAdminAnswer(adminId: string, questionId: string, choice: string, noteInput = ""): Promise<Result> {
   const q = await getQuestion(questionId);
   if (!q) return fail("Question not found.");
-  if (choice !== "none" && choice !== "cant_tell" && !q.options.some((o) => o.id === choice)) return fail("Pick an answer.");
-  await sql`insert into admin_answers (question_id, choice) values (${questionId}, ${choice})
-            on conflict (question_id) do update set choice = excluded.choice, answered_at = now()`;
-  await audit(adminId, "question.admin_answer", questionId, { choice, setter: q.correct_option });
+  const note = noteInput.trim();
+  if (q.question_type === "description") {
+    // The admin types their own answer, or says it can't be told.
+    if (choice !== "typed" && choice !== "cant_tell") return fail("Write your answer.");
+    if (choice === "typed" && !note) return fail("Write your answer.");
+    if (note.length > MAX_ANSWER) return fail("Keep it under 1,000 characters.");
+  } else if (choice !== "none" && choice !== "cant_tell" && !q.options.some((o) => o.id === choice)) {
+    return fail("Pick an answer.");
+  }
+  await sql`insert into admin_answers (question_id, choice, note) values (${questionId}, ${choice}, ${note || null})
+            on conflict (question_id) do update set choice = excluded.choice, note = excluded.note, answered_at = now()`;
+  await audit(adminId, "question.admin_answer", questionId, { choice, note: note || null, setter: q.correct_option });
   return { ok: true };
 }
 
@@ -362,7 +403,7 @@ export async function reviewQuestion(
         prompt: input.prompt ?? q.prompt,
         options: input.options ?? q.options.map((o) => o.text),
         correctIndex: input.correctIndex ?? q.options.findIndex((o) => o.id === q.correct_option),
-      });
+      }, q.question_type);
       if (!content.ok) return content;
       // Keep option ids stable for options whose position didn't change, so the
       // recorded checker and model choices still point at the same text.

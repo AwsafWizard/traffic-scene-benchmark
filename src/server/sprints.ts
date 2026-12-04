@@ -2,7 +2,8 @@ import "server-only";
 import { audit } from "./audit";
 import { sql } from "./db";
 import { drawCheckers, type DrawTopic } from "./draw";
-import { shuffled, type Verifiability } from "./engine";
+import { optionOrder, shuffled, type QuestionType, type Verifiability } from "./engine";
+import type { Option } from "./questions";
 import { topicSubtypeIds } from "./taxonomy";
 
 /**
@@ -296,8 +297,8 @@ export async function startVerification(adminId: string, sprintId: number): Prom
     const [sprint] = await tx<Sprint[]>`select * from sprints where id = ${sprintId} for update`;
     if (sprint?.status !== "writing") return fail("Only a sprint in its writing stage can start verification.");
 
-    const questions = await tx<{ id: string; assignment_id: number; verifiability: Verifiability; options: { id: string }[] }[]>`
-      select id, assignment_id, verifiability, options from questions
+    const questions = await tx<{ id: string; assignment_id: number; verifiability: Verifiability; question_type: QuestionType; options: Option[] }[]>`
+      select id, assignment_id, verifiability, question_type, options from questions
       where sprint_id = ${sprintId} and status = 'written' order by assignment_id, created_at, id`;
     if (questions.length === 0) return fail("No questions have been written yet.");
 
@@ -314,7 +315,7 @@ export async function startVerification(adminId: string, sprintId: number): Prom
     for (const q of questions) {
       const checkers = byTopic.get(q.assignment_id);
       if (!checkers || checkers.length < 2) return fail("Every topic with questions needs two checkers. Draw them first.");
-      const order = () => shuffled(q.options.map((o) => o.id));
+      const order = () => optionOrder(q.question_type, q.options);
       if (q.verifiability === "V") {
         const turn = vTurn.get(q.assignment_id) ?? 0;
         vTurn.set(q.assignment_id, turn + 1);
@@ -346,7 +347,9 @@ export async function closeSprint(adminId: string, sprintId: number): Promise<Re
 /**
  * Picks the model-check sample: the sprint's percentage of questions, drawn at
  * random within every subtype (at least one per subtype), so each is covered.
- * Kept in the database, so the same sample is used every time.
+ * Kept in the database, so the same sample is used every time. Description
+ * questions are left out: a model's free-text answer can't be scored against
+ * the setter's automatically.
  */
 export async function drawModelSample(adminId: string, sprintId: number): Promise<Result & { size?: number }> {
   const sprint = await getSprint(sprintId);
@@ -359,7 +362,8 @@ export async function drawModelSample(adminId: string, sprintId: number): Promis
   if (answered) return fail("Model answers are already recorded against this sample, so it can't be redrawn.");
 
   const questions = await sql<{ id: string; subtype_id: number }[]>`
-    select id, subtype_id from questions where sprint_id = ${sprintId} and status <> 'dropped'`;
+    select id, subtype_id from questions
+    where sprint_id = ${sprintId} and status <> 'dropped' and question_type <> 'description'`;
   const bySubtype = new Map<number, string[]>();
   for (const q of questions) bySubtype.set(q.subtype_id, [...(bySubtype.get(q.subtype_id) ?? []), q.id]);
   const picked: string[] = [];

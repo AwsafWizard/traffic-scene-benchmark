@@ -28,6 +28,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
       (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
       (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}
         and c.blind_choice is not null and (c.judgment is not null or not (q.verifiability = 'I'
+        or q.question_type = 'description'
         or (q.verifiability = 'V' and c.blind_choice <> q.correct_option)))) as checks_done,
       (select count(*)::int from model_samples where sprint_id = ${id}) as sample`;
   const totalTarget = assignments.reduce((sum, a) => sum + a.target, 0);

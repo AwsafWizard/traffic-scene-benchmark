@@ -5,11 +5,14 @@ import {
   CANT_TELL,
   checkComplete,
   decide,
+  isOpen,
   needsJudgment,
   NONE,
+  TYPED,
   type CheckFacts,
   type CheckRole,
   type Judgment,
+  type QuestionType,
   type Verifiability,
 } from "./engine";
 import type { Option } from "./questions";
@@ -48,8 +51,8 @@ export interface QueueItem {
 
 /** Everything this person still has to do in the live sprint, blind steps first. */
 export async function myQueue(userId: string): Promise<{ todo: QueueItem[]; done: number }> {
-  const rows = await sql<(CheckRow & { verifiability: Verifiability; correct_option: string; subtype_code: string; subtype_name: string; prompt: string })[]>`
-    select c.*, q.verifiability, q.correct_option, q.prompt, st.code as subtype_code, st.name as subtype_name
+  const rows = await sql<(CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string; subtype_code: string; subtype_name: string; prompt: string })[]>`
+    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, st.code as subtype_code, st.name as subtype_name
     from checks c join questions q on q.id = c.question_id join sprints s on s.id = q.sprint_id
     join subtypes st on st.id = q.subtype_id
     where c.checker_id = ${userId} and s.status = 'verifying'
@@ -84,9 +87,13 @@ export type TaskView = {
   check_id: string;
   role: CheckRole | null;
   verifiability: Verifiability;
+  question_type: QuestionType;
   subtype: string;
   prompt: string;
-  /** Options in the order this checker sees them. */
+  /**
+   * Options in the order this checker sees them. Empty on a description
+   * question's blind step, where the one "option" is the setter's answer.
+   */
   options: Option[];
   image: StoredImage;
 } & (
@@ -103,11 +110,11 @@ export type TaskView = {
 
 export async function getTask(userId: string, checkId: string): Promise<TaskView | null> {
   const [row] = await sql<(CheckRow & {
-    verifiability: Verifiability; correct_option: string; prompt: string; options: Option[];
+    verifiability: Verifiability; question_type: QuestionType; correct_option: string; prompt: string; options: Option[];
     subtype_code: string; subtype_name: string; image_id: string; storage: "cloudinary" | "local";
     storage_key: string; version: string | null; sprint_status: string;
   })[]>`
-    select c.*, q.verifiability, q.correct_option, q.prompt, q.options, st.code as subtype_code,
+    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, st.code as subtype_code,
       st.name as subtype_name, i.id as image_id, i.storage, i.storage_key, i.version, s.status as sprint_status
     from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
     join images i on i.id = q.image_id join sprints s on s.id = q.sprint_id
@@ -119,13 +126,16 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   }
 
   const byId = new Map(row.options.map((o) => [o.id, o]));
+  const blindStep = row.blind_choice === null;
   const base = {
     check_id: row.id,
     role: row.role,
     verifiability: row.verifiability,
+    question_type: row.question_type,
     subtype: `${row.subtype_code} ${row.subtype_name}`,
     prompt: row.prompt,
-    options: row.option_order.map((id) => byId.get(id)!).filter(Boolean),
+    // A description question's only option is the setter's answer: never sent before the blind answer is in.
+    options: isOpen(row) && blindStep ? [] : row.option_order.map((id) => byId.get(id)!).filter(Boolean),
     image: { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version },
   };
 
@@ -146,10 +156,10 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   return { ...base, step: "done", summary: doneSummary(row) };
 }
 
-function doneSummary(row: CheckRow & { verifiability: Verifiability; correct_option: string }): string {
+function doneSummary(row: CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string }): string {
   switch (row.verifiability) {
     case "V":
-      if (row.blind_choice === row.correct_option) return "Your answer matched the setter's.";
+      if (isOpen(row) ? row.judgment === "same" : row.blind_choice === row.correct_option) return "Your answer matched the setter's.";
       return row.judgment === "misread"
         ? "You said you misread it, so the setter's answer stands."
         : "You reported a mistake by the setter. The admin will review it.";
@@ -165,8 +175,8 @@ function doneSummary(row: CheckRow & { verifiability: Verifiability; correct_opt
 
 /** Re-decides a question from its checks, inside the caller's transaction. */
 async function settle(tx: Tx, questionId: string): Promise<void> {
-  const [q] = await tx<{ verifiability: Verifiability; correct_option: string; status: string }[]>`
-    select verifiability, correct_option, status from questions where id = ${questionId}`;
+  const [q] = await tx<{ verifiability: Verifiability; question_type: QuestionType; correct_option: string; status: string }[]>`
+    select verifiability, question_type, correct_option, status from questions where id = ${questionId}`;
   if (q.status !== "checking") return;
   const checks = await tx<CheckFacts[]>`select role, blind_choice, judgment from checks where question_id = ${questionId}`;
   const outcome = decide(q, checks);
@@ -180,8 +190,8 @@ async function settle(tx: Tx, questionId: string): Promise<void> {
 async function lockCheck(tx: Tx, userId: string, checkId: string) {
   // Lock the question row so two checkers answering at the same moment are
   // processed one after the other (this is what decides who is "second").
-  const [row] = await tx<(CheckRow & { verifiability: Verifiability; correct_option: string; options: Option[]; status: string; sprint_status: string })[]>`
-    select c.*, q.verifiability, q.correct_option, q.options, q.status, s.status as sprint_status
+  const [row] = await tx<(CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string; options: Option[]; status: string; sprint_status: string })[]>`
+    select c.*, q.verifiability, q.question_type, q.correct_option, q.options, q.status, s.status as sprint_status
     from checks c join questions q on q.id = c.question_id join sprints s on s.id = q.sprint_id
     where c.id = ${checkId} and c.checker_id = ${userId}
     for update of q, c`;
@@ -196,8 +206,12 @@ export async function submitBlind(userId: string, checkId: string, choice: strin
     if (row.sprint_status !== "verifying") return fail("Verification for this sprint has ended.");
     if (row.blind_choice !== null) return fail("You've already answered this one.");
 
-    const special = choice === NONE || choice === CANT_TELL;
-    if (!special && !row.options.some((o) => o.id === choice)) return fail("Pick one of the options.");
+    const open = isOpen(row);
+    // On a description question the checker types their answer; it's kept as the note.
+    const special = choice === CANT_TELL || (open ? choice === TYPED : choice === NONE);
+    const picked = !open && row.options.some((o) => o.id === choice);
+    if (!special && !picked) return fail(open ? "Write your answer." : "Pick one of the options.");
+    if (choice === TYPED && !note) return fail("Write your answer.");
     if (choice === NONE && !note) return fail("Type what the correct answer is.");
     if (choice === CANT_TELL && !note) return fail("Say why it can't be told from the image.");
     if (note.length > MAX_NOTE) return fail("Keep it under 1,000 characters.");
@@ -230,7 +244,8 @@ export async function submitJudgment(
     if (row.blind_choice === null) return fail("Answer the question first.");
     if (row.judgment !== null) return fail("You've already finished this one.");
     if (!needsJudgment(row, row) || !row.role) return fail("Nothing more is needed here.");
-    if (!allowedJudgments(row.role).includes(judgment as Judgment)) return fail("Pick one of the choices.");
+    if (!allowedJudgments(row.role, isOpen(row)).includes(judgment as Judgment)) return fail("Pick one of the choices.");
+    if (judgment === "same" && row.blind_choice !== TYPED) return fail("Pick one of the choices.");
 
     const needsReason = ["setter_mistake", "disagree", "not_all_agree"].includes(judgment);
     if (needsReason && !reason) return fail("Give a short reason.");

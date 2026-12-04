@@ -1,6 +1,6 @@
 import "server-only";
 import { sql, type Tx } from "./db";
-import type { Verifiability } from "./engine";
+import { QUESTION_TYPES, type QuestionType, type Verifiability } from "./engine";
 
 export interface Subtype {
   id: number;
@@ -9,6 +9,8 @@ export interface Subtype {
   name: string;
   keywords: string | null;
   verifiability: Verifiability;
+  /** Every question written in this subtype has this type. */
+  question_type: QuestionType;
   regional: boolean;
   sort: number;
   active: boolean;
@@ -50,7 +52,7 @@ export async function getTaxonomy({ activeOnly = false } = {}): Promise<Category
     where ${activeOnly ? sql`active` : sql`true`}
     order by sort, code`;
   const subtypes = await sql<Subtype[]>`
-    select id, category_id, code, name, keywords, verifiability, regional, sort, active, system from subtypes
+    select id, category_id, code, name, keywords, verifiability, question_type, regional, sort, active, system from subtypes
     where ${activeOnly ? sql`active` : sql`true`}
     order by sort, code`;
   return categories.map((c) => ({ ...c, subtypes: subtypes.filter((s) => s.category_id === c.id) }));
@@ -103,12 +105,13 @@ export async function saveCategory(input: { id?: number; code: string; name: str
 
 export async function saveSubtype(input: {
   id?: number; category_id: number; code: string; name: string; keywords: string;
-  verifiability: string; regional: boolean; sort: number; active: boolean;
+  verifiability: string; question_type: string; regional: boolean; sort: number; active: boolean;
 }): Promise<Saved> {
   const code = input.code.trim();
   const name = input.name.trim();
   if (!code || !name) return bad("A subtype needs a code and a name.");
   if (!["V", "C", "I"].includes(input.verifiability)) return bad("Pick V, C or I.");
+  if (!QUESTION_TYPES.includes(input.question_type as QuestionType)) return bad("Pick a question type.");
   const [category] = await sql`select 1 from categories where id = ${input.category_id}`;
   if (!category) return bad("Pick the type it belongs to.");
   const [clash] = await sql`select 1 from subtypes where code = ${code} and id <> ${input.id ?? 0}`;
@@ -121,11 +124,11 @@ export async function saveSubtype(input: {
     }
     await sql`update subtypes set category_id = ${input.category_id}, code = ${code}, name = ${name},
               keywords = ${input.keywords.trim() || null}, verifiability = ${input.verifiability},
-              regional = ${input.regional}, sort = ${input.sort}, active = ${input.active} where id = ${input.id}`;
+              question_type = ${input.question_type}, regional = ${input.regional}, sort = ${input.sort}, active = ${input.active} where id = ${input.id}`;
   } else {
-    await sql`insert into subtypes (category_id, code, name, keywords, verifiability, regional, sort, active)
+    await sql`insert into subtypes (category_id, code, name, keywords, verifiability, question_type, regional, sort, active)
               values (${input.category_id}, ${code}, ${name}, ${input.keywords.trim() || null}, ${input.verifiability},
-                      ${input.regional}, ${input.sort}, ${input.active})`;
+                      ${input.question_type}, ${input.regional}, ${input.sort}, ${input.active})`;
   }
   return { ok: true };
 }

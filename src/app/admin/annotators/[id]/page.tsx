@@ -21,6 +21,8 @@ const JUDGMENT_LABEL: Record<string, string> = {
   not_all_agree: "Said not all three agree",
   none: "Picked “None of these”",
   cant_tell: "Picked “Can't tell”",
+  same: "Said their answer means the same as the setter's",
+  typed: "Answered in their own words",
 };
 
 export default async function AnnotatorPage({ params, searchParams }: PageProps<"/admin/annotators/[id]">) {

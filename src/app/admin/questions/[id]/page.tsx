@@ -7,7 +7,7 @@ import { imageSrc } from "@/server/storage";
 import { questionDetail } from "@/server/stats";
 import { getTaxonomy } from "@/server/taxonomy";
 import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, runModelAction } from "../../../actions/admin";
-import { PageHeader, StatusBadge, VBadge } from "../../../ui/components";
+import { PageHeader, StatusBadge, TypeBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import ZoomImage from "../../../ui/ZoomImage";
 import { buttonDanger, buttonSecondary, card, input, select, td, th } from "../../../ui/styles";
@@ -20,6 +20,7 @@ export const maxDuration = 300;
 
 const ROLE = { v: "Checker", c: "Blind checker", second: "Second", third: "Third" } as Record<string, string>;
 const JUDGMENT: Record<string, string> = {
+  same: "Same as the setter's",
   setter_mistake: "Setter made a mistake",
   misread: "I misread it",
   agree: "Agrees with the setter",
@@ -47,6 +48,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
     if (choice === null) return <span className="text-muted">not answered yet</span>;
     if (choice === "none") return <>None of these — <i>&ldquo;{note}&rdquo;</i></>;
     if (choice === "cant_tell") return <>Can&apos;t tell — <i>&ldquo;{note}&rdquo;</i></>;
+    if (choice === "typed") return <>&ldquo;{note}&rdquo;</>;
     const option = q.options.find((o) => o.id === choice);
     return (
       <span className={choice === q.correct_option ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}>
@@ -58,13 +60,19 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
   // The admin answers blind first: until then, nothing on the page gives away the
   // setter's answer (or the checkers' and models', which point at it).
   const answered = q.admin_choice !== null;
+  const open = q.question_type === "description";
   const adminChoiceText =
     q.admin_choice === "none" ? "None of these is correct"
     : q.admin_choice === "cant_tell" ? "Can't tell from the image"
+    : q.admin_choice === "typed" ? q.admin_note_answer
     : q.options.find((o) => o.id === q.admin_choice)?.text ?? q.admin_choice;
+  const setterAnswer = q.options.find((o) => o.id === q.correct_option)?.text ?? "";
   const hiddenUntilAnswered = <p className="p-4 text-sm text-muted">Shown once you&apos;ve answered the question above.</p>;
 
-  const copyText = [q.prompt, "", ...q.options.map((o, i) => `${LETTERS[i]}. ${o.text}`)].join("\n");
+  const copyText =
+    open ? q.prompt
+    : q.question_type === "true_false" ? `${q.prompt}\n\nTrue or false?`
+    : [q.prompt, "", ...q.options.map((o, i) => `${LETTERS[i]}. ${o.text}`)].join("\n");
 
   const manualOrder = newOrder(q.options);
   const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder);
@@ -90,7 +98,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
           title={`Question ${q.code}`}
           sub={
             <span className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={q.status} /> <VBadge v={q.verifiability} long /> {q.subtype} · by{" "}
+              <StatusBadge status={q.status} /> <VBadge v={q.verifiability} long /> <TypeBadge type={q.question_type} long /> {q.subtype} · by{" "}
               <Link href={`/admin/annotators/${q.author_id}`} className="hover:underline">{q.author_name}</Link> ·{" "}
               <Link href={`/admin/sprints/${q.sprint_id}`} className="hover:underline">{q.sprint_name}</Link>
             </span>
@@ -102,6 +110,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
             questionId={q.id}
             status={q.status}
             prompt={q.prompt}
+            questionType={q.question_type}
             options={q.options}
             correctOption={q.correct_option}
           />
@@ -109,7 +118,28 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
 
         <section className={`${card} space-y-3 p-5`}>
           <p className="text-base">{q.prompt}</p>
-          {answered ? (
+          {answered && open ? (
+            <div className="space-y-1.5 text-sm">
+              <div className="rounded-md border border-emerald-500/50 bg-emerald-500/10 px-3 py-1.5">
+                <div className="text-xs text-emerald-700 dark:text-emerald-400">Setter&apos;s answer</div>
+                {setterAnswer}
+              </div>
+              <div className="rounded-md border border-line px-3 py-1.5">
+                <div className="text-xs text-muted">Your answer</div>
+                {adminChoiceText}
+              </div>
+            </div>
+          ) : !answered && open ? (
+            <ActionForm action={adminAnswerAction} className="space-y-1.5">
+              <input type="hidden" name="question_id" value={q.id} />
+              <textarea name="answer" rows={3} className={input} placeholder="Your answer, in your own words" aria-label="Your answer" />
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <SubmitButton name="choice" value="typed" pending="Saving…">Answer and show the setter&apos;s</SubmitButton>
+                <SubmitButton name="choice" value="cant_tell" className={buttonSecondary} pending="Saving…">Can&apos;t tell from the image</SubmitButton>
+                <span className="text-xs text-muted">The setter&apos;s and checkers&apos; answers stay hidden until you answer.</span>
+              </div>
+            </ActionForm>
+          ) : answered ? (
             <>
               <ol className="space-y-1.5">
                 {q.options.map((o, i) => (
@@ -128,7 +158,11 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
           ) : (
             <ActionForm action={adminAnswerAction} className="space-y-1.5">
               <input type="hidden" name="question_id" value={q.id} />
-              {[...q.options, { id: "none", text: "None of these is correct" }, { id: "cant_tell", text: "Can't tell from the image" }].map((o, i) => (
+              {[
+                ...q.options,
+                ...(q.question_type === "true_false" ? [] : [{ id: "none", text: "None of these is correct" }]),
+                { id: "cant_tell", text: "Can't tell from the image" },
+              ].map((o, i) => (
                 <label
                   key={o.id}
                   className="flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 text-sm has-[:checked]:border-accent has-[:checked]:bg-accent/10"
@@ -177,7 +211,8 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
               It gets a new code for that subtype.{" "}
               {q.status === "written"
                 ? "It takes the new subtype's verifiability."
-                : `It keeps the verifiability it was checked under (${q.verifiability}).`}
+                : `It keeps the verifiability it was checked under (${q.verifiability}).`}{" "}
+              It keeps its question type; the setter&apos;s next edit gives it the new subtype&apos;s.
             </p>
           </ActionForm>
         </details>
@@ -251,7 +286,11 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
               ))}
             </ul>
           )}
-          {models.length === 0 ? (
+          {open ? (
+            <p className="text-sm text-muted">
+              Description questions aren&apos;t part of the model check: a model&apos;s free-text answer can&apos;t be scored against the setter&apos;s automatically.
+            </p>
+          ) : models.length === 0 ? (
             <p className="text-sm text-muted">Add models on the <Link href="/admin/models" className="underline">Models</Link> page first.</p>
           ) : (
             <>
