@@ -59,12 +59,17 @@ interface Initial {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const MAX_SIDE = 4096;
+/**
+ * Longest side we upload. Models get at most 1600 px (see imageBytes), so a 4K
+ * frame would cost about 4× the upload for detail nobody uses, and uploads go
+ * to Cloudinary in the US, which is slow on a weak connection from Dhaka.
+ */
+const MAX_SIDE = 1920;
 const STORED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /**
- * Re-encodes an image as WebP at full resolution (quality 0.9) before upload.
- * That's about 7× smaller than the PNG frames we tested, with no visible loss.
+ * Re-encodes an image as WebP (quality 0.9), scaled down to MAX_SIDE, before
+ * upload. That's about 7× smaller than the PNG frames we tested, with no visible loss.
  * Falls back to JPEG where a browser can't write WebP, and keeps the original
  * if re-encoding wouldn't make it smaller. Formats we don't store (a pasted BMP
  * or GIF, say) are always re-encoded.
