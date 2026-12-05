@@ -47,24 +47,28 @@ export interface TagGroup {
 
 /** Categories with their subtypes, in display order. */
 export async function getTaxonomy({ activeOnly = false } = {}): Promise<Category[]> {
-  const categories = await sql<Omit<Category, "subtypes">[]>`
-    select id, code, name, description, sort, active, system from categories
-    where ${activeOnly ? sql`active` : sql`true`}
-    order by sort, code`;
-  const subtypes = await sql<Subtype[]>`
-    select id, category_id, code, name, keywords, verifiability, question_type, regional, sort, active, system from subtypes
-    where ${activeOnly ? sql`active` : sql`true`}
-    order by sort, code`;
+  const [categories, subtypes] = await Promise.all([
+    sql<Omit<Category, "subtypes">[]>`
+      select id, code, name, description, sort, active, system from categories
+      where ${activeOnly ? sql`active` : sql`true`}
+      order by sort, code`,
+    sql<Subtype[]>`
+      select id, category_id, code, name, keywords, verifiability, question_type, regional, sort, active, system from subtypes
+      where ${activeOnly ? sql`active` : sql`true`}
+      order by sort, code`,
+  ]);
   return categories.map((c) => ({ ...c, subtypes: subtypes.filter((s) => s.category_id === c.id) }));
 }
 
 export async function getTagGroups({ activeOnly = false } = {}): Promise<TagGroup[]> {
-  const groups = await sql<Omit<TagGroup, "tags">[]>`
-    select id, name, required, sort, active from tag_groups
-    where ${activeOnly ? sql`active` : sql`true`} order by sort, name`;
-  const tags = await sql<Tag[]>`
-    select id, group_id, name, sort, active from tags
-    where ${activeOnly ? sql`active` : sql`true`} order by sort, name`;
+  const [groups, tags] = await Promise.all([
+    sql<Omit<TagGroup, "tags">[]>`
+      select id, name, required, sort, active from tag_groups
+      where ${activeOnly ? sql`active` : sql`true`} order by sort, name`,
+    sql<Tag[]>`
+      select id, group_id, name, sort, active from tags
+      where ${activeOnly ? sql`active` : sql`true`} order by sort, name`,
+  ]);
   return groups.map((g) => ({ ...g, tags: tags.filter((t) => t.group_id === g.id) }));
 }
 
@@ -73,13 +77,6 @@ export async function subtypeUsage(): Promise<Map<number, number>> {
   const rows = await sql<{ subtype_id: number; n: number }[]>`
     select subtype_id, count(*)::int as n from questions group by subtype_id`;
   return new Map(rows.map((r) => [r.subtype_id, r.n]));
-}
-
-/** Subtype ids a topic covers: one subtype, or every subtype in the category. */
-export async function topicSubtypeIds(categoryId: number, subtypeId: number | null): Promise<number[]> {
-  if (subtypeId) return [subtypeId];
-  const rows = await sql<{ id: number }[]>`select id from subtypes where category_id = ${categoryId}`;
-  return rows.map((r) => r.id);
 }
 
 // Editing (admin only; callers check the role) ---------------------------------------------

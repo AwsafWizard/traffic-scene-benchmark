@@ -29,11 +29,13 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
   await requireAdmin();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const person = await getAnnotator(id);
+  const [person, { sprints, sprintId, value }] = await Promise.all([
+    getAnnotator(id),
+    searchParams.then((p) => resolveScope(p.sprint)),
+  ]);
   if (!person) notFound();
-  const { sprints, sprintId, value } = await resolveScope((await searchParams).sprint);
-  const [summary] = (await annotatorTable(sprintId)).filter((r) => r.id === id);
-  const d = await annotatorDetail(id, sprintId);
+  const [table, d] = await Promise.all([annotatorTable(sprintId), annotatorDetail(id, sprintId)]);
+  const [summary] = table.filter((r) => r.id === id);
   const maxDay = Math.max(1, ...d.activity.map((a) => a.written + a.checked));
 
   return (

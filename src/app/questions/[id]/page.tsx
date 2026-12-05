@@ -17,15 +17,21 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
   const user = await requireAnnotator();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const question = await getQuestion(id);
+  // Everything the page needs at once; ownership is checked before any of it is shown.
+  const [question, [meta], myImages, library, myFrames, groups] = await Promise.all([
+    getQuestion(id),
+    sql<{ sprint_status: string; category_id: number; topic_subtype: number | null; label: string }[]>`
+      select s.status as sprint_status, a.category_id, a.subtype_id as topic_subtype,
+        coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label
+      from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
+      join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
+      where q.id = ${id}`,
+    listMyImages(user.id),
+    listVideos({ activeOnly: true }),
+    myFrameCounts(user.id),
+    getTagGroups({ activeOnly: true }),
+  ]);
   if (!question || question.author_id !== user.id) notFound();
-
-  const [meta] = await sql<{ sprint_status: string; category_id: number; topic_subtype: number | null; label: string }[]>`
-    select s.status as sprint_status, a.category_id, a.subtype_id as topic_subtype,
-      coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label
-    from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
-    join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
-    where q.id = ${id}`;
   const toFix = question.status === "returned" || question.status === "dropped";
   const restarts = editRestartsChecking(question.status);
   const verifying = meta.sprint_status === "verifying";
@@ -47,16 +53,15 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
     select id, code, name, verifiability, question_type from subtypes
     where category_id = ${meta.category_id} and ${meta.topic_subtype ? sql`id = ${meta.topic_subtype}` : sql`(active or id = ${question.subtype_id})`}
     order by sort, code`;
-  const images = (await listMyImages(user.id)).map((i) => ({
+  const images = myImages.map((i) => ({
     id: i.id,
     src: imageSrc(i, 900),
     tagIds: i.tag_ids,
     sourceVideo: i.source_video,
     sourceTime: i.source_time,
   }));
-  const [library, myFrames] = await Promise.all([listVideos({ activeOnly: true }), myFrameCounts(user.id)]);
   const videos = library.map((v) => ({ id: v.id, repo: v.repo, path: v.path, name: v.name, folder: v.folder, frames: myFrames.get(v.id) ?? 0 }));
-  const tagGroups = (await getTagGroups({ activeOnly: true })).map((g) => ({
+  const tagGroups = groups.map((g) => ({
     id: g.id,
     name: g.name,
     required: g.required,

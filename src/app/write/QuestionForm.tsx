@@ -137,6 +137,8 @@ export default function QuestionForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [showAllImages, setShowAllImages] = useState(false);
+  // Questions written on this page since it loaded, per topic: saves skip a full page refresh.
+  const [writtenHere, setWrittenHere] = useState<Record<number, number>>({});
 
   /** Picks a topic and subtype and remembers them for the next visit. */
   function pick(nextAssignmentId: number, nextSubtypeId: number) {
@@ -253,12 +255,12 @@ export default function QuestionForm({
       return;
     }
     setSaved("Saved. Write the next one — the same image and subtype are still selected.");
+    setWrittenHere((w) => ({ ...w, [assignmentId]: (w[assignmentId] ?? 0) + 1 }));
     setPrompt("");
     setOptions(["", ""]);
     setCorrect(-1);
     setTruth(-1);
     setAnswer("");
-    router.refresh();
   }
 
   // Ctrl+V / ⌘V anywhere on the page uploads a copied image. Pastes without an
@@ -309,7 +311,7 @@ export default function QuestionForm({
               >
                 {topics.map((t) => (
                   <option key={t.assignmentId} value={t.assignmentId}>
-                    {t.label} — {t.written}/{t.target}
+                    {t.label} — {t.written + (writtenHere[t.assignmentId] ?? 0)}/{t.target}
                   </option>
                 ))}
               </select>

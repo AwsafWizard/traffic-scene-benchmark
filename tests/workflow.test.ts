@@ -690,4 +690,29 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       ["sprint.resume", "verifying"],
     ]);
   });
+
+  it("replaces an image's tags in one write: swaps within a group, drops removed ones", async () => {
+    const tags = await m.sql<{ id: number; group: string }[]>`
+      select t.id, g.name as group from tags t join tag_groups g on g.id = t.group_id where g.required and t.active order by t.sort`;
+    const [viewA, viewB] = tags.filter((t) => t.group === "View");
+    const time = tags.find((t) => t.group === "Time of day")!;
+    const [image] = await m.sql<{ id: string }[]>`
+      insert into images (uploader_id, storage, storage_key, format) values (${ids.ann}, 'local', 'tags.png', 'png') returning id`;
+    const current = async () =>
+      (await m.sql<{ tag_id: number }[]>`select tag_id from image_tags where image_id = ${image.id} order by tag_id`).map((r) => r.tag_id);
+
+    expect(await m.questions.setImageTags(ids.ann, image.id, [viewA.id, time.id])).toEqual({ ok: true });
+    expect(await current()).toEqual([viewA.id, time.id].sort((a, b) => a - b));
+    // Same group again: the last one listed wins and the old one goes.
+    expect(await m.questions.setImageTags(ids.ann, image.id, [viewA.id, time.id, viewB.id])).toEqual({ ok: true });
+    expect(await current()).toEqual([viewB.id, time.id].sort((a, b) => a - b));
+    // Dropping a required group saves, and says what's still needed.
+    expect(await m.questions.setImageTags(ids.ann, image.id, [viewB.id])).toMatchObject({ ok: false, error: expect.stringContaining("Time of day") });
+    expect(await current()).toEqual([viewB.id]);
+    expect(await m.questions.setImageTags(ids.ann, image.id, [])).toMatchObject({ ok: false });
+    expect(await current()).toEqual([]);
+    // Someone else's image is refused and left alone.
+    expect((await m.questions.setImageTags(ids.bob, image.id, [viewA.id])).ok).toBe(false);
+    expect(await current()).toEqual([]);
+  });
 });
