@@ -15,8 +15,10 @@ import {
   createSprint,
   drawModelSample,
   drawSprintCheckers,
+  pauseSprint,
   removeAssignment,
   removeSprintGrounder,
+  resumeSprint,
   setCheckerSlot,
   setSprintDeadlines,
   startVerification,
@@ -361,6 +363,12 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
       case "close":
         result = await closeSprint(me.id, sprintId);
         break;
+      case "pause":
+        result = await pauseSprint(me.id, sprintId);
+        break;
+      case "resume":
+        result = await resumeSprint(me.id, sprintId);
+        break;
       case "sample":
         result = await drawModelSample(me.id, sprintId);
         break;
@@ -375,6 +383,13 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     }
     revalidatePath(`/admin/sprints/${sprintId}`);
     if (!result.ok) return { error: result.error };
+    if (op === "pause" || op === "resume") {
+      // Which sprint is live changed: the overview and every annotator's home follow it.
+      revalidatePath("/admin");
+      revalidatePath("/");
+    }
+    if (op === "pause") return { ok: "Paused. Annotators can't see this sprint until you resume it." };
+    if (op === "resume") return { ok: "Resumed." };
     return { ok: op === "sample" ? `Sample drawn: ${result.size} questions.` : "Done." };
   });
 }

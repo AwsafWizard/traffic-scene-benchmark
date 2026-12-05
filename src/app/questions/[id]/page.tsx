@@ -34,7 +34,11 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
     return (
       <>
         <PageHeader title="Question" />
-        <Notice>This question has been accepted, so it can&apos;t be edited any more.</Notice>
+        <Notice>
+          {meta.sprint_status === "paused"
+            ? "This question's sprint is paused. You can edit it again once the admin resumes the sprint."
+            : <>This question has been accepted, so it can&apos;t be edited any more.</>}
+        </Notice>
       </>
     );
   }

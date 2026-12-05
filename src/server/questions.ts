@@ -127,9 +127,11 @@ export async function createQuestion(userId: string, assignmentId: number, input
 /**
  * The setter editing their own question: freely while the sprint is still being
  * written, after the admin sent it back or dropped it, and while it's being
- * checked or flagged (saving then sends it back for checking). Never once accepted.
+ * checked or flagged (saving then sends it back for checking). Never once
+ * accepted, and not while the sprint is paused.
  */
 export function setterCanEdit(status: string, sprintStatus: string): boolean {
+  if (sprintStatus === "paused") return false;
   return (status === "written" && sprintStatus === "writing") || ["returned", "dropped", "checking", "flagged"].includes(status);
 }
 

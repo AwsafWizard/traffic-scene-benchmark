@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/server/auth";
 import { sql } from "@/server/db";
-import { getSprint, sprintAssignments, sprintGrounders } from "@/server/sprints";
+import { getSprint, liveSprint, sprintAssignments, sprintGrounders } from "@/server/sprints";
 import { getTaxonomy } from "@/server/taxonomy";
 import { listAnnotators } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
@@ -17,12 +17,15 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const sprint = Number.isInteger(id) ? await getSprint(id) : null;
   if (!sprint) notFound();
 
-  const [assignments, annotators, taxonomy, grounders] = await Promise.all([
+  const [assignments, annotators, taxonomy, grounders, live] = await Promise.all([
     sprintAssignments(id),
     listAnnotators({ activeOnly: true }),
     getTaxonomy({ activeOnly: true }),
     sprintGrounders(id),
+    liveSprint(),
   ]);
+  // Another sprint that is live blocks resuming this one.
+  const liveNow = live && live.id !== id ? live : null;
   const [counts] = await sql<{ written: number; checks_total: number; checks_done: number; sample: number }[]>`
     select
       (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
@@ -49,7 +52,12 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     <div className="space-y-6">
       <PageHeader
         title={sprint.name}
-        sub={<><StatusBadge status={sprint.status} /> · model-check sample {sprint.model_sample_pct}%</>}
+        sub={
+          <>
+            <StatusBadge status={sprint.status} />
+            {sprint.paused_from && <> during {sprint.paused_from}</>} · model-check sample {sprint.model_sample_pct}%
+          </>
+        }
         actions={
           <>
             <Link href={`/admin/questions?sprint=${id}`} className={buttonSecondary}>Questions</Link>
@@ -116,6 +124,25 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                 <SubmitButton className={buttonDanger} pending="Closing…" confirm="Close this sprint? Unfinished checks stay unfinished.">Close sprint</SubmitButton>
               </ActionForm>
             </div>
+          </>
+        )}
+        {sprint.status === "paused" && (
+          <>
+            <h2 className="font-medium">
+              Paused during {sprint.paused_from}
+              {sprint.paused_at && <span className="font-normal text-muted"> since {sprint.paused_at.toLocaleString()}</span>}
+            </h2>
+            <p className="text-sm text-muted">
+              Annotators can&apos;t see this sprint, write or check in it while it&apos;s paused, so you can run another sprint
+              meanwhile. Resume it from Sprint settings below once no other sprint is live.
+              {sprint.paused_from === "verifying" && " You can also close it without resuming."}
+            </p>
+            {sprint.paused_from === "verifying" && (
+              <ActionForm action={sprintOpAction}>
+                {hidden}{op("close")}
+                <SubmitButton className={buttonDanger} pending="Closing…" confirm="Close this sprint without resuming it? Unfinished checks stay unfinished.">Close sprint</SubmitButton>
+              </ActionForm>
+            )}
           </>
         )}
         {sprint.status === "closed" && (
@@ -292,8 +319,41 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         )}
       </section>
 
-      <details className={card}>
+      <details className={card} open={sprint.status === "paused"}>
         <summary className="cursor-pointer p-4 text-sm font-medium">Sprint settings</summary>
+        {(sprint.status === "writing" || sprint.status === "verifying") && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-line p-4">
+            <p className="min-w-48 flex-1 text-sm text-muted">
+              Pause to put this sprint on hold and start another one. Annotators can&apos;t see, write or check in a paused sprint.
+              Resuming puts it back in {sprint.status}.
+            </p>
+            <ActionForm action={sprintOpAction}>
+              {hidden}{op("pause")}
+              <SubmitButton
+                className={buttonSecondary}
+                pending="Pausing…"
+                confirm={`Pause this sprint? Annotators stop seeing it until you resume it, and ${sprint.status} stops for now.`}
+              >
+                Pause sprint
+              </SubmitButton>
+            </ActionForm>
+          </div>
+        )}
+        {sprint.status === "paused" && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-line p-4">
+            <p className="min-w-48 flex-1 text-sm text-muted">
+              {liveNow
+                ? <>“{liveNow.name}” is live. Pause or close it first: only one sprint can be live at a time.</>
+                : <>Resuming puts this sprint back in {sprint.paused_from}, and annotators see it again.</>}
+            </p>
+            <ActionForm action={sprintOpAction}>
+              {hidden}{op("resume")}
+              <SubmitButton className={button} pending="Resuming…" confirm={`Resume this sprint? It goes back to ${sprint.paused_from}.`}>
+                Resume sprint
+              </SubmitButton>
+            </ActionForm>
+          </div>
+        )}
         <ActionForm action={updateSprintAction} className="grid gap-3 border-t border-line p-4 sm:grid-cols-[1fr_10rem_auto] sm:items-end">
           {hidden}
           <div>

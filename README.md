@@ -39,6 +39,8 @@ There is no sign-up and annotators can't change their own password. A new passwo
 5. **Model check** — the admin draws a sample (10% by default, at least one per subtype) and gets model answers by API or records them by hand (see [Models](#models)).
 6. **Review and close** — the admin accepts, fixes, sends back or drops flagged questions (a drop needs a reason, which the setter sees), closes the sprint and exports.
 
+Only one sprint is live (writing or verifying) at a time. To run another sprint while one is still going, the admin **pauses** it from *Sprint settings* on its page. A paused sprint isn't live: annotators don't see it on their home page and can't write, edit or check in it, so the admin can start a new sprint meanwhile. *Resume sprint* puts it back in the stage it was paused in, and is refused while another sprint is live (pause or close that one first). A sprint paused during verification can also be closed without resuming it. Pausing and resuming are recorded in the audit log, and deadlines keep counting down while a sprint is paused.
+
 Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the topic's checkers answer it again on fresh tasks (if one was swapped out, their replacement does). After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
 
 ### Question codes

@@ -14,10 +14,16 @@ import { topicSubtypeIds } from "./taxonomy";
  *   verifying  writing is locked; every question is with its checkers
  *   closed     finished; read-only
  *
- * Only one sprint can be writing or verifying at a time.
+ * Only one sprint can be writing or verifying at a time: that one is "live".
+ *
+ * A writing or verifying sprint can be paused (status `paused`, with the stage
+ * kept in `paused_from`). A paused sprint isn't live, so annotators can't see,
+ * write or check in it, and the admin can start another sprint meanwhile.
+ * Resuming puts it back in its stage, once no other sprint is live.
  */
 
-export type SprintStatus = "setup" | "writing" | "verifying" | "closed";
+export type SprintStatus = "setup" | "writing" | "paused" | "verifying" | "closed";
+export type PausableStage = "writing" | "verifying";
 
 export interface Sprint {
   id: number;
@@ -32,6 +38,9 @@ export interface Sprint {
   writing_deadline: Date | null;
   /** When checking should be done by. Closing the sprint ends checking. */
   checking_deadline: Date | null;
+  /** The stage a paused sprint goes back to when resumed; null unless paused. */
+  paused_from: PausableStage | null;
+  paused_at: Date | null;
 }
 
 export interface Assignment {
@@ -188,7 +197,7 @@ export async function removeAssignment(adminId: string, assignmentId: number): P
 export async function startWriting(adminId: string, sprintId: number): Promise<Result> {
   const sprint = await getSprint(sprintId);
   if (sprint?.status !== "setup") return fail("Only a sprint being set up can start writing.");
-  if (await liveSprint()) return fail("Another sprint is still live. Close it first.");
+  if (await liveSprint()) return fail("Another sprint is still live. Close or pause it first.");
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from assignments where sprint_id = ${sprintId}`;
   if (n === 0) return fail("Assign at least one topic first.");
   await sql`update sprints set status = 'writing', writing_started_at = now() where id = ${sprintId}`;
@@ -420,13 +429,50 @@ export async function startVerification(adminId: string, sprintId: number): Prom
   });
 }
 
+/** A sprint paused during verification can be closed without resuming it first. */
 export async function closeSprint(adminId: string, sprintId: number): Promise<Result> {
   const sprint = await getSprint(sprintId);
-  if (sprint?.status !== "verifying") return fail("Only a sprint in verification can be closed.");
-  await sql`update sprints set status = 'closed', closed_at = now() where id = ${sprintId}`;
-  await audit(adminId, "sprint.close", sprintId);
+  const stage = sprint?.status === "paused" ? sprint.paused_from : sprint?.status;
+  if (stage !== "verifying") return fail("Only a sprint in verification can be closed.");
+  await sql`update sprints set status = 'closed', closed_at = now(), paused_from = null, paused_at = null where id = ${sprintId}`;
+  await audit(adminId, "sprint.close", sprintId, sprint?.status === "paused" ? { paused: true } : undefined);
   return { ok: true };
 }
+
+/** Puts a writing or verifying sprint on hold. It stops being live straight away. */
+export async function pauseSprint(adminId: string, sprintId: number): Promise<Result> {
+  return sql.begin(async (tx) => {
+    const [sprint] = await tx<Sprint[]>`select * from sprints where id = ${sprintId} for update`;
+    if (sprint?.status !== "writing" && sprint?.status !== "verifying") {
+      return fail("Only a sprint that is being written or verified can be paused.");
+    }
+    await tx`update sprints set status = 'paused', paused_from = ${sprint.status}, paused_at = now() where id = ${sprintId}`;
+    await audit(adminId, "sprint.pause", sprintId, { from: sprint.status }, tx);
+    return { ok: true } as Result;
+  });
+}
+
+/** Puts a paused sprint back in the stage it was paused in. Refused while another sprint is live. */
+export async function resumeSprint(adminId: string, sprintId: number): Promise<Result> {
+  try {
+    return await sql.begin(async (tx) => {
+      const [sprint] = await tx<Sprint[]>`select * from sprints where id = ${sprintId} for update`;
+      if (sprint?.status !== "paused" || !sprint.paused_from) return fail("Only a paused sprint can be resumed.");
+      const [live] = await tx<{ name: string }[]>`select name from sprints where status in ('writing', 'verifying')`;
+      if (live) return fail(liveClash(live.name));
+      await tx`update sprints set status = ${sprint.paused_from}, paused_from = null, paused_at = null where id = ${sprintId}`;
+      await audit(adminId, "sprint.resume", sprintId, { to: sprint.paused_from, pausedAt: sprint.paused_at }, tx);
+      return { ok: true } as Result;
+    });
+  } catch (error) {
+    // Another sprint went live at the same moment: the one-live-sprint index refused this one.
+    if ((error as { code?: string }).code === "23505") return fail(liveClash());
+    throw error;
+  }
+}
+
+const liveClash = (name?: string) =>
+  `${name ? `“${name}”` : "Another sprint"} is live right now. Pause or close it before resuming this sprint, so only one sprint is live at a time.`;
 
 /**
  * Picks the model-check sample: the sprint's percentage of questions, drawn at
@@ -437,7 +483,8 @@ export async function closeSprint(adminId: string, sprintId: number): Promise<Re
  */
 export async function drawModelSample(adminId: string, sprintId: number): Promise<Result & { size?: number }> {
   const sprint = await getSprint(sprintId);
-  if (!sprint || sprint.status === "setup" || sprint.status === "writing") {
+  const stage = sprint?.status === "paused" ? sprint.paused_from : sprint?.status;
+  if (!sprint || stage === "setup" || stage === "writing") {
     return fail("Draw the sample once writing has finished.");
   }
   const [answered] = await sql`

@@ -13,6 +13,16 @@ export default async function Home() {
   const { sprint, topics } = await myTopics(user.id);
   const grounder = await groundingInLiveSprint(user.id);
   const queue = sprint?.status === "verifying" ? await myQueue(user.id) : null;
+  // With no live sprint, say whether one this person works in is only paused.
+  const [paused] = sprint
+    ? []
+    : await sql`
+        select 1 from sprints s where s.status = 'paused' and (
+          exists (select 1 from assignments a where a.sprint_id = s.id and a.annotator_id = ${user.id})
+          or exists (select 1 from sprint_grounders g where g.sprint_id = s.id and g.user_id = ${user.id})
+          or exists (select 1 from checks c join questions q on q.id = c.question_id
+                     where q.sprint_id = s.id and c.checker_id = ${user.id}))
+        limit 1`;
   const [{ returned }] = await sql<{ returned: number }[]>`
     select count(*)::int as returned from questions where author_id = ${user.id} and status = 'returned'`;
   const dropped = await sql<{ id: string; code: string; prompt: string; admin_note: string | null; updated_at: Date }[]>`
@@ -65,7 +75,13 @@ export default async function Home() {
         </section>
       )}
 
-      {!sprint && <Notice>No sprint is running right now. Your admin will start one.</Notice>}
+      {!sprint && (
+        <Notice>
+          {paused
+            ? "Your sprint is paused for now. You can carry on writing or checking once the admin resumes it."
+            : "No sprint is running right now. Your admin will start one."}
+        </Notice>
+      )}
 
       {sprint?.status === "writing" && grounder && (
         <Notice>Writing is under way. Your checks will appear here once verification starts.</Notice>

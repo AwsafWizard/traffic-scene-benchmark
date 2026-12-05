@@ -40,6 +40,7 @@ const STATUS_STYLE: Record<string, string> = {
   setup: "border-line text-muted",
   writing: "border-accent/30 bg-accent/10 text-accent",
   verifying: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  paused: "border-line border-dashed text-muted",
   closed: "border-line text-muted",
 };
 const STATUS_LABEL: Record<string, string> = {
@@ -52,6 +53,7 @@ const STATUS_LABEL: Record<string, string> = {
   setup: "Setting up",
   writing: "Writing",
   verifying: "Verifying",
+  paused: "Paused",
   closed: "Closed",
 };
 

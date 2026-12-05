@@ -27,6 +27,8 @@ import type { StoredImage } from "./storage";
 
 const fail = (error: string): Result => ({ ok: false, error });
 const MAX_NOTE = 1000;
+const notVerifying = (sprintStatus: string) =>
+  sprintStatus === "paused" ? "This sprint is paused. You can carry on once the admin resumes it." : "Verification for this sprint has ended.";
 
 interface CheckRow extends CheckFacts {
   id: string;
@@ -140,7 +142,7 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   };
 
   if (row.blind_choice === null) {
-    return row.sprint_status === "verifying" ? { ...base, step: "blind" } : { ...base, step: "done", summary: "Verification for this sprint has ended." };
+    return row.sprint_status === "verifying" ? { ...base, step: "blind" } : { ...base, step: "done", summary: notVerifying(row.sprint_status) };
   }
   const mine = { choice: row.blind_choice, note: row.blind_note };
 
@@ -151,6 +153,9 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
       return { ...base, step: "judgment", mine, setter: row.correct_option, second: { choice: second.blind_choice, note: second.blind_note } };
     }
     return { ...base, step: "judgment", mine, setter: row.correct_option };
+  }
+  if (needsJudgment(row, row) && row.judgment === null && row.sprint_status === "paused") {
+    return { ...base, step: "done", summary: notVerifying(row.sprint_status) };
   }
 
   return { ...base, step: "done", summary: doneSummary(row) };
@@ -203,7 +208,7 @@ export async function submitBlind(userId: string, checkId: string, choice: strin
   return sql.begin(async (tx) => {
     const row = await lockCheck(tx, userId, checkId);
     if (!row) return fail("Task not found.");
-    if (row.sprint_status !== "verifying") return fail("Verification for this sprint has ended.");
+    if (row.sprint_status !== "verifying") return fail(notVerifying(row.sprint_status));
     if (row.blind_choice !== null) return fail("You've already answered this one.");
 
     const open = isOpen(row);
@@ -240,7 +245,7 @@ export async function submitJudgment(
   return sql.begin(async (tx) => {
     const row = await lockCheck(tx, userId, checkId);
     if (!row) return fail("Task not found.");
-    if (row.sprint_status !== "verifying") return fail("Verification for this sprint has ended.");
+    if (row.sprint_status !== "verifying") return fail(notVerifying(row.sprint_status));
     if (row.blind_choice === null) return fail("Answer the question first.");
     if (row.judgment !== null) return fail("You've already finished this one.");
     if (!needsJudgment(row, row) || !row.role) return fail("Nothing more is needed here.");

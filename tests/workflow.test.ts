@@ -615,4 +615,79 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(byId[descMade.id!]).toMatchObject({ type: "description", options: [], answer });
     expect(byId[tfMade.id!]).toMatchObject({ type: "true_false", options: ["True", "False"], answer: "False" });
   });
+  it("pauses a sprint so another can run, and resumes it once nothing else is live", async () => {
+    const sprintNamed = async (name: string) => (await m.sql<{ id: number }[]>`select id from sprints where name = ${name}`)[0].id;
+    const types = await sprintNamed("Types");
+    // Only a writing or verifying sprint pauses; only a paused one resumes.
+    expect((await m.sprints.pauseSprint(ids.admin, await sprintNamed("Second"))).ok).toBe(false);
+    expect((await m.sprints.resumeSprint(ids.admin, types)).ok).toBe(false);
+
+    expect(await m.sprints.pauseSprint(ids.admin, types)).toEqual({ ok: true });
+    expect(await m.sprints.getSprint(types)).toMatchObject({ status: "paused", paused_from: "verifying" });
+    expect((await m.sprints.pauseSprint(ids.admin, types)).ok).toBe(false);
+    // A paused sprint isn't live: annotators don't see it.
+    expect(await m.sprints.liveSprint()).toBeNull();
+    expect((await m.questions.myTopics(ids.ann)).sprint).toBeNull();
+
+    // So a new sprint can start meanwhile.
+    const next = (await m.sprints.createSprint(ids.admin, "Next", 10)).id!;
+    const [s11] = await m.sql<{ category_id: number }[]>`select category_id from subtypes where id = ${subtype["1.1"]}`;
+    expect(await m.sprints.addAssignment(ids.admin, next, { annotatorId: ids.ann, categoryId: s11.category_id, subtypeId: subtype["1.1"], target: 1 })).toEqual({ ok: true });
+    expect(await m.sprints.startWriting(ids.admin, next)).toEqual({ ok: true });
+    expect((await m.sprints.liveSprint())?.id).toBe(next);
+    expect((await m.questions.myTopics(ids.ann)).sprint?.id).toBe(next);
+    // Resuming now would make two sprints live.
+    const clash = await m.sprints.resumeSprint(ids.admin, types);
+    expect(clash).toEqual({ ok: false, error: expect.stringContaining("“Next” is live") });
+    expect((await m.sprints.getSprint(types))?.status).toBe("paused");
+
+    // Writing stops while a sprint is paused.
+    const [topic] = (await m.questions.myTopics(ids.ann)).topics;
+    const tf = { subtypeId: subtype["1.1"], imageId: ids.ann_image, prompt: "The bus is turning left.", options: [], correctIndex: 0 };
+    const made = await m.questions.createQuestion(ids.ann, topic.id, tf);
+    expect(made.ok).toBe(true);
+    expect(await m.sprints.pauseSprint(ids.admin, next)).toEqual({ ok: true });
+    expect(await m.sprints.getSprint(next)).toMatchObject({ status: "paused", paused_from: "writing" });
+    expect(await m.sprints.liveSprint()).toBeNull();
+    expect((await m.questions.createQuestion(ids.ann, topic.id, tf)).ok).toBe(false);
+    expect((await m.questions.updateQuestion(ids.ann, made.id!, { ...tf, prompt: "Changed." })).ok).toBe(false);
+    expect((await m.questions.deleteQuestion(ids.ann, made.id!)).ok).toBe(false);
+    expect(m.questions.setterCanEdit("checking", "paused")).toBe(false);
+    expect((await m.sprints.drawSprintCheckers(ids.admin, next)).ok).toBe(false);
+    // Paused during writing, so it can't be closed (or sampled) yet.
+    expect((await m.sprints.closeSprint(ids.admin, next)).ok).toBe(false);
+    expect((await m.sprints.drawModelSample(ids.admin, next)).ok).toBe(false);
+
+    // With both paused, either can resume, but only one at a time.
+    expect(await m.sprints.resumeSprint(ids.admin, next)).toEqual({ ok: true });
+    expect(await m.sprints.getSprint(next)).toMatchObject({ status: "writing", paused_from: null, paused_at: null });
+    expect((await m.sprints.resumeSprint(ids.admin, types)).ok).toBe(false);
+
+    // Checking stops while paused too.
+    expect(await m.sprints.drawSprintCheckers(ids.admin, next)).toEqual({ ok: true });
+    expect(await m.sprints.startVerification(ids.admin, next)).toEqual({ ok: true });
+    const [check] = await m.sql<{ id: string; checker_id: string }[]>`select id, checker_id from checks where question_id = ${made.id!}`;
+    expect((await m.checks.myQueue(check.checker_id)).todo).toHaveLength(1);
+    expect(await m.sprints.pauseSprint(ids.admin, next)).toEqual({ ok: true });
+    expect((await m.checks.myQueue(check.checker_id)).todo).toHaveLength(0);
+    expect(await m.checks.getTask(check.checker_id, check.id)).toMatchObject({ step: "done", summary: expect.stringContaining("paused") });
+    expect(await m.checks.submitBlind(check.checker_id, check.id, "a", "")).toEqual({ ok: false, error: expect.stringContaining("paused") });
+
+    // A sprint paused during verification can be closed without resuming it.
+    expect(await m.sprints.closeSprint(ids.admin, types)).toEqual({ ok: true });
+    expect(await m.sprints.getSprint(types)).toMatchObject({ status: "closed", paused_from: null, paused_at: null });
+    expect(await m.sprints.resumeSprint(ids.admin, next)).toEqual({ ok: true });
+    expect(await m.sprints.getSprint(next)).toMatchObject({ status: "verifying", paused_from: null });
+    expect(await m.checks.submitBlind(check.checker_id, check.id, "a", "")).toEqual({ ok: true });
+
+    // Every pause and resume is in the audit log.
+    const log = await m.sql<{ action: string; details: Record<string, unknown> }[]>`
+      select action, details from audit_log where target = ${String(next)} and action in ('sprint.pause', 'sprint.resume') order by id`;
+    expect(log.map((l) => [l.action, l.details.from ?? l.details.to])).toEqual([
+      ["sprint.pause", "writing"],
+      ["sprint.resume", "writing"],
+      ["sprint.pause", "verifying"],
+      ["sprint.resume", "verifying"],
+    ]);
+  });
 });
