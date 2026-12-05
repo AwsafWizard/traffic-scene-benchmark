@@ -28,6 +28,28 @@ if (!url) {
 
 const sql = postgres(url, { prepare: false, max: 1, onnotice: () => {} });
 
+/**
+ * Runs `work` in a transaction that waits at most a few seconds for a table
+ * lock. While a migration waits for a lock, every query on that table queues
+ * behind it, so a long wait would stall the live site. A lock that stays busy
+ * is retried a couple of times, then the deploy fails instead.
+ */
+async function withLockTimeout(work: (tx: postgres.TransactionSql) => Promise<unknown>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await sql.begin(async (tx) => {
+        await tx`set local lock_timeout = '5s'`;
+        return work(tx);
+      });
+    } catch (error) {
+      const busy = (error as { code?: string }).code === "55P03"; // lock_not_available
+      if (!busy || attempt === 3) throw error;
+      console.warn(`A table is busy (attempt ${attempt}); retrying in 10s.`);
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+    }
+  }
+}
+
 async function migrate() {
   await sql`create table if not exists schema_migrations (
     name text primary key,
@@ -40,7 +62,7 @@ async function migrate() {
   for (const file of files) {
     if (applied.has(file)) continue;
     const text = fs.readFileSync(path.join(dir, file), "utf8");
-    await sql.begin(async (tx) => {
+    await withLockTimeout(async (tx) => {
       await tx.unsafe(text);
       await tx`insert into schema_migrations (name) values (${file})`;
     });
@@ -48,21 +70,25 @@ async function migrate() {
   }
 
   // Every table, including ones added by later migrations, stays closed to
-  // Supabase's public API.
-  await sql.unsafe(`
-    do $$
-    declare t text;
-    begin
-      for t in select tablename from pg_tables where schemaname = 'public' loop
-        execute format('alter table public.%I enable row level security', t);
-      end loop;
-      if exists (select 1 from pg_roles where rolname = 'anon') then
-        execute 'revoke all on all tables in schema public from anon, authenticated';
-        execute 'revoke all on all sequences in schema public from anon, authenticated';
-        execute 'revoke all on all functions in schema public from anon, authenticated';
-      end if;
-    end $$;
-  `);
+  // Supabase's public API. Only tables that don't have row-level security yet
+  // are altered: altering a table locks it against every query, so doing it to
+  // every table on every deploy would stall the live site behind any open query.
+  await withLockTimeout((tx) =>
+    tx.unsafe(`
+      do $$
+      declare t text;
+      begin
+        for t in select tablename from pg_tables where schemaname = 'public' and not rowsecurity loop
+          execute format('alter table public.%I enable row level security', t);
+        end loop;
+        if exists (select 1 from pg_roles where rolname = 'anon') then
+          execute 'revoke all on all tables in schema public from anon, authenticated';
+          execute 'revoke all on all sequences in schema public from anon, authenticated';
+          execute 'revoke all on all functions in schema public from anon, authenticated';
+        end if;
+      end $$;
+    `),
+  );
 }
 
 async function ensureAdmin(reset: boolean) {
