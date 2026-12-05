@@ -9,10 +9,11 @@ import { getTaxonomy } from "@/server/taxonomy";
 import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, runModelAction } from "../../../actions/admin";
 import { PageHeader, StatusBadge, TypeBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
+import CopyQuestion from "../../../ui/CopyQuestion";
+import { questionText } from "../../../ui/questionText";
 import ZoomImage from "../../../ui/ZoomImage";
 import { buttonDanger, buttonSecondary, card, input, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
-import CopyQuestion from "./CopyQuestion";
 import ReviewPanel from "./ReviewPanel";
 
 // Server actions started from this page may wait on a slow model.
@@ -69,10 +70,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
   const setterAnswer = q.options.find((o) => o.id === q.correct_option)?.text ?? "";
   const hiddenUntilAnswered = <p className="p-4 text-sm text-muted">Shown once you&apos;ve answered the question above.</p>;
 
-  const copyText =
-    open ? q.prompt
-    : q.question_type === "true_false" ? `${q.prompt}\n\nTrue or false?`
-    : [q.prompt, "", ...q.options.map((o, i) => `${LETTERS[i]}. ${o.text}`)].join("\n");
+  const copyText = questionText(q.question_type, q.prompt, q.options.map((o) => o.text));
 
   const manualOrder = newOrder(q.options);
   const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder);

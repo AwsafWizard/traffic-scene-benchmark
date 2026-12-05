@@ -11,6 +11,8 @@ import {
   updateQuestionAction,
 } from "../actions/annotator";
 import { TypeBadge, VBadge } from "../ui/components";
+import CopyQuestion from "../ui/CopyQuestion";
+import { questionText } from "../ui/questionText";
 import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
 
@@ -473,6 +475,9 @@ export default function QuestionForm({
                   Frame from {image.sourceVideo} at {clock(image.sourceTime ?? 0)}
                 </figcaption>
               )}
+              <div className="mt-2">
+                <CopyQuestion src={image.src} text={questionText(type, prompt.trim(), options.map((o) => o.trim()).filter(Boolean))} />
+              </div>
             </figure>
           ) : (
             <p className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">

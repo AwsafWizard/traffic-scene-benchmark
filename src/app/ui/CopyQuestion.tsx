@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { buttonSecondary } from "../../../ui/styles";
+import { buttonSecondary } from "./styles";
 
 /** Loads the scene image and re-encodes it as PNG, the image type every browser's clipboard takes. */
 async function pngOf(src: string): Promise<Blob> {
