@@ -66,6 +66,8 @@ const MAX_BYTES = 10 * 1024 * 1024;
  */
 const MAX_SIDE = 1920;
 const STORED_TYPES = ["image/jpeg", "image/png", "image/webp"];
+/** The tag group that changes from frame to frame of one video, matched by name. */
+const ROAD_TYPE = /road/i;
 
 /**
  * Re-encodes an image as WebP (quality 0.9), scaled down to MAX_SIDE, before
@@ -161,6 +163,18 @@ export default function QuestionForm({
     return tagGroups.filter((g) => g.required && !g.tags.some((t) => image.tagIds.includes(t.id))).map((g) => g.name);
   }, [image, tagGroups]);
 
+  /**
+   * Tags for a new frame of `video`, copied from the latest tagged frame of the same
+   * video: view, time of day, weather and so on don't change within one video. Road
+   * type does, so it's left for the setter to pick on every frame.
+   */
+  function carriedTags(video: string): number[] {
+    const previous = images.find((i) => i.sourceVideo === video && i.tagIds.length > 0);
+    if (!previous) return [];
+    const kept = tagGroups.filter((g) => !ROAD_TYPE.test(g.name)).flatMap((g) => g.tags.map((t) => t.id));
+    return previous.tagIds.filter((id) => kept.includes(id));
+  }
+
   /** Uploads an image and selects it. Resolves true once it's saved. */
   async function upload(file: File, source: VideoFrame["source"] | null = null): Promise<boolean> {
     setError(null);
@@ -202,6 +216,10 @@ export default function QuestionForm({
       }
       added.sourceVideo = source?.video ?? null;
       added.sourceTime = source?.time ?? null;
+      if (source) {
+        added.tagIds = carriedTags(source.video);
+        if (added.tagIds.length) await saveImageTagsAction(added.id, added.tagIds);
+      }
       setImages((list) => [added, ...list]);
       setImageId(added.id);
       return true;
