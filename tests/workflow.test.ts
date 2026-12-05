@@ -431,10 +431,25 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect((await m.sprints.removeSprintGrounder(ids.admin, sprintId, gil.id)).ok).toBe(false);
   });
 
+  it("sets separate writing and checking deadlines, until the sprint closes", async () => {
+    const writing = new Date("2026-12-10T12:00:00Z");
+    const checking = new Date("2026-12-20T12:00:00Z");
+    expect((await m.sprints.setSprintDeadlines(ids.admin, sprintId, checking, writing)).ok).toBe(false);
+    expect((await m.sprints.setSprintDeadlines(ids.admin, sprintId, new Date("nope"), null)).ok).toBe(false);
+    expect(await m.sprints.setSprintDeadlines(ids.admin, sprintId, writing, checking)).toEqual({ ok: true });
+    const saved = await m.sprints.getSprint(sprintId);
+    expect(saved?.writing_deadline?.toISOString()).toBe(writing.toISOString());
+    expect(saved?.checking_deadline?.toISOString()).toBe(checking.toISOString());
+    // Either one can be cleared.
+    expect(await m.sprints.setSprintDeadlines(ids.admin, sprintId, null, checking)).toEqual({ ok: true });
+    expect((await m.sprints.getSprint(sprintId))?.writing_deadline).toBeNull();
+  });
+
   it("closes the sprint and stops further checking", async () => {
     expect(await m.sprints.closeSprint(ids.admin, sprintId)).toEqual({ ok: true });
     const [a] = await checkFor("dan1");
     expect((await m.checks.submitBlind(a.checker_id, a.id, "a", "")).ok).toBe(false);
+    expect((await m.sprints.setSprintDeadlines(ids.admin, sprintId, null, null)).ok).toBe(false);
   });
 
   it("revoking ends the annotator's sessions", async () => {

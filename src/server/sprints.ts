@@ -28,6 +28,10 @@ export interface Sprint {
   writing_started_at: Date | null;
   verification_started_at: Date | null;
   closed_at: Date | null;
+  /** When writing should be done by. Verification starting ends writing. */
+  writing_deadline: Date | null;
+  /** When checking should be done by. Closing the sprint ends checking. */
+  checking_deadline: Date | null;
 }
 
 export interface Assignment {
@@ -113,6 +117,22 @@ export async function updateSprint(adminId: string, id: number, name: string, sa
   if (!(samplePct >= 1 && samplePct <= 100)) return fail("The model-check sample is 1–100%.");
   await sql`update sprints set name = ${name.trim()}, model_sample_pct = ${Math.round(samplePct)} where id = ${id}`;
   await audit(adminId, "sprint.update", id, { name, samplePct });
+  return { ok: true };
+}
+
+/** Sets or clears the two stage deadlines. Either can be null. */
+export async function setSprintDeadlines(
+  adminId: string,
+  id: number,
+  writing: Date | null,
+  checking: Date | null,
+): Promise<Result> {
+  const sprint = await getSprint(id);
+  if (!sprint || sprint.status === "closed") return fail("Deadlines can only be set before the sprint closes.");
+  for (const d of [writing, checking]) if (d && Number.isNaN(d.getTime())) return fail("That isn't a valid date and time.");
+  if (writing && checking && checking < writing) return fail("The checking deadline comes before the writing one.");
+  await sql`update sprints set writing_deadline = ${writing}, checking_deadline = ${checking} where id = ${id}`;
+  await audit(adminId, "sprint.deadlines", id, { writing, checking });
   return { ok: true };
 }
 

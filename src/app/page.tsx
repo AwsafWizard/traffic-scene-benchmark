@@ -4,6 +4,7 @@ import { myQueue } from "@/server/checks";
 import { sql } from "@/server/db";
 import { myTopics } from "@/server/questions";
 import { groundingInLiveSprint } from "@/server/sprints";
+import Countdown from "./ui/Countdown";
 import { Notice, PageHeader, Progress, StatusBadge } from "./ui/components";
 import { button, buttonSecondary, card } from "./ui/styles";
 
@@ -24,6 +25,14 @@ export default async function Home() {
         title={`Hello, ${user.display_name}`}
         sub={sprint ? <>Current sprint: <b>{sprint.name}</b> <StatusBadge status={sprint.status} /></> : undefined}
       />
+
+      {/* The deadline for the stage this person is in: writing, or checking. */}
+      {sprint?.status === "writing" && !grounder && sprint.writing_deadline && (
+        <Countdown label="Writing deadline" deadline={sprint.writing_deadline.toISOString()} />
+      )}
+      {(sprint?.status === "verifying" || (sprint?.status === "writing" && grounder)) && sprint.checking_deadline && (
+        <Countdown label="Checking deadline" deadline={sprint.checking_deadline.toISOString()} />
+      )}
 
       {returned > 0 && (
         <Notice tone="warn">

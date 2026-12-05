@@ -2,8 +2,10 @@ import Link from "next/link";
 import { requireAdmin } from "@/server/auth";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { overview } from "@/server/stats";
+import Countdown from "../ui/Countdown";
 import { Notice, PageHeader, pct, Progress, Stat, VBadge } from "../ui/components";
 import { card, link, td, th } from "../ui/styles";
+import DeadlineForm from "./DeadlineForm";
 import { resolveScope, ScopePicker } from "./scope";
 
 const fmt = (x: number | null, digits = 2) => (x === null ? "—" : x.toFixed(digits));
@@ -28,10 +30,42 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
   const a = s.agreement;
   const decided = s.status.accepted + s.status.flagged;
   const categories = [...new Set(s.bySubtype.map((r) => `${r.category_code}. ${r.category_name}`))];
+  const sprint = sprints.find((x) => x.id === sprintId);
+  const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
   return (
     <div className="space-y-8">
       <PageHeader title="Overview" actions={<ScopePicker path="/admin" sprints={sprints} value={value} />} />
+
+      {sprint && (
+        <section className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Countdown
+              label="Writing questions"
+              deadline={iso(sprint.writing_deadline)}
+              endedAt={iso(sprint.verification_started_at)}
+              endedLabel="writing ended"
+            />
+            <Countdown
+              label="Grounding (checking)"
+              deadline={iso(sprint.checking_deadline)}
+              endedAt={iso(sprint.closed_at)}
+              endedLabel="sprint closed"
+            />
+          </div>
+          {sprint.status !== "closed" && (
+            <details className={card} open={!sprint.writing_deadline && !sprint.checking_deadline}>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Set deadlines</summary>
+              <div className="border-t border-line p-4">
+                <DeadlineForm sprintId={sprint.id} writing={iso(sprint.writing_deadline)} checking={iso(sprint.checking_deadline)} />
+                <p className="mt-2 text-xs text-muted">
+                  Times are in your time zone. Leave one empty to clear it. Annotators see the deadline for the stage they&apos;re in on their home page.
+                </p>
+              </div>
+            </details>
+          )}
+        </section>
+      )}
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="Questions" value={s.status.total} sub={`${s.status.dropped} dropped`} />

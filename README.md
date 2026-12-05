@@ -23,6 +23,8 @@ There is no sign-up and annotators can't change their own password. A new passwo
 ### A sprint
 
 1. **Set up** — the admin assigns each annotator a whole type or specific subtypes, with a target count.
+
+   **Deadlines** — on the Overview page the admin can set a writing deadline and a checking (grounding) deadline for the sprint. Each shows as a live countdown that goes negative once it's passed, and stops when its stage ends (verification starting ends writing; closing the sprint ends checking). Annotators see the deadline for the stage they're in on their home page.
 2. **Write** — annotators upload images (tagged with view, time of day, weather, density, location) and write questions with 2–5 options and the correct one marked.
 3. **Start verification** — the admin draws two checkers per topic (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks. Checkers can still be swapped during verification, for example to bring in a grounder added late: the checks the old checker hadn't answered move to the new one, and what they'd already answered stays theirs.
 4. **Check** — every checker answers **blind** first. What happens next depends on the subtype's verifiability:

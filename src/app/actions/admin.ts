@@ -18,6 +18,7 @@ import {
   removeAssignment,
   removeSprintGrounder,
   setCheckerSlot,
+  setSprintDeadlines,
   startVerification,
   startWriting,
   updateAssignmentTarget,
@@ -286,6 +287,20 @@ export async function updateSprintAction(_prev: AdminState, form: FormData): Pro
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/sprints/${id}`);
     return { ok: "Saved." };
+  });
+}
+
+export async function setDeadlinesAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const id = num(form, "sprint_id");
+    // The form sends ISO timestamps, converted from the admin's own time zone in the browser.
+    const date = (key: string) => (text(form, key) ? new Date(text(form, key)) : null);
+    const result = await setSprintDeadlines(me.id, id, date("writing_deadline"), date("checking_deadline"));
+    if (!result.ok) return { error: result.error };
+    revalidatePath("/admin");
+    revalidatePath("/");
+    return { ok: "Deadlines saved." };
   });
 }
 
