@@ -14,6 +14,7 @@ import { TypeBadge, VBadge } from "../ui/components";
 import CopyQuestion from "../ui/CopyQuestion";
 import { questionText } from "../ui/questionText";
 import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
+import { PICK_COOKIE } from "./pickCookie";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
 
 // Browser-only: it reads localStorage as it renders and has nothing to show before then.
@@ -137,6 +138,15 @@ export default function QuestionForm({
   const [saved, setSaved] = useState<string | null>(null);
   const [showAllImages, setShowAllImages] = useState(false);
 
+  /** Picks a topic and subtype and remembers them for the next visit. */
+  function pick(nextAssignmentId: number, nextSubtypeId: number) {
+    setAssignmentId(nextAssignmentId);
+    setSubtypeId(nextSubtypeId);
+    if (mode === "create") {
+      document.cookie = `${PICK_COOKIE}=${nextAssignmentId}.${nextSubtypeId}; path=/write; max-age=31536000; samesite=lax`;
+    }
+  }
+
   const topic = topics.find((t) => t.assignmentId === assignmentId) ?? topics[0];
   const subtype = topic.subtypes.find((s) => s.id === subtypeId);
   const type: QuestionType = subtype?.question_type ?? "mcq";
@@ -199,9 +209,11 @@ export default function QuestionForm({
     }
   }
 
-  async function toggleTag(tagId: number) {
+  /** One tag per group: picking a tag replaces the group's other one. Null clears an optional group. */
+  async function chooseTag(group: TagGroupView, tagId: number | null) {
     if (!image) return;
-    const tagIds = image.tagIds.includes(tagId) ? image.tagIds.filter((t) => t !== tagId) : [...image.tagIds, tagId];
+    const others = image.tagIds.filter((t) => !group.tags.some((g) => g.id === t));
+    const tagIds = tagId === null ? others : [...others, tagId];
     setImages((list) => list.map((i) => (i.id === image.id ? { ...i, tagIds } : i)));
     await saveImageTagsAction(image.id, tagIds);
   }
@@ -292,8 +304,7 @@ export default function QuestionForm({
                 value={assignmentId}
                 onChange={(e) => {
                   const next = topics.find((t) => t.assignmentId === Number(e.target.value))!;
-                  setAssignmentId(next.assignmentId);
-                  setSubtypeId(next.subtypes[0]?.id ?? 0);
+                  pick(next.assignmentId, next.subtypes[0]?.id ?? 0);
                 }}
               >
                 {topics.map((t) => (
@@ -306,7 +317,7 @@ export default function QuestionForm({
           )}
           <div>
             <label className={label} htmlFor="subtype">Subtype</label>
-            <select id="subtype" className={select} value={subtypeId} onChange={(e) => setSubtypeId(Number(e.target.value))}>
+            <select id="subtype" className={select} value={subtypeId} onChange={(e) => pick(topic.assignmentId, Number(e.target.value))}>
               {topic.subtypes.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.code} {s.name}
@@ -493,20 +504,26 @@ export default function QuestionForm({
                     {g.name}
                     {g.required && <span className="text-red-500"> *</span>}
                   </div>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {g.tags.map((t) => {
-                      const on = image.tagIds.includes(t.id);
+                  <div role="radiogroup" aria-label={g.name} className="mt-1 flex flex-wrap gap-1.5">
+                    {[...(g.required ? [] : [{ id: null, name: "None" }]), ...g.tags].map((t) => {
+                      const groupIds = g.tags.filter((x) => image.tagIds.includes(x.id)).map((x) => x.id);
+                      const on = t.id === null ? groupIds.length === 0 : groupIds.includes(t.id);
                       return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => toggleTag(t.id)}
-                          className={`rounded-full border px-2.5 py-0.5 text-xs transition ${
-                            on ? "border-accent bg-accent text-white" : "border-line hover:bg-background"
+                        <label
+                          key={t.id ?? "none"}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition ${
+                            on ? "border-accent bg-accent/5 text-accent" : "border-line hover:bg-background"
                           }`}
                         >
+                          <input
+                            type="radio"
+                            name={`tag-group-${g.id}`}
+                            checked={on}
+                            onChange={() => chooseTag(g, t.id)}
+                            className="h-3 w-3 accent-[var(--accent)]"
+                          />
                           {t.name}
-                        </button>
+                        </label>
                       );
                     })}
                   </div>

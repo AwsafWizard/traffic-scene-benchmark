@@ -342,7 +342,10 @@ export async function listMyImages(userId: string): Promise<MyImage[]> {
 export async function setImageTags(userId: string, imageId: string, tagIds: number[]): Promise<Result> {
   const [image] = await sql`select 1 from images where id = ${imageId} and uploader_id = ${userId}`;
   if (!image) return fail("Image not found.");
-  const valid = await sql<{ id: number }[]>`select id from tags where active and id = any(${tagIds}::int[])`;
+  // One tag per group; if a group is given more than one, the last one listed wins.
+  const valid = await sql<{ id: number }[]>`
+    select distinct on (group_id) id from tags where active and id = any(${tagIds}::int[])
+    order by group_id, array_position(${tagIds}::int[], id) desc`;
   await sql.begin(async (tx) => {
     await tx`delete from image_tags where image_id = ${imageId}`;
     if (valid.length) {

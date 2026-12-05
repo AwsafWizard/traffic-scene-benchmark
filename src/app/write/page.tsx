@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAnnotator } from "@/server/auth";
@@ -8,6 +9,7 @@ import { getTagGroups } from "@/server/taxonomy";
 import { hfConfigured } from "@/server/hf";
 import { listVideos, myFrameCounts } from "@/server/videos";
 import { Notice, PageHeader } from "../ui/components";
+import { PICK_COOKIE } from "./pickCookie";
 import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
 
 export default async function WritePage({ searchParams }: PageProps<"/write">) {
@@ -57,7 +59,15 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
     required: g.required,
     tags: g.tags.map((t) => ({ id: t.id, name: t.name })),
   }));
-  const selected = formTopics.find((t) => String(t.assignmentId) === topic) ?? formTopics[0];
+  // Start from the topic and subtype the setter last picked (see PICK_COOKIE), unless
+  // they followed a link to another topic. Stale ids from an old sprint match nothing.
+  const [pickedTopic, pickedSubtype] = ((await cookies()).get(PICK_COOKIE)?.value ?? "").split(".");
+  const selected =
+    formTopics.find((t) => String(t.assignmentId) === (topic ?? pickedTopic)) ?? formTopics[0];
+  const subtypeId =
+    selected.subtypes.find((s) => String(s.id) === pickedSubtype && String(selected.assignmentId) === pickedTopic)?.id ??
+    selected.subtypes[0]?.id ??
+    0;
 
   return (
     <>
@@ -72,7 +82,7 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
         tagGroups={tagGroups}
         videosEnabled={hfConfigured()}
         videos={videos}
-        initial={{ assignmentId: selected.assignmentId, subtypeId: selected.subtypes[0]?.id ?? 0 }}
+        initial={{ assignmentId: selected.assignmentId, subtypeId }}
       />
     </>
   );
