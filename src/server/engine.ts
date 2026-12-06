@@ -4,9 +4,11 @@
  * Every checker answers blind first. What happens next depends on the question's
  * verifiability:
  *
- *   V  one checker. A match is accepted. A mismatch shows them the setter's answer
- *      and they say either "the setter made a mistake" (flagged) or "I misread it"
- *      (accepted, mismatch still recorded).
+ *   V  not checked: accepted on the setter's answer when verification starts.
+ *      Sprints verified before that gave V questions one checker. A match was
+ *      accepted; a mismatch showed them the setter's answer and they said either
+ *      "the setter made a mistake" (flagged) or "I misread it" (accepted). Those
+ *      checks still decide here.
  *   C  two checkers, both blind throughout. All three must pick the same option.
  *   I  two checkers in turn. "Second" answers blind, sees the setter's answer and
  *      agrees or disagrees. "Third" answers blind, sees both earlier answers and
@@ -62,8 +64,8 @@ export type Outcome =
   | { state: "flagged"; reason: FlagReason };
 
 /** How many checkers a question of this verifiability gets. */
-export function checkersNeeded(v: Verifiability): 1 | 2 {
-  return v === "V" ? 1 : 2;
+export function checkersNeeded(v: Verifiability): 0 | 2 {
+  return v === "V" ? 0 : 2;
 }
 
 /** The judgments a checker may give at the second step, by their role. */

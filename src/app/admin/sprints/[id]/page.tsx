@@ -2,14 +2,82 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/server/auth";
 import { sql } from "@/server/db";
-import { getSprint, liveSprint, sprintAssignments, sprintGrounders } from "@/server/sprints";
+import { getSprint, liveSprint, sprintAssignments, sprintGrounders, type Assignment, type Sprint } from "@/server/sprints";
 import { getTaxonomy } from "@/server/taxonomy";
 import { listAnnotators } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
-import { Notice, PageHeader, Progress, StatusBadge } from "../../../ui/components";
+import { Notice, PageHeader, pct, Progress, Stat, StatusBadge } from "../../../ui/components";
+import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
 import { button, buttonDanger, buttonSecondary, card, input, label, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const day = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+/** Writing progress against a target; amber once a topic goes past it. */
+function TargetBar({ value, max }: { value: number; max: number }) {
+  const width = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
+  const color = value > max ? "bg-amber-500" : width >= 100 ? "bg-emerald-500" : "bg-accent";
+  return (
+    <div className="h-2 w-full overflow-hidden rounded-full bg-background" aria-label={`${value} of ${max}`}>
+      <div className={`h-full ${color}`} style={{ width: `${width}%` }} />
+    </div>
+  );
+}
+
+/** What has become of a topic's questions: accepted, being checked, flagged, still waiting. */
+function Outcome({ a }: { a: Pick<Assignment, "written" | "accepted" | "checking" | "flagged"> }) {
+  if (a.written === 0) return <span className="text-xs text-muted">—</span>;
+  const waiting = a.written - a.accepted - a.checking - a.flagged;
+  const parts = [
+    { n: a.accepted, bar: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400", name: "accepted" },
+    { n: a.checking, bar: "bg-accent", text: "text-accent", name: "checking" },
+    { n: a.flagged, bar: "bg-red-500", text: "text-red-600 dark:text-red-400", name: "flagged" },
+  ];
+  return (
+    <div className="min-w-36 space-y-1">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-background">
+        {parts.map((p) => p.n > 0 && <div key={p.name} className={p.bar} style={{ width: `${(p.n / a.written) * 100}%` }} />)}
+      </div>
+      <div className="flex flex-wrap gap-x-2 text-xs tabular-nums">
+        {parts.map((p) => p.n > 0 && <span key={p.name} className={p.text}>{p.n} {p.name}</span>)}
+        {waiting > 0 && <span className="text-muted">{waiting} not sent</span>}
+      </div>
+    </div>
+  );
+}
+
+const STAGES = [
+  { key: "setup", label: "Set up", at: (s: Sprint) => s.created_at },
+  { key: "writing", label: "Writing", at: (s: Sprint) => s.writing_started_at },
+  { key: "verifying", label: "Verifying", at: (s: Sprint) => s.verification_started_at },
+  { key: "closed", label: "Closed", at: (s: Sprint) => s.closed_at },
+] as const;
+
+function StageTrack({ sprint }: { sprint: Sprint }) {
+  const paused = sprint.status === "paused";
+  const current = STAGES.findIndex((s) => s.key === (paused ? sprint.paused_from : sprint.status));
+  return (
+    <ol className="grid grid-cols-4 gap-2">
+      {STAGES.map((stage, i) => {
+        const at = stage.at(sprint);
+        const state = i < current || sprint.status === "closed" ? "done" : i === current ? "now" : "later";
+        const bar = state === "done" ? "bg-emerald-500" : state === "now" ? (paused ? "bg-muted/50" : "bg-accent") : "bg-line";
+        return (
+          <li key={stage.key} className="space-y-1.5">
+            <div className={`h-1.5 rounded-full ${bar}`} />
+            <div className={`text-xs ${state === "later" ? "text-muted" : "font-medium"}`}>
+              {stage.label}
+              {state === "now" && paused && <span className="font-normal text-muted"> · paused</span>}
+            </div>
+            <div className="text-xs text-muted tabular-nums">{at ? day(at) : "—"}</div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 export default async function SprintPage({ params }: PageProps<"/admin/sprints/[id]">) {
   await requireAdmin();
@@ -17,26 +85,39 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const sprint = Number.isInteger(id) ? await getSprint(id) : null;
   if (!sprint) notFound();
 
-  const [assignments, annotators, taxonomy, grounders, live] = await Promise.all([
+  // A check is done once the checker has answered, plus judged the setter's answer where the flow asks for that.
+  const checkDone = sql`c.blind_choice is not null and (c.judgment is not null or not (q.verifiability = 'I'
+    or q.question_type = 'description' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option)))`;
+  const [assignments, annotators, taxonomy, grounders, live, [counts], checkerLoad] = await Promise.all([
     sprintAssignments(id),
     listAnnotators({ activeOnly: true }),
     getTaxonomy({ activeOnly: true }),
     sprintGrounders(id),
     liveSprint(),
+    sql<{ written: number; checks_total: number; checks_done: number; sample: number }[]>`
+      select
+        (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
+        (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
+        (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id} and ${checkDone}) as checks_done,
+        (select count(*)::int from model_samples where sprint_id = ${id}) as sample`,
+    sql<{ checker_id: string; total: number; done: number }[]>`
+      select c.checker_id, count(*)::int as total, count(*) filter (where ${checkDone})::int as done
+      from checks c join questions q on q.id = c.question_id
+      where q.sprint_id = ${id} group by c.checker_id`,
   ]);
   // Another sprint that is live blocks resuming this one.
   const liveNow = live && live.id !== id ? live : null;
-  const [counts] = await sql<{ written: number; checks_total: number; checks_done: number; sample: number }[]>`
-    select
-      (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
-      (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
-      (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}
-        and c.blind_choice is not null and (c.judgment is not null or not (q.verifiability = 'I'
-        or q.question_type = 'description'
-        or (q.verifiability = 'V' and c.blind_choice <> q.correct_option)))) as checks_done,
-      (select count(*)::int from model_samples where sprint_id = ${id}) as sample`;
-  const totalTarget = assignments.reduce((sum, a) => sum + a.target, 0);
-  const totalWritten = assignments.reduce((sum, a) => sum + a.written, 0);
+
+  const sum = (pick: (a: Assignment) => number) => assignments.reduce((n, a) => n + pick(a), 0);
+  const totalTarget = sum((a) => a.target);
+  const totalWritten = sum((a) => a.written);
+  const accepted = sum((a) => a.accepted);
+  const flagged = sum((a) => a.flagged);
+  const offTopic = sum((a) => a.off_topic);
+  const topicsMet = assignments.filter((a) => a.written >= a.target).length;
+  const overTarget = assignments.filter((a) => a.written > a.target);
+  const verificationStarted = !!sprint.verification_started_at;
+
   const editableTopics = sprint.status === "setup" || sprint.status === "writing";
   const drawn = assignments.some((a) => a.checkers.length > 0);
   const swappable = sprint.status === "writing" || sprint.status === "verifying";
@@ -48,6 +129,39 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const op = (name: string) => <input type="hidden" name="op" value={name} />;
   const hidden = <input type="hidden" name="sprint_id" value={id} />;
 
+  // Topics grouped by type, in the taxonomy's order (sprintAssignments already sorts them).
+  const groups: { code: string; name: string; rows: Assignment[] }[] = [];
+  for (const a of assignments) {
+    const last = groups.at(-1);
+    if (last?.code === a.category_code) last.rows.push(a);
+    else groups.push({ code: a.category_code, name: a.category_name, rows: [a] });
+  }
+
+  // Everyone taking part: writers, checkers and grounders.
+  type Person = { id: string; name: string; topics: number; written: number; target: number; checkerOn: number; grounder: boolean };
+  const people = new Map<string, Person>();
+  const person = (pid: string, name: string) => {
+    if (!people.has(pid)) people.set(pid, { id: pid, name, topics: 0, written: 0, target: 0, checkerOn: 0, grounder: grounderIds.has(pid) });
+    return people.get(pid)!;
+  };
+  for (const a of assignments) {
+    const p = person(a.annotator_id, a.annotator_name);
+    p.topics += 1;
+    p.written += a.written;
+    p.target += a.target;
+    for (const c of a.checkers) person(c.id, c.name).checkerOn += 1;
+  }
+  for (const g of grounders) person(g.id, g.display_name);
+  const team = [...people.values()].sort((a, b) => Number(a.grounder) - Number(b.grounder) || a.name.localeCompare(b.name));
+  const loadOf = new Map(checkerLoad.map((l) => [l.checker_id, l]));
+
+  const deadlineCard =
+    sprint.status === "setup" || sprint.status === "writing" || sprint.paused_from === "writing" ? (
+      <Countdown label="Writing deadline" deadline={iso(sprint.writing_deadline)} endedAt={iso(sprint.verification_started_at)} endedLabel="writing ended" />
+    ) : (
+      <Countdown label="Checking deadline" deadline={iso(sprint.checking_deadline)} endedAt={iso(sprint.closed_at)} endedLabel="sprint closed" />
+    );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -55,7 +169,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         sub={
           <>
             <StatusBadge status={sprint.status} />
-            {sprint.paused_from && <> during {sprint.paused_from}</>} · model-check sample {sprint.model_sample_pct}%
+            {sprint.paused_from && <> during {sprint.paused_from}</>} · created {sprint.created_at.toLocaleDateString()} · model-check sample{" "}
+            {sprint.model_sample_pct}%
           </>
         }
         actions={
@@ -66,11 +181,46 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         }
       />
 
+      <StageTrack sprint={sprint} />
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat
+          label="Questions written"
+          value={<>{totalWritten}<span className="text-base font-normal text-muted"> / {totalTarget}</span></>}
+          sub={
+            <>
+              {pct(totalWritten, totalTarget)} of target
+              {overTarget.length > 0 && <span className="text-amber-700 dark:text-amber-400"> · {overTarget.length} topic{overTarget.length === 1 ? "" : "s"} over</span>}
+            </>
+          }
+        />
+        <Stat
+          label="Topics"
+          value={<>{topicsMet}<span className="text-base font-normal text-muted"> / {assignments.length} met</span></>}
+          sub={`${writerIds.size} writer${writerIds.size === 1 ? "" : "s"} · ${grounders.length} grounder${grounders.length === 1 ? "" : "s"}`}
+        />
+        {verificationStarted ? (
+          <Stat
+            label="Checks done"
+            value={<>{counts.checks_done}<span className="text-base font-normal text-muted"> / {counts.checks_total}</span></>}
+            sub={
+              <>
+                <span className="text-emerald-700 dark:text-emerald-400">{accepted} accepted</span> ·{" "}
+                <span className={flagged ? "text-red-600 dark:text-red-400" : ""}>{flagged} flagged</span>
+              </>
+            }
+          />
+        ) : (
+          <Stat label="Checkers" value={drawn ? "Drawn" : "Not drawn"} sub={drawn ? "Swap them in the topics table" : "Draw them once writing is done"} />
+        )}
+        {deadlineCard}
+      </div>
+
       {/* What to do next, by stage */}
       <section className={`${card} space-y-3 p-5`}>
         {sprint.status === "setup" && (
           <>
-            <h2 className="font-medium">1. Assign topics, then start writing</h2>
+            <h2 className="font-medium">Next: assign topics, then start writing</h2>
             <p className="text-sm text-muted">Annotators see nothing until writing starts.</p>
             <ActionForm action={sprintOpAction}>
               {hidden}{op("start_writing")}
@@ -80,7 +230,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         )}
         {sprint.status === "writing" && (
           <>
-            <h2 className="font-medium">2. Writing — {totalWritten} of {totalTarget} questions</h2>
+            <h2 className="font-medium">Writing — {totalWritten} of {totalTarget} questions</h2>
             <Progress value={totalWritten} max={totalTarget} />
             <p className="text-sm text-muted">
               When the targets are met, draw the checkers (you can swap them below), then start verification. Starting verification locks writing.
@@ -96,7 +246,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                   <SubmitButton
                     className={button}
                     pending="Starting…"
-                    confirm={`Start verification? Writing locks and ${counts.written} questions go to their checkers.${totalWritten < totalTarget ? " Targets aren't all met yet." : ""}`}
+                    confirm={`Start verification? Writing locks and ${counts.written} questions go to their checkers.${topicsMet < assignments.length ? " Targets aren't all met yet." : ""}`}
                   >
                     Start verification
                   </SubmitButton>
@@ -107,11 +257,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         )}
         {sprint.status === "verifying" && (
           <>
-            <h2 className="font-medium">3. Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
+            <h2 className="font-medium">Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
             <Progress value={counts.checks_done} max={counts.checks_total} />
             <p className="text-sm text-muted">
-              To bring in someone new, add them under Grounders below, then swap them in as a topic&apos;s checker. The checks the old
-              checker hasn&apos;t answered yet move to them.
+              To bring in someone new, add them as a grounder under People below, then swap them in as a topic&apos;s checker. The checks the
+              old checker hasn&apos;t answered yet move to them.
             </p>
             <div className="flex flex-wrap gap-2">
               <ActionForm action={sprintOpAction}>
@@ -160,88 +310,125 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
       </section>
 
       <section className="space-y-3">
-        <h2 className="font-medium">Topics</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-medium">Topics</h2>
+          <span className="text-xs text-muted">
+            {assignments.length} topic{assignments.length === 1 ? "" : "s"} in {groups.length} type{groups.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        {offTopic > 0 && (
+          <Notice tone="warn">
+            {offTopic} question{offTopic === 1 ? " was" : "s were"} moved to a subtype its setter has no topic on in this sprint, so{" "}
+            {offTopic === 1 ? "it still counts" : "they still count"} toward the old topic (marked below). Give the setter a topic on that
+            subtype and move {offTopic === 1 ? "it" : "them"} again to re-file.
+          </Notice>
+        )}
         <div className={`${card} overflow-x-auto`}>
           <table className="w-full text-sm">
             <thead>
               <tr>
-                <th className={th}>Annotator</th>
                 <th className={th}>Topic</th>
-                <th className={th}>Progress</th>
-                <th className={`${th} text-right`}>Accepted</th>
-                <th className={`${th} text-right`}>Flagged</th>
+                <th className={th}>Annotator</th>
+                <th className={th}>Written</th>
+                <th className={th}>Outcome</th>
                 <th className={th}>Checkers</th>
                 <th className={th}></th>
               </tr>
             </thead>
             <tbody>
-              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={7}>No topics assigned yet.</td></tr>}
-              {assignments.map((a) => (
-                <tr key={a.id}>
-                  <td className={td}>{a.annotator_name}</td>
-                  <td className={td}>
-                    {a.subtype_id ? (
-                      <><span className="text-muted">{a.subtype_code}</span> {a.subtype_name}</>
-                    ) : (
-                      <><span className="text-muted">{a.category_code}.</span> {a.category_name} <span className="text-xs text-muted">(whole type)</span></>
-                    )}
-                  </td>
-                  <td className={`${td} w-48`}>
-                    <div className="flex items-center gap-2">
-                      <Progress value={a.written} max={a.target} />
-                      {editableTopics ? (
-                        <ActionForm action={sprintOpAction} className="flex items-center gap-1">
-                          {hidden}{op("target")}
-                          <input type="hidden" name="assignment_id" value={a.id} />
-                          <span className="text-xs tabular-nums">{a.written}/</span>
-                          <input name="target" type="number" min={1} defaultValue={a.target} className="w-14 rounded border border-line bg-background px-1 text-xs" aria-label="Target" />
-                          <SubmitButton className="text-xs text-accent" pending="…">Set</SubmitButton>
-                        </ActionForm>
-                      ) : (
-                        <span className="text-xs tabular-nums">{a.written}/{a.target}</span>
-                      )}
-                    </div>
-                  </td>
-                  <td className={`${td} text-right`}>{a.accepted}</td>
-                  <td className={`${td} text-right`}>{a.flagged}</td>
-                  <td className={td}>
-                    {swappable && a.checkers.length > 0 ? (
-                      <div className="space-y-1">
-                        {[1, 2].map((slot) => (
-                          <ActionForm key={slot} action={sprintOpAction} className="flex items-center gap-1">
-                            {hidden}{op("set_checker")}
-                            <input type="hidden" name="assignment_id" value={a.id} />
-                            <input type="hidden" name="slot" value={slot} />
-                            <select name="checker_id" defaultValue={a.checkers.find((c) => c.slot === slot)?.id} className="rounded border border-line bg-background px-1 py-0.5 text-xs">
-                              {annotators.filter((p) => p.id !== a.annotator_id).map((p) => (
-                                <option key={p.id} value={p.id}>{p.display_name}{grounderIds.has(p.id) ? " (grounder)" : ""}</option>
-                              ))}
-                            </select>
-                            <SubmitButton
-                              className="text-xs text-accent"
-                              pending="…"
-                              confirm={sprint.status === "verifying" ? "Swap this checker? The checks they haven't answered yet on this topic move to the new person." : undefined}
-                            >
-                              Swap
-                            </SubmitButton>
-                          </ActionForm>
-                        ))}
+              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={6}>No topics assigned yet.</td></tr>}
+              {groups.map((g) => {
+                const written = g.rows.reduce((n, a) => n + a.written, 0);
+                const target = g.rows.reduce((n, a) => n + a.target, 0);
+                return [
+                  <tr key={`type-${g.code}`} className="bg-background/60">
+                    <td className="border-t border-line px-3 py-2" colSpan={2}>
+                      <span className="font-medium">{g.code}. {g.name}</span>
+                    </td>
+                    <td className="border-t border-line px-3 py-2" colSpan={4}>
+                      <div className="flex max-w-56 items-center gap-2">
+                        <TargetBar value={written} max={target} />
+                        <span className="shrink-0 text-xs text-muted tabular-nums">{written}/{target}</span>
                       </div>
-                    ) : (
-                      <span className="text-xs">{a.checkers.map((c) => c.name).join(", ") || <span className="text-muted">—</span>}</span>
-                    )}
-                  </td>
-                  <td className={td}>
-                    {editableTopics && a.written === 0 && (
-                      <ActionForm action={sprintOpAction}>
-                        {hidden}{op("remove")}
-                        <input type="hidden" name="assignment_id" value={a.id} />
-                        <SubmitButton className="text-xs text-red-600" pending="…">Remove</SubmitButton>
-                      </ActionForm>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>,
+                  ...g.rows.map((a) => (
+                    <tr key={a.id}>
+                      <td className={`${td} pl-6`}>
+                        {a.subtype_id ? (
+                          <><span className="text-muted tabular-nums">{a.subtype_code}</span> {a.subtype_name}</>
+                        ) : (
+                          <span className="text-muted">Whole type ({a.category_code})</span>
+                        )}
+                        {a.off_topic > 0 && (
+                          <span className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 text-xs text-amber-700 dark:text-amber-400">
+                            {a.off_topic} on another subtype
+                          </span>
+                        )}
+                      </td>
+                      <td className={`${td} whitespace-nowrap`}>{a.annotator_name}</td>
+                      <td className={`${td} w-52`}>
+                        <div className="flex items-center gap-2">
+                          <TargetBar value={a.written} max={a.target} />
+                          {editableTopics ? (
+                            <ActionForm action={sprintOpAction} className="flex items-center gap-1">
+                              {hidden}{op("target")}
+                              <input type="hidden" name="assignment_id" value={a.id} />
+                              <span className="text-xs tabular-nums">{a.written}/</span>
+                              <input name="target" type="number" min={1} defaultValue={a.target} className="w-14 rounded border border-line bg-background px-1 text-xs" aria-label="Target" />
+                              <SubmitButton className="text-xs text-accent" pending="…">Set</SubmitButton>
+                            </ActionForm>
+                          ) : (
+                            <span className="shrink-0 text-xs tabular-nums">{a.written}/{a.target}</span>
+                          )}
+                        </div>
+                        {a.written > a.target && (
+                          <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-400">{a.written - a.target} over target</div>
+                        )}
+                      </td>
+                      <td className={td}>
+                        {verificationStarted ? <Outcome a={a} /> : <span className="text-xs text-muted">Not checked yet</span>}
+                      </td>
+                      <td className={td}>
+                        {swappable && a.checkers.length > 0 ? (
+                          <div className="space-y-1">
+                            {[1, 2].map((slot) => (
+                              <ActionForm key={slot} action={sprintOpAction} className="flex items-center gap-1">
+                                {hidden}{op("set_checker")}
+                                <input type="hidden" name="assignment_id" value={a.id} />
+                                <input type="hidden" name="slot" value={slot} />
+                                <select name="checker_id" defaultValue={a.checkers.find((c) => c.slot === slot)?.id} className="rounded border border-line bg-background px-1 py-0.5 text-xs">
+                                  {annotators.filter((p) => p.id !== a.annotator_id).map((p) => (
+                                    <option key={p.id} value={p.id}>{p.display_name}{grounderIds.has(p.id) ? " (grounder)" : ""}</option>
+                                  ))}
+                                </select>
+                                <SubmitButton
+                                  className="text-xs text-accent"
+                                  pending="…"
+                                  confirm={sprint.status === "verifying" ? "Swap this checker? The checks they haven't answered yet on this topic move to the new person." : undefined}
+                                >
+                                  Swap
+                                </SubmitButton>
+                              </ActionForm>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-xs">{a.checkers.map((c) => c.name).join(", ") || <span className="text-muted">—</span>}</span>
+                        )}
+                      </td>
+                      <td className={td}>
+                        {editableTopics && a.written === 0 && (
+                          <ActionForm action={sprintOpAction}>
+                            {hidden}{op("remove")}
+                            <input type="hidden" name="assignment_id" value={a.id} />
+                            <SubmitButton className="text-xs text-red-600" pending="…">Remove</SubmitButton>
+                          </ActionForm>
+                        )}
+                      </td>
+                    </tr>
+                  )),
+                ];
+              })}
             </tbody>
           </table>
         </div>
@@ -281,35 +468,80 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
 
       <section className="space-y-3">
         <div>
-          <h2 className="font-medium">Grounders</h2>
+          <h2 className="font-medium">People</h2>
           <p className="text-sm text-muted">
-            People who only check in this sprint. They can&apos;t be given a topic here and don&apos;t see the Write page while this
-            sprint is live. Add one at any stage, even during verification, then swap them in as a topic&apos;s checker above.
+            Everyone writing or checking in this sprint. Grounders only check: they can&apos;t be given a topic here and don&apos;t see the
+            Write page while this sprint is live. Add one at any stage, even during verification, then swap them in as a topic&apos;s checker above.
           </p>
         </div>
-        <div className={`${card} divide-y divide-line`}>
-          {grounders.length === 0 && <p className="p-4 text-sm text-muted">No grounders in this sprint.</p>}
-          {grounders.map((g) => (
-            <div key={g.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
-              <Link href={`/admin/annotators/${g.id}?sprint=${id}`} className="font-medium hover:underline">{g.display_name}</Link>
-              <span className="text-xs text-muted">
-                {g.slots === 0 ? "not checking a topic yet" : `checker on ${g.slots} topic${g.slots === 1 ? "" : "s"}`}
-              </span>
-              {sprint.status !== "closed" && (
-                <ActionForm action={sprintOpAction} className="ml-auto">
-                  {hidden}{op("remove_grounder")}
-                  <input type="hidden" name="user_id" value={g.id} />
-                  <SubmitButton className="text-xs text-red-600" pending="…">Remove</SubmitButton>
-                </ActionForm>
-              )}
-            </div>
-          ))}
+        <div className={`${card} overflow-x-auto`}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className={th}>Name</th>
+                <th className={th}>Writing</th>
+                <th className={th}>Checking</th>
+                <th className={th}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {team.length === 0 && <tr><td className={`${td} text-muted`} colSpan={4}>No one in this sprint yet.</td></tr>}
+              {team.map((p) => {
+                const load = loadOf.get(p.id);
+                return (
+                  <tr key={p.id}>
+                    <td className={`${td} whitespace-nowrap`}>
+                      <Link href={`/admin/annotators/${p.id}?sprint=${id}`} className="font-medium hover:underline">{p.name}</Link>
+                      {p.grounder && <span className="ml-1.5 rounded border border-line px-1.5 text-xs text-muted">grounder</span>}
+                    </td>
+                    <td className={`${td} w-64`}>
+                      {p.topics > 0 ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <TargetBar value={p.written} max={p.target} />
+                            <span className="shrink-0 text-xs tabular-nums">{p.written}/{p.target}</span>
+                          </div>
+                          <div className="text-xs text-muted">{p.topics} topic{p.topics === 1 ? "" : "s"}</div>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
+                    </td>
+                    <td className={`${td} w-64`}>
+                      {load ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <Progress value={load.done} max={load.total} />
+                            <span className="shrink-0 text-xs tabular-nums">{load.done}/{load.total}</span>
+                          </div>
+                          <div className="text-xs text-muted">checks on {p.checkerOn} topic{p.checkerOn === 1 ? "" : "s"}</div>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted">
+                          {p.checkerOn > 0 ? `checker on ${p.checkerOn} topic${p.checkerOn === 1 ? "" : "s"}` : p.grounder ? "not checking a topic yet" : "—"}
+                        </span>
+                      )}
+                    </td>
+                    <td className={`${td} text-right`}>
+                      {p.grounder && sprint.status !== "closed" && (
+                        <ActionForm action={sprintOpAction}>
+                          {hidden}{op("remove_grounder")}
+                          <input type="hidden" name="user_id" value={p.id} />
+                          <SubmitButton className="text-xs text-red-600" pending="…">Remove</SubmitButton>
+                        </ActionForm>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
         {sprint.status !== "closed" && addableGrounders.length > 0 && (
           <ActionForm action={sprintOpAction} className={`${card} flex flex-wrap items-end gap-3 p-5`}>
             {hidden}{op("add_grounder")}
             <div className="min-w-48 flex-1">
-              <label className={label} htmlFor="grounder_id">Annotator</label>
+              <label className={label} htmlFor="grounder_id">Add a grounder</label>
               <select id="grounder_id" name="user_id" className={select} required>
                 {addableGrounders.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
               </select>

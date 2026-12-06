@@ -242,7 +242,13 @@ export async function moveQuestionAction(_prev: AdminState, form: FormData): Pro
     if (!result.ok) return { error: result.error };
     await audit(me.id, "question.move", id, { subtype_id: subtypeId, from: result.from, to: result.to });
     revalidatePath(`/admin/questions/${id}`);
-    return { ok: result.from === result.to ? "Moved." : `Moved. Its code is now ${result.to} (was ${result.from}).` };
+    revalidatePath("/admin/sprints", "layout");
+    const moved = result.from === result.to ? "Moved." : `Moved. Its code is now ${result.to} (was ${result.from}).`;
+    return {
+      ok: result.noTopic
+        ? `${moved} Its setter has no topic on this subtype in that sprint, so it still counts toward their old topic.`
+        : moved,
+    };
   });
 }
 

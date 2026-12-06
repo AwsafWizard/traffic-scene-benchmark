@@ -28,12 +28,12 @@ There is no sign-up and annotators can't change their own password. A new passwo
 2. **Write** — annotators upload images (tagged with view, time of day, weather, density, location) and write questions with 2–5 options and the correct one marked.
 
    **Marks** — while writing, the setter can draw on the image to point at what the question is about: drag a **box** around an object, or draw freehand with the **pen** (four colours, undo, clear). Marks belong to the question, not the image, so each question on the same image has its own. Everyone answering the question sees them: checkers and the admin get them drawn over the image (and in full screen), models get them drawn into the image they're sent, and "Copy image and question" includes them. The export keeps them as shapes, in fractions of the image's width and height (`marks` in JSON and CSV). The question should name the mark it means ("the car in the red box").
-3. **Start verification** — the admin draws two checkers per topic (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks. Checkers can still be swapped during verification, for example to bring in a grounder added late: the checks the old checker hadn't answered move to the new one, and what they'd already answered stays theirs.
+3. **Start verification** — the admin draws two checkers per topic with C or I questions (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks. Checkers can still be swapped during verification, for example to bring in a grounder added late: the checks the old checker hadn't answered move to the new one, and what they'd already answered stays theirs.
 4. **Check** — every checker answers **blind** first. What happens next depends on the subtype's verifiability:
 
    | | Checkers | After the blind answer | Accepted when |
    | --- | --- | --- | --- |
-   | **V** verifiable | 1 (V questions are split between the topic's two checkers) | If it differs from the setter's, they see the setter's answer and say "the setter made a mistake" or "I misread it" | the answers match, or they misread |
+   | **V** verifiable | none: V questions skip grounding | — | as soon as verification starts (resolution `unchecked`) |
    | **C** consensus | 2, both blind throughout | nothing more | all three pick the same option |
    | **I** inferential | 2, in turn | **second** sees the setter's answer and agrees or disagrees; **third** sees both and says whether all three agree | both say yes |
 

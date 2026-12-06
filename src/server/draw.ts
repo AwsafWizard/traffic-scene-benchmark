@@ -13,7 +13,7 @@ export interface DrawTopic {
   authorId: string;
   /** Every subtype the topic covers (all of a category's, for a whole-category topic). */
   subtypeIds: number[];
-  /** Checks each of its two checkers will do: every C and I question, half the V ones. */
+  /** Checks each of its two checkers will do: every C and I question (V questions aren't checked). */
   loadPerChecker: number;
 }
 

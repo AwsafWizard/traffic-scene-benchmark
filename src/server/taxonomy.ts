@@ -205,21 +205,45 @@ export async function deleteCategory(id: number): Promise<Saved & { topics?: num
   });
 }
 
+export type MovedQuestion = {
+  ok: true;
+  from: string;
+  to: string;
+  /** The setter has no topic in the question's sprint that covers the new subtype, so it stays filed under its old topic. */
+  noTopic: boolean;
+};
+
 /**
  * Files a question under another subtype, which gives it a new code. A question not yet sent for checking
  * takes the new subtype's verifiability; one already checked keeps the
  * verifiability it was checked under.
+ *
+ * The question also moves to the setter's topic in that sprint that covers the new
+ * subtype, so it counts toward that topic and that topic's checkers check it from
+ * now on. Its current topic is kept if it still covers the subtype; otherwise a topic
+ * on exactly that subtype is preferred to a whole-type one.
  */
-export async function moveQuestionToSubtype(questionId: string, subtypeId: number): Promise<Saved & { from?: string; to?: string }> {
-  const [subtype] = await sql<{ verifiability: string }[]>`select verifiability from subtypes where id = ${subtypeId}`;
-  if (!subtype) return bad("Pick a subtype.");
-  // The database gives the question a new code for its new subtype.
-  const [row] = await sql<{ from: string; to: string }[]>`
-    update questions q set subtype_id = ${subtypeId},
-      verifiability = case when q.status = 'written' then ${subtype.verifiability} else q.verifiability end,
-      former_subtype = null, updated_at = now()
-    from (select id, code from questions where id = ${questionId}) old
-    where q.id = old.id
-    returning old.code as from, q.code as to`;
-  return row ? { ok: true, from: row.from, to: row.to } : bad("Question not found.");
+export async function moveQuestionToSubtype(questionId: string, subtypeId: number): Promise<MovedQuestion | { ok: false; error: string }> {
+  return sql.begin(async (tx) => {
+    const [subtype] = await tx<{ verifiability: string; category_id: number }[]>`
+      select verifiability, category_id from subtypes where id = ${subtypeId}`;
+    if (!subtype) return { ok: false as const, error: "Pick a subtype." };
+    const [q] = await tx<{ code: string; sprint_id: number; author_id: string; assignment_id: number }[]>`
+      select code, sprint_id, author_id, assignment_id from questions where id = ${questionId} for update`;
+    if (!q) return { ok: false as const, error: "Question not found." };
+    const [topic] = await tx<{ id: number }[]>`
+      select id from assignments
+      where sprint_id = ${q.sprint_id} and annotator_id = ${q.author_id}
+        and (subtype_id = ${subtypeId} or (subtype_id is null and category_id = ${subtype.category_id}))
+      order by id = ${q.assignment_id} desc, subtype_id is null, id
+      limit 1`;
+    // The database gives the question a new code for its new subtype.
+    const [row] = await tx<{ to: string }[]>`
+      update questions set subtype_id = ${subtypeId}, assignment_id = ${topic?.id ?? q.assignment_id},
+        verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
+        former_subtype = null, updated_at = now()
+      where id = ${questionId}
+      returning code as to`;
+    return { ok: true as const, from: q.code, to: row.to, noTopic: !topic };
+  });
 }

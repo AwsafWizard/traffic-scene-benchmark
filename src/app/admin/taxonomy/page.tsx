@@ -212,7 +212,7 @@ function SubtypeForm({
       <div>
         <label className={label}>Verifiability</label>
         <select name="verifiability" defaultValue={subtype?.verifiability ?? "V"} className={select}>
-          <option value="V">V · Verifiable (1 checker)</option>
+          <option value="V">V · Verifiable (not checked)</option>
           <option value="C">C · Consensus (2 blind)</option>
           <option value="I">I · Inferential (2 in turn)</option>
         </select>

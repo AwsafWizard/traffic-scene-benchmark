@@ -192,10 +192,15 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(m.questions.validateQuestionContent({ prompt: "q", options: ["a", "b"], correctIndex: 2 }).ok).toBe(false);
   });
 
-  it("draws two checkers per topic, never its writer, and hands out checks", async () => {
+  it("draws two checkers per topic with C or I questions, never its writer, and hands out checks", async () => {
     expect(await m.sprints.drawSprintCheckers(ids.admin, sprintId)).toEqual({ ok: true });
     const assignments = await m.sprints.sprintAssignments(sprintId);
     for (const a of assignments) {
+      // Ann's topic is V only: nothing to check, so no checkers.
+      if (a.annotator_id === ids.ann) {
+        expect(a.checkers).toHaveLength(0);
+        continue;
+      }
       expect(a.checkers).toHaveLength(2);
       expect(a.checkers.map((c) => c.id)).not.toContain(a.annotator_id);
     }
@@ -208,11 +213,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       select q.verifiability, count(c.id)::int as n from questions q join checks c on c.question_id = q.id
       group by q.verifiability`;
     const byV = Object.fromEntries(counts.map((c) => [c.verifiability, c.n]));
-    expect(byV).toEqual({ V: 2, C: 8, I: 4 });
-    // The two V questions went to different checkers.
-    const vCheckers = await m.sql<{ checker_id: string }[]>`
-      select c.checker_id from checks c join questions q on q.id = c.question_id where q.verifiability = 'V'`;
-    expect(new Set(vCheckers.map((r) => r.checker_id)).size).toBe(2);
+    expect(byV).toEqual({ C: 8, I: 4 });
     // Writing is now locked.
     const { topics } = await m.questions.myTopics(ids.ann);
     expect((await m.questions.createQuestion(ids.ann, topics[0].id, {
@@ -227,26 +228,11 @@ describe.skipIf(!reachable)("sprint workflow", () => {
   const status = async (key: string) =>
     (await m.sql<{ status: string; resolution: string | null }[]>`select status, resolution from questions where id = ${question[key]}`)[0];
 
-  it("V: a match is accepted; a confirmed setter mistake is flagged", async () => {
-    const [c1] = await checkFor("ann1");
-    const blind = await m.checks.getTask(c1.checker_id, c1.id);
-    expect(blind?.step).toBe("blind");
-    expect(JSON.stringify(blind)).not.toContain('"setter"');
-    // The checker sees the setter's marks from the blind step on.
-    expect(blind?.marks).toEqual(MARKS);
-    expect(await m.checks.submitBlind(c1.checker_id, c1.id, "a", "")).toEqual({ ok: true });
-    expect(await status("ann1")).toEqual({ status: "accepted", resolution: "agreed" });
-
-    const [c2] = await checkFor("ann2");
-    expect((await m.checks.submitBlind(c2.checker_id, c2.id, "none", "")).ok).toBe(false); // needs a note
-    expect(await m.checks.submitBlind(c2.checker_id, c2.id, "none", "There are 7")).toEqual({ ok: true });
-    const judging = await m.checks.getTask(c2.checker_id, c2.id);
-    expect(judging?.step).toBe("judgment");
-    if (judging?.step === "judgment") expect(judging.setter).toBe("a");
-    expect((await m.checks.submitJudgment(c2.checker_id, c2.id, "agree", "", null)).ok).toBe(false); // wrong judgment for V
-    expect((await m.checks.submitJudgment(c2.checker_id, c2.id, "setter_mistake", "", null)).ok).toBe(false); // reason required
-    expect(await m.checks.submitJudgment(c2.checker_id, c2.id, "setter_mistake", "Counted wrong", null)).toEqual({ ok: true });
-    expect(await status("ann2")).toEqual({ status: "flagged", resolution: "setter_mistake" });
+  it("V: skips grounding and is accepted on the setter's answer", async () => {
+    for (const key of ["ann1", "ann2"]) {
+      expect(await checkFor(key)).toHaveLength(0);
+      expect(await status(key)).toEqual({ status: "accepted", resolution: "unchecked" });
+    }
   });
 
   it("C: stays blind; all three must agree", async () => {
@@ -316,16 +302,18 @@ describe.skipIf(!reachable)("sprint workflow", () => {
   });
 
   it("lets the admin send back, the setter fix and resubmit, and the admin accept", async () => {
-    expect((await m.questions.reviewQuestion(ids.admin, question.ann2, "send_back", {})).ok).toBe(false); // note required
-    expect(await m.questions.reviewQuestion(ids.admin, question.ann2, "send_back", { note: "Recount" })).toEqual({ ok: true });
-    const fixed = await m.questions.updateQuestion(ids.ann, question.ann2, {
-      subtypeId: subtype["1.1"], imageId: ids.ann_image, prompt: "ann question 2 (fixed)", options: ["Yes", "No"], correctIndex: 1,
+    // Only flagged questions go back to the setter.
+    expect((await m.questions.reviewQuestion(ids.admin, question.ann1, "send_back", { note: "Recount" })).ok).toBe(false);
+    expect((await m.questions.reviewQuestion(ids.admin, question.bob2, "send_back", {})).ok).toBe(false); // note required
+    expect(await m.questions.reviewQuestion(ids.admin, question.bob2, "send_back", { note: "Recount" })).toEqual({ ok: true });
+    const fixed = await m.questions.updateQuestion(ids.bob, question.bob2, {
+      subtypeId: subtype["1.4"], imageId: ids.bob_image, prompt: "bob question 2 (fixed)", options: ["Yes", "No", "Can't say"], correctIndex: 1,
     });
     expect(fixed).toEqual({ ok: true });
-    expect(await m.questions.resubmitQuestion(ids.ann, question.ann2)).toEqual({ ok: true });
-    expect((await status("ann2")).status).toBe("flagged");
-    expect(await m.questions.reviewQuestion(ids.admin, question.ann2, "accept", {})).toEqual({ ok: true });
-    expect((await status("ann2")).status).toBe("accepted");
+    expect(await m.questions.resubmitQuestion(ids.bob, question.bob2)).toEqual({ ok: true });
+    expect((await status("bob2")).status).toBe("flagged");
+    expect(await m.questions.reviewQuestion(ids.admin, question.bob2, "accept", {})).toEqual({ ok: true });
+    expect((await status("bob2")).status).toBe("accepted");
     // Fixing must keep the option count, so recorded answers still point at the same options.
     expect((await m.questions.reviewQuestion(ids.admin, question.bob2, "fix", { options: ["a", "b"] })).ok).toBe(false);
   });
@@ -374,12 +362,12 @@ describe.skipIf(!reachable)("sprint workflow", () => {
   it("reports statistics and agreement", async () => {
     const o = await m.stats.overview(sprintId);
     expect(o.status.total).toBe(8);
-    expect(o.status.accepted).toBe(4);
-    expect(o.status.flagged).toBe(2);
+    expect(o.status.accepted).toBe(5);
+    expect(o.status.flagged).toBe(1);
     expect(o.agreement.C.complete).toBe(2);
     expect(o.agreement.C.allAgree).toBe(1);
     expect(o.agreement.I.accepted).toBe(1);
-    expect(o.agreement.V.setterMistake).toBe(1);
+    expect(o.agreement.V.checked).toBe(0);
     const table = await m.stats.annotatorTable(sprintId);
     expect(table.find((r) => r.id === ids.ann)?.written).toBe(2);
     const detail = await m.stats.questionDetail(question.cat1);
@@ -397,7 +385,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
 
   it("exports JSON records and safe CSV", async () => {
     const records = await m.exporter.exportRecords({ sprintId, status: "accepted" });
-    expect(records).toHaveLength(4);
+    expect(records).toHaveLength(5);
     expect(records[0]).toMatchObject({ options: expect.any(Array), checks: expect.any(Array), tags: expect.any(Object) });
     const marked = records.find((r) => r.id === question.ann1)!;
     expect(marked.marks).toEqual(MARKS);
@@ -496,10 +484,44 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect((await m.taxonomy.deleteCategory(u.category_id)).ok).toBe(false);
 
     // Checked questions keep the verifiability they were checked under.
-    expect(await m.taxonomy.moveQuestionToSubtype(question.dan1, subtype["8.2"])).toEqual({ ok: true, from: "04-8.1-001", to: "04-8.2-001" });
+    // Dan has no topic on 8.2, so the question stays under his Uncategorised one.
+    expect(await m.taxonomy.moveQuestionToSubtype(question.dan1, subtype["8.2"])).toEqual({ ok: true, from: "04-8.1-001", to: "04-8.2-001", noTopic: true });
     const [filed] = await m.sql<{ subtype_id: number; former_subtype: string | null; verifiability: string }[]>`
       select subtype_id, former_subtype, verifiability from questions where id = ${question.dan1}`;
     expect(filed).toEqual({ subtype_id: subtype["8.2"], former_subtype: null, verifiability: moved[0].verifiability });
+  });
+
+  it("moving a question files it under the setter's topic on the new subtype, so topic counts follow it", async () => {
+    const [st] = await m.sql<{ category_id: number }[]>`select category_id from subtypes where id = ${subtype["1.2"]}`;
+    // The sprint is closed by now, so the second topic goes in directly.
+    const [extra] = await m.sql<{ id: number }[]>`
+      insert into assignments (sprint_id, annotator_id, category_id, subtype_id, target)
+      values (${sprintId}, ${ids.ann}, ${st.category_id}, ${subtype["1.2"]}, 2) returning id`;
+    const written = async () =>
+      Object.fromEntries((await m.sprints.sprintAssignments(sprintId, ids.ann)).map((a) => [a.subtype_id, a.written]));
+    const before = await written();
+    expect(before[subtype["1.2"]]).toBe(0);
+
+    const moved = await m.taxonomy.moveQuestionToSubtype(question.ann1, subtype["1.2"]);
+    expect(moved).toMatchObject({ ok: true, noTopic: false });
+    const [filed] = await m.sql<{ assignment_id: number }[]>`select assignment_id from questions where id = ${question.ann1}`;
+    expect(filed.assignment_id).toBe(extra.id);
+    const after = await written();
+    expect(after[subtype["1.2"]]).toBe(1);
+    expect(after[subtype["1.1"]]).toBe(before[subtype["1.1"]] - 1);
+
+    // Questions moved before the fix stayed on their old topic: the migration re-files them.
+    const [old] = await m.sql<{ id: number }[]>`
+      select id from assignments where sprint_id = ${sprintId} and annotator_id = ${ids.ann} and subtype_id = ${subtype["1.1"]}`;
+    await m.sql`update questions set assignment_id = ${old.id} where id = ${question.ann1}`;
+    expect((await written())[subtype["1.2"]]).toBe(0);
+    await m.sql.unsafe(fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "0015_refile_moved_questions.sql"), "utf8"));
+    expect(await written()).toEqual(after);
+
+    // And back again.
+    expect((await m.taxonomy.moveQuestionToSubtype(question.ann1, subtype["1.1"])).ok).toBe(true);
+    expect(await written()).toEqual(before);
+    await m.sql`delete from assignments where id = ${extra.id}`;
   });
 
   it("deletes a type only once its subtypes are gone", async () => {
@@ -562,7 +584,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const [s11] = await m.sql<{ category_id: number; verifiability: string }[]>`select category_id, verifiability from subtypes where id = ${subtype["1.1"]}`;
     const base = { category_id: s11.category_id, keywords: "", regional: false, sort: 1, active: true };
     expect((await m.taxonomy.saveSubtype({ ...base, id: subtype["1.1"], code: "1.1", name: "TF", verifiability: s11.verifiability, question_type: "essay" })).ok).toBe(false);
-    expect(await m.taxonomy.saveSubtype({ ...base, id: subtype["1.1"], code: "1.1", name: "TF", verifiability: "V", question_type: "true_false" })).toEqual({ ok: true });
+    expect(await m.taxonomy.saveSubtype({ ...base, id: subtype["1.1"], code: "1.1", name: "TF", verifiability: "C", question_type: "true_false" })).toEqual({ ok: true });
     await m.sql`update subtypes set question_type = 'description' where id = ${subtype["1.4"]}`;
     // Questions already written keep their type.
     const [old] = await m.sql<{ question_type: string }[]>`select question_type from questions where id = ${question.ann1}`;
@@ -597,10 +619,13 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(await m.sprints.startVerification(ids.admin, typesSprint)).toEqual({ ok: true });
 
     // True/false: options always in order, checked like any multiple choice.
-    const [tfCheck] = await m.sql<{ id: string; checker_id: string; option_order: string[] }[]>`
+    const tfChecks = await m.sql<{ id: string; checker_id: string; option_order: string[] }[]>`
       select id, checker_id, option_order from checks where question_id = ${tfMade.id!}`;
-    expect(tfCheck.option_order).toEqual(["a", "b"]);
-    expect(await m.checks.submitBlind(tfCheck.checker_id, tfCheck.id, "b", "")).toEqual({ ok: true });
+    expect(tfChecks).toHaveLength(2);
+    for (const c of tfChecks) {
+      expect(c.option_order).toEqual(["a", "b"]);
+      expect(await m.checks.submitBlind(c.checker_id, c.id, "b", "")).toEqual({ ok: true });
+    }
     expect((await m.sql`select status from questions where id = ${tfMade.id!}`)[0].status).toBe("accepted");
 
     // Description: the answer stays hidden until each checker has typed theirs, then they judge it.

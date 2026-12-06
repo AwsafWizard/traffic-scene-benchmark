@@ -60,6 +60,8 @@ export interface Assignment {
   accepted: number;
   flagged: number;
   checking: number;
+  /** Questions filed under this topic whose subtype it doesn't cover (moved there by the admin, with no topic of the setter's to go to). */
+  off_topic: number;
   checkers: { slot: number; id: string; name: string }[];
 }
 
@@ -92,12 +94,15 @@ export async function sprintAssignments(sprintId: number, annotatorId?: string):
       count(q.id) filter (where q.status <> 'dropped')::int as written,
       count(q.id) filter (where q.status = 'accepted')::int as accepted,
       count(q.id) filter (where q.status = 'flagged')::int as flagged,
-      count(q.id) filter (where q.status = 'checking')::int as checking
+      count(q.id) filter (where q.status = 'checking')::int as checking,
+      count(q.id) filter (where q.status <> 'dropped' and not (q.subtype_id = a.subtype_id
+        or (a.subtype_id is null and qs.category_id = a.category_id)))::int as off_topic
     from assignments a
     join users u on u.id = a.annotator_id
     join categories c on c.id = a.category_id
     left join subtypes st on st.id = a.subtype_id
     left join questions q on q.assignment_id = a.id
+    left join subtypes qs on qs.id = q.subtype_id
     where a.sprint_id = ${sprintId} and ${annotatorId ? sql`a.annotator_id = ${annotatorId}` : sql`true`}
     group by a.id, u.display_name, c.code, c.name, c.sort, st.code, st.name, st.sort
     order by c.sort, c.code, st.sort nulls first, u.display_name`;
@@ -274,14 +279,13 @@ interface TopicFacts {
   annotator_id: string;
   category_id: number;
   subtype_id: number | null;
-  v: number;
+  /** Written C and I questions; V questions aren't checked. */
   ci: number;
 }
 
 async function sprintTopics(sprintId: number): Promise<{ facts: TopicFacts[]; topics: DrawTopic[] }> {
   const facts = await sql<TopicFacts[]>`
     select a.id as assignment_id, a.annotator_id, a.category_id, a.subtype_id,
-      count(q.id) filter (where q.status = 'written' and q.verifiability = 'V')::int as v,
       count(q.id) filter (where q.status = 'written' and q.verifiability <> 'V')::int as ci
     from assignments a left join questions q on q.assignment_id = a.id
     where a.sprint_id = ${sprintId} group by a.id`;
@@ -294,12 +298,13 @@ async function sprintTopics(sprintId: number): Promise<{ facts: TopicFacts[]; to
     assignmentId: f.assignment_id,
     authorId: f.annotator_id,
     subtypeIds: f.subtype_id ? [f.subtype_id] : subtypes.filter((s) => s.category_id === f.category_id).map((s) => s.id),
-    loadPerChecker: f.ci + Math.ceil(f.v / 2),
+    // V questions aren't checked, so only C and I questions count.
+    loadPerChecker: f.ci,
   }));
   return { facts, topics };
 }
 
-/** Draws two checkers for every topic that has questions, replacing any earlier draw. */
+/** Draws two checkers for every topic that has C or I questions, replacing any earlier draw. */
 export async function drawSprintCheckers(adminId: string, sprintId: number): Promise<Result> {
   const sprint = await getSprint(sprintId);
   if (sprint?.status !== "writing") return fail("Checkers are drawn while the sprint is in its writing stage.");
@@ -311,7 +316,7 @@ export async function drawSprintCheckers(adminId: string, sprintId: number): Pro
     const [who] = await sql<{ display_name: string }[]>`select display_name from users where id = ${f?.annotator_id ?? null}`;
     return fail(`${who?.display_name ?? "A"}'s topic: ${result.error}`);
   }
-  const withQuestions = new Set(facts.filter((f) => f.v + f.ci > 0).map((f) => f.assignment_id));
+  const withQuestions = new Set(facts.filter((f) => f.ci > 0).map((f) => f.assignment_id));
   const rows = result.slots
     .filter((s) => withQuestions.has(s.assignmentId))
     .flatMap((s) => s.checkerIds.map((checker_id, i) => ({ assignment_id: s.assignmentId, slot: i + 1, checker_id })));
@@ -384,9 +389,9 @@ export async function setCheckerSlot(adminId: string, assignmentId: number, slot
 }
 
 /**
- * Locks writing and hands every written question to its checkers: one check for
- * V questions (alternating between the topic's two checkers), two for C and I.
- * Each check gets its own shuffled option order.
+ * Locks writing and hands every written C and I question to its topic's two
+ * checkers, each check with its own shuffled option order. V questions aren't
+ * checked: they're accepted on the setter's answer (resolution `unchecked`).
  */
 export async function startVerification(adminId: string, sprintId: number): Promise<Result> {
   return sql.begin(async (tx) => {
@@ -407,24 +412,23 @@ export async function startVerification(adminId: string, sprintId: number): Prom
     }
 
     const rows: { question_id: string; checker_id: string; role: string | null; option_order: string[] }[] = [];
-    const vTurn = new Map<number, number>();
     for (const q of questions) {
+      if (q.verifiability === "V") continue;
       const checkers = byTopic.get(q.assignment_id);
-      if (!checkers || checkers.length < 2) return fail("Every topic with questions needs two checkers. Draw them first.");
-      const order = () => optionOrder(q.question_type, q.options);
-      if (q.verifiability === "V") {
-        const turn = vTurn.get(q.assignment_id) ?? 0;
-        vTurn.set(q.assignment_id, turn + 1);
-        rows.push({ question_id: q.id, checker_id: checkers[turn % 2], role: "v", option_order: order() });
-      } else {
-        const role = q.verifiability === "C" ? "c" : null;
-        for (const checker of checkers) rows.push({ question_id: q.id, checker_id: checker, role, option_order: order() });
+      if (!checkers || checkers.length < 2) return fail("Every topic with C or I questions needs two checkers. Draw them first.");
+      const role = q.verifiability === "C" ? "c" : null;
+      for (const checker of checkers) {
+        rows.push({ question_id: q.id, checker_id: checker, role, option_order: optionOrder(q.question_type, q.options) });
       }
     }
 
-    await tx`insert into checks (question_id, checker_id, role, option_order)
-             select question_id, checker_id, role, option_order
-             from jsonb_to_recordset(${tx.json(rows)}) as r(question_id uuid, checker_id uuid, role text, option_order jsonb)`;
+    if (rows.length) {
+      await tx`insert into checks (question_id, checker_id, role, option_order)
+               select question_id, checker_id, role, option_order
+               from jsonb_to_recordset(${tx.json(rows)}) as r(question_id uuid, checker_id uuid, role text, option_order jsonb)`;
+    }
+    await tx`update questions set status = 'accepted', resolution = 'unchecked', updated_at = now()
+             where sprint_id = ${sprintId} and status = 'written' and verifiability = 'V'`;
     await tx`update questions set status = 'checking', updated_at = now() where sprint_id = ${sprintId} and status = 'written'`;
     await tx`update sprints set status = 'verifying', verification_started_at = now() where id = ${sprintId}`;
     await audit(adminId, "sprint.start_verification", sprintId, { questions: questions.length, checks: rows.length }, tx);
