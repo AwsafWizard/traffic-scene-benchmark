@@ -2,6 +2,7 @@ import "server-only";
 import { audit } from "./audit";
 import { sql, type Tx } from "./db";
 import { optionOrder, type QuestionType, type Verifiability } from "./engine";
+import { parseMarks, type Mark } from "./marks";
 import { liveSprint, sprintAssignments, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
@@ -22,6 +23,8 @@ export interface QuestionInput {
   prompt: string;
   options: string[];
   correctIndex: number;
+  /** Boxes and pen strokes drawn on the image; checked with parseMarks before saving. */
+  marks?: unknown;
 }
 
 /**
@@ -116,14 +119,16 @@ export async function createQuestion(userId: string, assignmentId: number, input
   // The subtype decides the question's type.
   const content = validateQuestionContent(input, subtype.question_type);
   if (!content.ok) return content;
+  const marks = parseMarks(input.marks);
+  if (!marks.ok) return marks;
   if (!ctx.own_image) return fail("Pick one of your images.");
   if (ctx.missing.length) return fail(`Tag the image first: ${ctx.missing.join(", ")}.`);
 
   const [row] = await sql<{ id: string }[]>`
     insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, question_type,
-                           prompt, options, correct_option)
+                           prompt, options, correct_option, marks)
     values (${sprint.id}, ${assignmentId}, ${userId}, ${input.imageId}, ${input.subtypeId}, ${subtype.verifiability},
-            ${subtype.question_type}, ${content.prompt}, ${sql.json(content.options)}, ${content.correct})
+            ${subtype.question_type}, ${content.prompt}, ${sql.json(content.options)}, ${content.correct}, ${sql.json(marks.marks)})
     returning id`;
   return { ok: true, id: row.id };
 }
@@ -165,19 +170,21 @@ export async function updateQuestion(
   // The form is laid out for the subtype's type, so saving gives the question that type.
   const content = validateQuestionContent(input, subtype.question_type);
   if (!content.ok) return content;
+  const marks = parseMarks(input.marks);
+  if (!marks.ok) return marks;
   if (!image) return fail("Pick one of your images.");
 
   return sql.begin(async (tx) => {
     // Locked so a checker answering at this moment goes either before the edit or not at all.
-    const [now] = await tx<{ status: string; sprint_status: string; prompt: string; options: Option[]; correct_option: string }[]>`
-      select q.status, s.status as sprint_status, q.prompt, q.options, q.correct_option
+    const [now] = await tx<{ status: string; sprint_status: string; prompt: string; options: Option[]; correct_option: string; marks: Mark[] }[]>`
+      select q.status, s.status as sprint_status, q.prompt, q.options, q.correct_option, q.marks
       from questions q join sprints s on s.id = q.sprint_id where q.id = ${questionId} for update of q`;
     if (!setterCanEdit(now.status, now.sprint_status)) return fail("This question can't be edited any more.");
 
     // A question that has been checked keeps the verifiability it was checked under.
     await tx`update questions set subtype_id = ${input.subtypeId}, image_id = ${input.imageId},
                prompt = ${content.prompt}, options = ${tx.json(content.options)}, correct_option = ${content.correct},
-               question_type = ${subtype.question_type},
+               question_type = ${subtype.question_type}, marks = ${tx.json(marks.marks)},
                verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
                updated_at = now()
              where id = ${questionId}`;
@@ -186,7 +193,7 @@ export async function updateQuestion(
     if (!editRestartsChecking(now.status)) return { ok: true };
     const rechecking = await restartChecking(tx, questionId, now.sprint_status === "verifying");
     await audit(userId, "question.edit_resubmit", questionId, {
-      before: { status: now.status, prompt: now.prompt, options: now.options, correct: now.correct_option },
+      before: { status: now.status, prompt: now.prompt, options: now.options, correct: now.correct_option, marks: now.marks },
       ...rechecking.removed,
     }, tx);
     return { ok: true, rechecking: rechecking.again };
@@ -312,6 +319,7 @@ export interface QuestionRecord {
   status: string;
   resolution: string | null;
   admin_note: string | null;
+  marks: Mark[];
   created_at: Date;
   updated_at: Date;
   image: StoredImage;

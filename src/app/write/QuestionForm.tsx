@@ -10,10 +10,12 @@ import {
   saveImageTagsAction,
   updateQuestionAction,
 } from "../actions/annotator";
+import type { Mark } from "@/server/marks";
 import { TypeBadge, VBadge } from "../ui/components";
 import CopyQuestion from "../ui/CopyQuestion";
 import { questionText } from "../ui/questionText";
 import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
+import MarkEditor from "./MarkEditor";
 import { PICK_COOKIE } from "./pickCookie";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
 
@@ -55,6 +57,8 @@ interface Initial {
   questionType?: QuestionType;
   options?: string[];
   correctIndex?: number;
+  /** Boxes and pen strokes drawn on the image for this question. */
+  marks?: Mark[];
   questionId?: string;
 }
 
@@ -130,6 +134,7 @@ export default function QuestionForm({
   const [subtypeId, setSubtypeId] = useState(initial.subtypeId);
   const [images, setImages] = useState(initialImages);
   const [imageId, setImageId] = useState<string | null>(initial.imageId ?? null);
+  const [marks, setMarks] = useState<Mark[]>(initial.marks ?? []);
   const [prompt, setPrompt] = useState(initial.prompt ?? "");
   // Each type keeps its own answer, so switching subtype back and forth loses nothing.
   const savedAs = initial.questionType ?? "mcq";
@@ -160,6 +165,12 @@ export default function QuestionForm({
   const subtype = topic.subtypes.find((s) => s.id === subtypeId);
   const type: QuestionType = subtype?.question_type ?? "mcq";
   const image = images.find((i) => i.id === imageId) ?? null;
+
+  /** Selects an image. Marks were drawn on the old one, so they don't carry over. */
+  function selectImage(id: string) {
+    if (id !== imageId) setMarks([]);
+    setImageId(id);
+  }
   const missingTags = useMemo(() => {
     if (!image) return [];
     return tagGroups.filter((g) => g.required && !g.tags.some((t) => image.tagIds.includes(t.id))).map((g) => g.name);
@@ -223,7 +234,7 @@ export default function QuestionForm({
         if (added.tagIds.length) await saveImageTagsAction(added.id, added.tagIds);
       }
       setImages((list) => [added, ...list]);
-      setImageId(added.id);
+      selectImage(added.id);
       return true;
     } catch (e) {
       setError((e as Error).message);
@@ -255,10 +266,10 @@ export default function QuestionForm({
     setSaving(true);
     const payload =
       type === "true_false"
-        ? { subtypeId, imageId, prompt, options: ["True", "False"], correctIndex: truth }
+        ? { subtypeId, imageId, prompt, options: ["True", "False"], correctIndex: truth, marks }
         : type === "description"
-          ? { subtypeId, imageId, prompt, options: [answer], correctIndex: 0 }
-          : { subtypeId, imageId, prompt, options, correctIndex: correct };
+          ? { subtypeId, imageId, prompt, options: [answer], correctIndex: 0, marks }
+          : { subtypeId, imageId, prompt, options, correctIndex: correct, marks };
     const result =
       mode === "create"
         ? await createQuestionAction(assignmentId, payload)
@@ -277,13 +288,14 @@ export default function QuestionForm({
       router.refresh();
       return;
     }
-    setSaved("Saved. Write the next one — the same image and subtype are still selected.");
+    setSaved("Saved. Write the next one — the same image and subtype are still selected (the marks start fresh).");
     setWrittenHere((w) => ({ ...w, [assignmentId]: (w[assignmentId] ?? 0) + 1 }));
     setPrompt("");
     setOptions(["", ""]);
     setCorrect(-1);
     setTruth(-1);
     setAnswer("");
+    setMarks([]);
   }
 
   // Ctrl+V / ⌘V anywhere on the page uploads a copied image. Pastes without an
@@ -504,15 +516,18 @@ export default function QuestionForm({
           </div>
           {image ? (
             <figure>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image.src} alt="Selected scene" className="w-full rounded-lg border border-line object-contain" />
+              <MarkEditor src={image.src} marks={marks} onChange={setMarks} />
               {image.sourceVideo && (
                 <figcaption className={hint}>
                   Frame from {image.sourceVideo} at {clock(image.sourceTime ?? 0)}
                 </figcaption>
               )}
               <div className="mt-2">
-                <CopyQuestion src={image.src} text={questionText(type, prompt.trim(), options.map((o) => o.trim()).filter(Boolean))} />
+                <CopyQuestion
+                  src={image.src}
+                  text={questionText(type, prompt.trim(), options.map((o) => o.trim()).filter(Boolean))}
+                  marks={marks}
+                />
               </div>
             </figure>
           ) : (
@@ -566,7 +581,7 @@ export default function QuestionForm({
                   <button
                     key={i.id}
                     type="button"
-                    onClick={() => setImageId(i.id)}
+                    onClick={() => selectImage(i.id)}
                     className={`overflow-hidden rounded border-2 ${i.id === imageId ? "border-accent" : "border-transparent"}`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}

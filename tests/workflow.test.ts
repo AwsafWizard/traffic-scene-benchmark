@@ -45,6 +45,11 @@ describe.skipIf(!reachable)("sprint workflow", () => {
   let sprintId = 0;
   const subtype: Record<string, number> = {};
   const question: Record<string, string> = {};
+  /** Drawn on ann's first question, and followed through checking and export. */
+  const MARKS = [
+    { kind: "box", color: "red", x: 0.1, y: 0.2, w: 0.3, h: 0.25 },
+    { kind: "pen", color: "cyan", points: [[0.5, 0.5], [0.6, 0.55], [0.7, 0.5]] },
+  ];
 
   beforeAll(async () => {
     const admin = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
@@ -141,6 +146,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
         prompt: `${who} question ${n}`,
         options: ["Yes", "No", "Can't say"],
         correctIndex: 0,
+        marks: who === "ann" && n === 1 ? MARKS : undefined,
       });
 
       const untagged = await m.questions.createQuestion(ids[who], topic.id, input(0));
@@ -160,6 +166,14 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(codeOf(question.ann1)).toBe("01-1.1-001");
     expect(codeOf(question.ann2)).toBe("01-1.1-002");
     expect(codeOf(question.dan2)).toBe("04-8.1-002");
+
+    // Marks are saved with the question; malformed ones are refused.
+    expect((await m.questions.getQuestion(question.ann1))?.marks).toEqual(MARKS);
+    expect((await m.questions.getQuestion(question.ann2))?.marks).toEqual([]);
+    expect((await m.questions.createQuestion(ids.ann, (await m.questions.myTopics(ids.ann)).topics[0].id, {
+      subtypeId: subtype["1.1"], imageId: ids.ann_image, prompt: "x", options: ["a", "b"], correctIndex: 0,
+      marks: [{ kind: "box", color: "purple", x: 0, y: 0, w: 0.5, h: 0.5 }],
+    })).ok).toBe(false);
 
     // Someone else's topic, a wrong subtype, someone else's image.
     const { topics: annTopics } = await m.questions.myTopics(ids.ann);
@@ -218,6 +232,8 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const blind = await m.checks.getTask(c1.checker_id, c1.id);
     expect(blind?.step).toBe("blind");
     expect(JSON.stringify(blind)).not.toContain('"setter"');
+    // The checker sees the setter's marks from the blind step on.
+    expect(blind?.marks).toEqual(MARKS);
     expect(await m.checks.submitBlind(c1.checker_id, c1.id, "a", "")).toEqual({ ok: true });
     expect(await status("ann1")).toEqual({ status: "accepted", resolution: "agreed" });
 
@@ -383,6 +399,9 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const records = await m.exporter.exportRecords({ sprintId, status: "accepted" });
     expect(records).toHaveLength(4);
     expect(records[0]).toMatchObject({ options: expect.any(Array), checks: expect.any(Array), tags: expect.any(Object) });
+    const marked = records.find((r) => r.id === question.ann1)!;
+    expect(marked.marks).toEqual(MARKS);
+    expect(m.exporter.toCsv([marked])).toContain('""kind"":""box""');
     const csv = m.exporter.toCsv([{ ...records[0], question: "=HYPERLINK(\"x\")" }]);
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
   });

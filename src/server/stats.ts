@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "./db";
 import type { QuestionType, Verifiability } from "./engine";
 import { fleissKappa, pairwiseAgreement } from "./metrics";
+import type { Mark } from "./marks";
 import type { Option } from "./questions";
 import type { StoredImage } from "./storage";
 
@@ -295,6 +296,7 @@ export interface QuestionDetail {
   admin_note: string | null;
   verifiability: Verifiability;
   question_type: QuestionType;
+  marks: Mark[];
   created_at: Date;
   updated_at: Date;
   sprint_id: number;

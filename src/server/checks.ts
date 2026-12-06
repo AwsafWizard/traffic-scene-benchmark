@@ -15,6 +15,7 @@ import {
   type QuestionType,
   type Verifiability,
 } from "./engine";
+import type { Mark } from "./marks";
 import type { Option } from "./questions";
 import type { Result } from "./sprints";
 import type { StoredImage } from "./storage";
@@ -98,6 +99,8 @@ export type TaskView = {
    */
   options: Option[];
   image: StoredImage;
+  /** The setter's marks, drawn over the image: part of the question, so shown from the blind step on. */
+  marks: Mark[];
 } & (
   | { step: "blind" }
   | {
@@ -114,9 +117,9 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   const [row] = await sql<(CheckRow & {
     verifiability: Verifiability; question_type: QuestionType; correct_option: string; prompt: string; options: Option[];
     subtype_code: string; subtype_name: string; image_id: string; storage: "cloudinary" | "local";
-    storage_key: string; version: string | null; sprint_status: string;
+    storage_key: string; version: string | null; sprint_status: string; marks: Mark[];
   })[]>`
-    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, st.code as subtype_code,
+    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, st.code as subtype_code,
       st.name as subtype_name, i.id as image_id, i.storage, i.storage_key, i.version, s.status as sprint_status
     from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
     join images i on i.id = q.image_id join sprints s on s.id = q.sprint_id
@@ -139,6 +142,7 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
     // A description question's only option is the setter's answer: never sent before the blind answer is in.
     options: isOpen(row) && blindStep ? [] : row.option_order.map((id) => byId.get(id)!).filter(Boolean),
     image: { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version },
+    marks: row.marks,
   };
 
   if (row.blind_choice === null) {

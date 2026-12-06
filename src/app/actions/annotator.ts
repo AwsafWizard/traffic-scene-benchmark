@@ -90,6 +90,7 @@ function cleanInput(raw: QuestionInput): QuestionInput {
     prompt: String(raw.prompt ?? ""),
     options: Array.isArray(raw.options) ? raw.options.map(String) : [],
     correctIndex: Number(raw.correctIndex),
+    marks: raw.marks,
   };
 }
 

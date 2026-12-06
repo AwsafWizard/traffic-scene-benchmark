@@ -80,8 +80,8 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
-        <ZoomImage src={imageSrc(q.image)} alt="Traffic scene" />
-        <CopyQuestion src={imageSrc(q.image)} text={copyText} />
+        <ZoomImage src={imageSrc(q.image)} alt="Traffic scene" marks={q.marks} />
+        <CopyQuestion src={imageSrc(q.image)} text={copyText} marks={q.marks} />
         {q.tags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {q.tags.map((t) => (
