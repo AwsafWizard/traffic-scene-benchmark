@@ -200,6 +200,43 @@ export async function startWriting(adminId: string, sprintId: number): Promise<R
   return { ok: true };
 }
 
+/**
+ * Gives every unchecked question in the sprint its subtype's current V/C/I.
+ *
+ * A question copies its subtype's verifiability when it's written and keeps it,
+ * so changing a subtype on the Taxonomy page doesn't reach questions already
+ * written. Until checking starts that's safe to bring in line, which this does.
+ * Questions in Uncategorised keep theirs. Each change goes in the question's
+ * history. Checkers already drawn for a question that became V stay recorded
+ * but aren't used, since V questions aren't checked.
+ */
+export async function syncWrittenVerifiability(adminId: string, sprintId: number): Promise<Result & { changed?: number }> {
+  const sprint = await getSprint(sprintId);
+  const stage = sprint?.status === "paused" ? sprint.paused_from : sprint?.status;
+  if (stage !== "setup" && stage !== "writing") {
+    return fail("Only questions not yet sent for checking can be updated, so this works only before verification starts.");
+  }
+  return sql.begin(async (tx) => {
+    const changed = await tx<{ id: string; was: Verifiability; now: Verifiability }[]>`
+      with old as (
+        select q.id, q.verifiability as was, st.verifiability as now
+        from questions q join subtypes st on st.id = q.subtype_id
+        where q.sprint_id = ${sprintId} and q.status = 'written' and not st.system and q.verifiability <> st.verifiability
+        for update of q
+      )
+      update questions q set verifiability = old.now, updated_at = now()
+      from old where q.id = old.id
+      returning q.id, old.was, old.now`;
+    if (changed.length) {
+      await tx`insert into audit_log (actor_id, action, target, details)
+               select ${adminId}, 'question.sync_verifiability', id, jsonb_build_object('from', was, 'to', now)
+               from jsonb_to_recordset(${tx.json(changed)}) as r(id text, was text, now text)`;
+    }
+    await audit(adminId, "sprint.sync_verifiability", sprintId, { changed: changed.length }, tx);
+    return { ok: true, changed: changed.length } as Result;
+  });
+}
+
 // Grounders ----------------------------------------------------------------------
 
 /**

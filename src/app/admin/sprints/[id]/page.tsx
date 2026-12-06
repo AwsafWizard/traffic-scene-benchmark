@@ -96,12 +96,14 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     sprintGrounders(id),
     sprintTeam(id),
     liveSprint(),
-    sql<{ written: number; ci: number; missing: number; checks_total: number; checks_done: number; sample: number }[]>`
+    sql<{ written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number }[]>`
       select
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written' and verifiability <> 'V') as ci,
         (select count(*)::int from questions q where q.sprint_id = ${id} and q.status = 'written' and q.verifiability <> 'V'
           and (select count(*) from question_checkers qc where qc.question_id = q.id) < 2) as missing,
+        (select count(*)::int from questions q join subtypes st on st.id = q.subtype_id
+          where q.sprint_id = ${id} and q.status = 'written' and not st.system and q.verifiability <> st.verifiability) as stale,
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id} and ${checkDone}) as checks_done,
         (select count(*)::int from model_samples where sprint_id = ${id}) as sample`,
@@ -223,7 +225,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           <Stat
             label="Checkers"
             value={counts.ci === 0 ? "—" : <>{counts.ci - counts.missing}<span className="text-base font-normal text-muted"> / {counts.ci}</span></>}
-            sub={counts.ci === 0 ? "No C or I questions yet" : counts.missing === 0 ? "Every C and I question has two" : drawn ? `${counts.missing} still need checkers` : `Team of ${team.length} · not drawn yet`}
+            sub={counts.ci === 0 ? (counts.written > 0 ? "Every written question is V" : "No C or I questions yet") : counts.missing === 0 ? "Every C and I question has two" : drawn ? `${counts.missing} still need checkers` : `Team of ${team.length} · not drawn yet`}
           />
         )}
         {deadlineCard}
@@ -251,6 +253,30 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page, then start verification. Starting
               verification locks writing.
             </p>
+            {counts.stale > 0 && (
+              <ActionForm action={sprintOpAction} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+                {hidden}{op("sync_verifiability")}
+                <p>
+                  <b>{counts.stale}</b> written question{counts.stale === 1 ? " has" : "s have"} a different V/C/I from {counts.stale === 1 ? "its" : "their"}{" "}
+                  subtype on the Taxonomy page. A question keeps the setting its subtype had when it was written, so changing a subtype later
+                  doesn&apos;t reach it. Update them before assigning checkers: V questions aren&apos;t checked.
+                </p>
+                <SubmitButton
+                  className={buttonSecondary}
+                  pending="Updating…"
+                  confirm={`Give ${counts.stale} question${counts.stale === 1 ? "" : "s"} their subtype's current V/C/I? Each change is kept in the question's history.`}
+                >
+                  Update {counts.stale} to match the taxonomy
+                </SubmitButton>
+              </ActionForm>
+            )}
+            {counts.written > 0 && counts.ci === 0 && counts.stale === 0 && (
+              <p className="text-sm text-amber-700 dark:text-amber-400">
+                Every written question is V, so there&apos;s nothing to assign: V questions are accepted on the setter&apos;s answer. If some
+                subtypes should be C or I, change them on the <Link href="/admin/taxonomy" className="underline">Taxonomy</Link> page, then update
+                the questions here.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <ActionForm action={sprintOpAction}>
                 {hidden}{op("draw")}

@@ -831,4 +831,29 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     // Already there.
     expect((await transferQuestions(ids.admin, [question.bob2], target)).ok).toBe(false);
   });
+
+  it("brings unchecked questions in line with their subtype's current V/C/I", async () => {
+    const [target] = await m.sql<{ id: number }[]>`select id from sprints where name = 'Transfer target'`;
+    const vOf = async (key: string) => (await m.sql<{ verifiability: string }[]>`select verifiability from questions where id = ${question[key]}`)[0].verifiability;
+    const [st] = await m.sql<{ verifiability: string }[]>`select verifiability from subtypes where id = ${subtype["1.4"]}`;
+    expect(await vOf("bob1")).toBe(st.verifiability);
+
+    // The subtype changes after the question was written: the question keeps the old setting until synced.
+    const other = st.verifiability === "V" ? "C" : "V";
+    await m.sql`update subtypes set verifiability = ${other} where id = ${subtype["1.4"]}`;
+    expect(await vOf("bob1")).toBe(st.verifiability);
+    expect((await m.sprints.syncWrittenVerifiability(ids.admin, sprintId)).ok).toBe(false); // past writing
+    expect(await m.sprints.syncWrittenVerifiability(ids.admin, target.id)).toEqual({ ok: true, changed: 2 });
+    expect(await vOf("bob1")).toBe(other);
+    expect(await vOf("bob2")).toBe(other);
+    const history = (await m.stats.questionDetail(question.bob1))!.history.find((h) => h.action === "question.sync_verifiability");
+    expect(history?.details).toEqual({ from: st.verifiability, to: other });
+    expect(await m.sprints.syncWrittenVerifiability(ids.admin, target.id)).toEqual({ ok: true, changed: 0 });
+
+    // Migration 0017 does the same once, for every sprint still being set up or written.
+    await m.sql`update subtypes set verifiability = ${st.verifiability} where id = ${subtype["1.4"]}`;
+    await m.sql.unsafe(fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "0017_sync_written_verifiability.sql"), "utf8"));
+    expect(await vOf("bob1")).toBe(st.verifiability);
+    expect(await m.sql`select 1 from audit_log where action = 'question.sync_verifiability' and target = ${question.bob1} and details->>'by' = 'migration 0017'`).toHaveLength(1);
+  });
 });

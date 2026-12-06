@@ -25,6 +25,7 @@ import {
   setSprintTeam,
   startVerification,
   startWriting,
+  syncWrittenVerifiability,
   updateAssignmentTarget,
   updateSprint,
 } from "@/server/sprints";
@@ -348,7 +349,7 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     const me = await admin();
     const sprintId = num(form, "sprint_id");
     const op = text(form, "op");
-    let result: { ok: boolean; error?: string; size?: number; drawn?: number };
+    let result: { ok: boolean; error?: string; size?: number; drawn?: number; changed?: number };
     switch (op) {
       case "target":
         result = await updateAssignmentTarget(me.id, num(form, "assignment_id"), num(form, "target"));
@@ -365,6 +366,9 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
         break;
       case "set_checker":
         result = await setQuestionChecker(me.id, text(form, "question_id"), num(form, "slot"), text(form, "checker_id"));
+        break;
+      case "sync_verifiability":
+        result = await syncWrittenVerifiability(me.id, sprintId);
         break;
       case "set_team":
         result = await setSprintTeam(me.id, sprintId, form.getAll("team").map(String));
@@ -408,6 +412,9 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
       return { ok: result.drawn ? `Checkers drawn for ${result.drawn} question${result.drawn === 1 ? "" : "s"}.` : "Every question already has two checkers." };
     }
     if (op === "set_team") return { ok: "Team saved." };
+    if (op === "sync_verifiability") {
+      return { ok: result.changed ? `Updated ${result.changed} question${result.changed === 1 ? "" : "s"} to match the taxonomy.` : "Every written question already matches the taxonomy." };
+    }
     return { ok: "Done." };
   });
 }
