@@ -116,6 +116,7 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
           questionType: question.question_type,
           options: question.options.map((o) => o.text),
           correctIndex: question.options.findIndex((o) => o.id === question.correct_option),
+          marks: question.marks,
           questionId: question.id,
         }}
       />

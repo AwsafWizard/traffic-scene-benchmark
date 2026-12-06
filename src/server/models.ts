@@ -6,6 +6,8 @@ import { sql } from "./db";
 import { shuffled } from "./engine";
 import type { Option } from "./questions";
 import type { Result } from "./sprints";
+import { withMarks } from "./markedImage";
+import type { Mark } from "./marks";
 import { imageBytes, type StoredImage } from "./storage";
 
 /**
@@ -296,8 +298,8 @@ export async function runModelApi(adminId: string, questionId: string, modelDbId
   if (!model || !model.api_ready || !model.connection_id) return fail("That model has no working API connection; record its answer by hand.");
   const connection = await resolveConnection(model.connection_id);
   if (!connection) return fail("The model's connection is switched off or has no key.");
-  const [q] = await sql<{ prompt: string; options: Option[]; question_type: string; image_id: string; storage: StoredImage["storage"]; storage_key: string; version: string | null }[]>`
-    select q.prompt, q.options, q.question_type, i.id as image_id, i.storage, i.storage_key, i.version
+  const [q] = await sql<{ prompt: string; options: Option[]; question_type: string; marks: Mark[]; image_id: string; storage: StoredImage["storage"]; storage_key: string; version: string | null }[]>`
+    select q.prompt, q.options, q.question_type, q.marks, i.id as image_id, i.storage, i.storage_key, i.version
     from questions q join images i on i.id = q.image_id where q.id = ${questionId}`;
   if (!q) return fail("Question not found.");
   // Its one "option" is the setter's answer, so asking would give it away.
@@ -309,7 +311,11 @@ export async function runModelApi(adminId: string, questionId: string, modelDbId
   let error: string | null = null;
   const started = Date.now();
   try {
-    const bytes = await imageBytes({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version });
+    // The setter's marks are drawn into the image, as checkers saw them over it.
+    const bytes = await withMarks(
+      await imageBytes({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version }),
+      q.marks,
+    );
     reply = await ask(connection, model, prompt, { data: bytes.data.toString("base64"), type: bytes.type });
   } catch (e) {
     error = e instanceof Error ? e.message.slice(0, 500) : "Request failed";

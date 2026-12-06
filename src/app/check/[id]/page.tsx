@@ -12,12 +12,12 @@ export default async function CheckTaskPage({ params }: PageProps<"/check/[id]">
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const [task, { todo, done }] = await Promise.all([getTask(user.id, id), myQueue(user.id)]);
   if (!task) notFound();
-  const { image, ...view } = task;
+  const { image, marks, ...view } = task;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
       <div className="lg:sticky lg:top-6 lg:self-start">
-        <ZoomImage src={imageSrc(image)} alt="Traffic scene" />
+        <ZoomImage src={imageSrc(image)} alt="Traffic scene" marks={marks} />
       </div>
       <div className="space-y-4">
         <div className="flex items-center justify-between text-xs text-muted">

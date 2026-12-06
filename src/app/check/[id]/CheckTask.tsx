@@ -6,7 +6,7 @@ import { goToNextTaskAction, submitBlindAction, submitJudgmentAction } from "../
 import type { TaskView } from "@/server/checks";
 import { button, buttonSecondary, card, input, label } from "../../ui/styles";
 
-type View = TaskView extends infer T ? (T extends unknown ? Omit<T, "image"> : never) : never;
+type View = TaskView extends infer T ? (T extends unknown ? Omit<T, "image" | "marks"> : never) : never;
 
 function describe(task: View, choice: string, note: string | null): string {
   if (choice === "typed") return note ?? "";

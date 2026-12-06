@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { HALO, markShapes, shapePath, strokeWidth, type Mark } from "@/server/marks";
 import { buttonSecondary } from "./styles";
 
-/** Loads the scene image and re-encodes it as PNG, the image type every browser's clipboard takes. */
-async function pngOf(src: string): Promise<Blob> {
+/**
+ * Loads the scene image and re-encodes it as PNG, the image type every browser's
+ * clipboard takes, with the setter's marks drawn in as a model would get them.
+ */
+async function pngOf(src: string, marks: Mark[]): Promise<Blob> {
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = src;
@@ -12,7 +16,22 @@ async function pngOf(src: string): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = img.naturalWidth;
   canvas.height = img.naturalHeight;
-  canvas.getContext("2d")!.drawImage(img, 0, 0);
+  const ctx = canvas.getContext("2d")!;
+  ctx.drawImage(img, 0, 0);
+  const sw = strokeWidth(canvas.width, canvas.height);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const s of markShapes(marks, canvas.width, canvas.height)) {
+    const path = new Path2D(shapePath(s));
+    ctx.globalAlpha = HALO.opacity;
+    ctx.strokeStyle = HALO.color;
+    ctx.lineWidth = sw * HALO.scale;
+    ctx.stroke(path);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = sw;
+    ctx.stroke(path);
+  }
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Couldn't read the image."))), "image/png"),
   );
@@ -33,7 +52,7 @@ const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").rep
  * Copies the scene image and the question with its options in one go. Apps that
  * take rich paste (docs, chat apps) get both; plain-text fields get the text.
  */
-export default function CopyQuestion({ src, text }: { src: string; text: string }) {
+export default function CopyQuestion({ src, text, marks = [] }: { src: string; text: string; marks?: Mark[] }) {
   const [status, setStatus] = useState<"idle" | "busy" | "done" | "text" | "textDone" | "failed">("idle");
 
   const copy = async () => {
@@ -41,7 +60,7 @@ export default function CopyQuestion({ src, text }: { src: string; text: string 
     const plain = new Blob([text], { type: "text/plain" });
     // The item is built straight away, with the image still loading, so Safari
     // still counts the write as part of the click.
-    const png = pngOf(src);
+    const png = pngOf(src, marks);
     const html = png.then(async (blob) => {
       const body = text.split("\n").map((line) => escape(line)).join("<br>");
       return new Blob([`<img src="${await dataUrl(blob)}"><p>${body}</p>`], { type: "text/html" });
