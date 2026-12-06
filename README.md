@@ -127,9 +127,33 @@ Only our server talks to the database. Every table has row-level security on wit
 
 From **Settings → API Keys**: the cloud name, API key and API secret. Images are uploaded as *authenticated* assets — nothing is reachable without a URL our server signed.
 
-### 3. Hugging Face (videos, optional)
+### 3. Cloudflare R2 (videos, optional)
 
-The admin adds dashcam videos under **Settings → Videos**, and setters capture full-resolution frames from them on the write page. Videos live in a **private dataset repo** on Hugging Face (free up to 100 GB of private storage; folders in the repo show up as groups). Make a **fine-grained access token** with only *Read access to contents of selected repos* for that repo, and set it as `HF_TOKEN`. The token stays on the server: a setter opening a video gets a signed link to that one file, valid for about an hour, which the browser streams from Hugging Face's CDN. (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without the token, setters can only upload or paste images.
+The admin adds dashcam videos under **Settings → Videos**, and setters capture full-resolution frames from them on the write page. Videos live in a **private R2 bucket** (folders in the bucket show up as groups). R2 charges nothing for egress, so heavy streaming costs nothing extra; storage is free up to 10 GB, then about $0.015 per GB a month.
+
+1. **R2 → Create bucket**, e.g. `dhakavqa-videos`. Leave public access and the r2.dev URL off.
+2. **Bucket → Settings → CORS policy**. The browser reads frames off the video through a canvas, which only works when the video is served with CORS headers:
+   ```json
+   [{
+     "AllowedOrigins": ["https://dhakavqa.triips.org", "http://localhost:3000"],
+     "AllowedMethods": ["GET", "HEAD"],
+     "AllowedHeaders": ["Range"],
+     "ExposeHeaders": ["Content-Length", "Content-Range", "Accept-Ranges", "ETag"],
+     "MaxAgeSeconds": 3600
+   }]
+   ```
+3. **R2 → Manage API tokens → Create API token** with **Object Read only**, applied to that bucket only. Its access key ID and secret are `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the account ID on the R2 overview page is `R2_ACCOUNT_ID`; the bucket name is `R2_BUCKET`.
+
+The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. Upload videos with the dashboard, or for many files with [rclone](https://rclone.org/s3/#cloudflare-r2) using a separate token that can write. (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
+
+#### Moving videos from Hugging Face
+
+Videos used to live in a private Hugging Face dataset repo, read with `HF_TOKEN`. Ones still filed under a Hugging Face repo keep playing from there as long as `HF_TOKEN` is set, so the move can happen without downtime:
+
+1. Copy the files to the bucket **under the same paths**, e.g. `hf download owner/repo --repo-type dataset --local-dir videos`, then `rclone copy videos r2:dhakavqa-videos --progress`.
+2. Set the `R2_*` variables and deploy. New videos are now added from R2.
+3. `npm run videos:move-to-r2` (with production's `DATABASE_URL` and `R2_*` in the environment) checks every Hugging Face video is in the bucket with the same size. Add `-- --apply` to switch them; frames already captured follow their videos.
+4. Remove `HF_TOKEN`.
 
 ### 4. Vercel (the app)
 
@@ -142,7 +166,8 @@ Import the GitHub repository. Under **Settings → Environment Variables**, set:
 | `ADMIN_PASSWORD` | the admin's first password (10+ characters) |
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | from Cloudinary |
 | `ENCRYPTION_KEY` | 32 random bytes, base64 (command in `.env.example`); encrypts the provider API keys added on the Models page |
-| `HF_TOKEN` | optional: the Hugging Face read token above, for the video library |
+| `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` | optional: the R2 bucket and read token above, for the video library |
+| `HF_TOKEN` | only while videos are moving off Hugging Face (see above) |
 
 The build runs the database migrations first (`npm run build`), so every deploy brings the schema up to date, and the first one creates the admin account. Under **Settings → Functions**, set the region closest to the Supabase project's region, since every page makes several database queries.
 

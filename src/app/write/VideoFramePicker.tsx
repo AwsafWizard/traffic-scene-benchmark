@@ -13,8 +13,9 @@ import { encodeCanvas, extensionOf, fitted } from "./encode";
  *
  * A frame is read off the <video> element through a canvas, which the browser
  * only allows when the video is served with CORS headers. Videos live in a
- * private Hugging Face repo; our server hands out a signed CDN link to one
- * video at a time (valid about an hour), and that CDN sends CORS headers.
+ * private R2 bucket (or, before they were moved, a private Hugging Face repo);
+ * our server hands out a signed link to one video at a time (valid about an
+ * hour), and both send CORS headers.
  * (YouTube can't be used: its player is a cross-origin iframe no page can read.)
  */
 

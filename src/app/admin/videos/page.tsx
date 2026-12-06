@@ -1,5 +1,6 @@
 import { adminStatement } from "@/server/adminPages";
-import { hfConfigured } from "@/server/hf";
+import { isR2Repo } from "@/server/r2";
+import { addStore } from "@/server/videoStore";
 import { listVideosFrom, listVideosSql, type Video } from "@/server/videos";
 import { deleteVideoAction, setFolderActiveAction, setVideoActiveAction } from "../../actions/admin";
 import { Notice, PageHeader } from "../../ui/components";
@@ -14,7 +15,11 @@ function size(bytes: number | null): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
-const viewUrl = (v: Video) => `https://huggingface.co/datasets/${v.repo}/blob/main/${v.path.split("/").map(encodeURIComponent).join("/")}`;
+/** Where the admin can look at a video. R2 objects are private and have no page of their own. */
+const viewUrl = (v: Video) =>
+  isR2Repo(v.repo) ? null : `https://huggingface.co/datasets/${v.repo}/blob/main/${v.path.split("/").map(encodeURIComponent).join("/")}`;
+
+const repoLabel = (repo: string) => (isR2Repo(repo) ? `R2 · ${repo.slice(3)}` : repo);
 
 export default async function VideosPage() {
   // One statement: the admin check and every read (see server/adminPages).
@@ -31,7 +36,8 @@ export default async function VideosPage() {
     groups.get(key)!.list.push(v);
   }
   const repos = new Set(videos.map((v) => v.repo));
-  const lastRepo = [...videos].sort((a, b) => +b.created_at - +a.created_at)[0]?.repo ?? "";
+  const lastRepo = [...videos].filter((v) => !isR2Repo(v.repo)).sort((a, b) => +b.created_at - +a.created_at)[0]?.repo ?? "";
+  const store = addStore();
 
   return (
     <div className="space-y-8">
@@ -41,11 +47,12 @@ export default async function VideosPage() {
         sub={`${videos.length} in the library · ${on} on · ${frames} frames captured. Setters capture frames from the videos that are on.`}
       />
 
-      {hfConfigured() ? (
-        <AddVideos lastRepo={lastRepo} />
+      {store ? (
+        <AddVideos store={store} bucket={process.env.R2_BUCKET ?? ""} lastRepo={lastRepo} />
       ) : (
         <Notice tone="warn">
-          Set <code>HF_TOKEN</code> on the server to add and play videos from Hugging Face. The README explains how to make one.
+          Set the <code>R2_*</code> variables on the server to add and play videos from a Cloudflare R2 bucket. The README
+          explains how.
         </Notice>
       )}
 
@@ -55,8 +62,8 @@ export default async function VideosPage() {
           <section key={`${repo}/${folder ?? ""}`} className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
               <h2 className="font-medium">
-                {repos.size > 1 && <span className="text-muted">{repo} · </span>}
-                {folder ?? (repos.size > 1 ? "top level" : "Top level of the repo")}
+                {repos.size > 1 && <span className="text-muted">{repoLabel(repo)} · </span>}
+                {folder ?? (repos.size > 1 ? "top level" : (isR2Repo(repo) ? "Top level of the bucket" : "Top level of the repo"))}
               </h2>
               <form action={setFolderActiveAction}>
                 <input type="hidden" name="repo" value={repo} />
@@ -82,9 +89,13 @@ export default async function VideosPage() {
                   {list.map((v) => (
                     <tr key={v.id} className={v.active ? "" : "text-muted"}>
                       <td className={td}>
-                        <a href={viewUrl(v)} target="_blank" rel="noreferrer" className="hover:underline">
-                          {v.name}
-                        </a>
+                        {viewUrl(v) ? (
+                          <a href={viewUrl(v)!} target="_blank" rel="noreferrer" className="hover:underline">
+                            {v.name}
+                          </a>
+                        ) : (
+                          v.name
+                        )}
                       </td>
                       <td className={`${td} whitespace-nowrap`}>{size(v.size_bytes)}</td>
                       <td className={td}>{v.frames}</td>

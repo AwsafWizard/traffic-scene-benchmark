@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { hfConfigured } from "@/server/hf";
 import { editQuestionData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
+import { videosConfigured } from "@/server/videoStore";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
 import { Notice, PageHeader, StatusBadge, TypeBadge, VBadge } from "../../ui/components";
 import CopyQuestion from "../../ui/CopyQuestion";
@@ -139,7 +139,7 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
         topics={[{ assignmentId: question.assignment_id, label: question.label, written: 0, target: 0, subtypes: question.subtypes }]}
         images={images}
         tagGroups={tagGroups}
-        videosEnabled={hfConfigured()}
+        videosEnabled={videosConfigured()}
         videos={videos}
         initial={{
           assignmentId: question.assignment_id,
