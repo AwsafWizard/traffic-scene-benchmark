@@ -74,46 +74,50 @@ export async function myTopics(userId: string) {
   const sprint = await liveSprint();
   if (!sprint) return { sprint: null, topics: [] as (Assignment & { subtypes: TopicSubtype[] })[] };
   const assignments = await sprintAssignments(sprint.id, userId);
-  const topics = [];
-  for (const a of assignments) {
-    const subtypes = await sql<TopicSubtype[]>`
-      select id, code, name, verifiability, question_type from subtypes
-      where active and ${a.subtype_id ? sql`id = ${a.subtype_id}` : sql`category_id = ${a.category_id}`}
-      order by sort, code`;
-    topics.push({ ...a, subtypes });
-  }
+  // One query for every topic's subtypes, split up below.
+  const all = assignments.length
+    ? await sql<(TopicSubtype & { category_id: number })[]>`
+        select id, code, name, verifiability, question_type, category_id from subtypes
+        where active and category_id in ${sql([...new Set(assignments.map((a) => a.category_id))])}
+        order by sort, code`
+    : [];
+  const topics = assignments.map((a) => ({
+    ...a,
+    subtypes: all.filter((s) => (a.subtype_id ? s.id === a.subtype_id : s.category_id === a.category_id)),
+  }));
   return { sprint, topics };
 }
 
-async function missingRequiredTags(imageId: string): Promise<string[]> {
-  const rows = await sql<{ name: string }[]>`
-    select g.name from tag_groups g
-    where g.required and g.active and not exists (
-      select 1 from image_tags it join tags t on t.id = it.tag_id
-      where it.image_id = ${imageId} and t.group_id = g.id)
-    order by g.sort`;
-  return rows.map((r) => r.name);
-}
-
 export async function createQuestion(userId: string, assignmentId: number, input: QuestionInput): Promise<Result & { id?: string }> {
-  const sprint = await liveSprint();
-  if (sprint?.status !== "writing") return fail("Writing is closed right now.");
-  const [assignment] = await sql<{ category_id: number; subtype_id: number | null }[]>`
-    select category_id, subtype_id from assignments
-    where id = ${assignmentId} and annotator_id = ${userId} and sprint_id = ${sprint.id}`;
-  if (!assignment) return fail("That topic isn't assigned to you.");
-  const [subtype] = await sql<{ verifiability: Verifiability; question_type: QuestionType }[]>`
-    select verifiability, question_type from subtypes where id = ${input.subtypeId} and active
-      and category_id = ${assignment.category_id}
-      and ${assignment.subtype_id ? sql`id = ${assignment.subtype_id}` : sql`true`}`;
-  if (!subtype) return fail("Pick a subtype from your topic.");
+  // Every check in one round trip: saving is latency-bound, not query-bound.
+  const [ctx] = await sql<{
+    sprint_id: number | null; sprint_status: string | null; assigned: boolean;
+    verifiability: Verifiability | null; question_type: QuestionType | null; own_image: boolean; missing: string[];
+  }[]>`
+    select s.id as sprint_id, s.status as sprint_status, a.id is not null as assigned,
+      st.verifiability, st.question_type,
+      exists (select 1 from images where id = ${input.imageId} and uploader_id = ${userId}) as own_image,
+      array(select g.name from tag_groups g
+            where g.required and g.active and not exists (
+              select 1 from image_tags it join tags t on t.id = it.tag_id
+              where it.image_id = ${input.imageId} and t.group_id = g.id)
+            order by g.sort) as missing
+    from (select 1) one
+    left join sprints s on s.status in ('writing', 'verifying')
+    left join assignments a on a.id = ${assignmentId} and a.annotator_id = ${userId} and a.sprint_id = s.id
+    left join subtypes st on st.id = ${input.subtypeId} and st.active and st.category_id = a.category_id
+      and (a.subtype_id is null or st.id = a.subtype_id)
+    limit 1`;
+  if (ctx.sprint_status !== "writing") return fail("Writing is closed right now.");
+  if (!ctx.assigned) return fail("That topic isn't assigned to you.");
+  if (!ctx.question_type || !ctx.verifiability) return fail("Pick a subtype from your topic.");
+  const sprint = { id: ctx.sprint_id! };
+  const subtype = { verifiability: ctx.verifiability, question_type: ctx.question_type };
   // The subtype decides the question's type.
   const content = validateQuestionContent(input, subtype.question_type);
   if (!content.ok) return content;
-  const [image] = await sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`;
-  if (!image) return fail("Pick one of your images.");
-  const missing = await missingRequiredTags(input.imageId);
-  if (missing.length) return fail(`Tag the image first: ${missing.join(", ")}.`);
+  if (!ctx.own_image) return fail("Pick one of your images.");
+  if (ctx.missing.length) return fail(`Tag the image first: ${ctx.missing.join(", ")}.`);
 
   const [row] = await sql<{ id: string }[]>`
     insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, question_type,
@@ -145,10 +149,13 @@ export async function updateQuestion(
   questionId: string,
   input: QuestionInput,
 ): Promise<Result & { rechecking?: boolean }> {
-  const [q] = await sql<{ status: string; sprint_status: string; assignment_id: number; category_id: number; topic_subtype: number | null }[]>`
-    select q.status, s.status as sprint_status, q.assignment_id, a.category_id, a.subtype_id as topic_subtype
-    from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
-    where q.id = ${questionId} and q.author_id = ${userId}`;
+  const [[q], [image]] = await Promise.all([
+    sql<{ status: string; sprint_status: string; assignment_id: number; category_id: number; topic_subtype: number | null }[]>`
+      select q.status, s.status as sprint_status, q.assignment_id, a.category_id, a.subtype_id as topic_subtype
+      from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
+      where q.id = ${questionId} and q.author_id = ${userId}`,
+    sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`,
+  ]);
   if (!q) return fail("Question not found.");
   if (!setterCanEdit(q.status, q.sprint_status)) return fail("This question can't be edited any more.");
   const [subtype] = await sql<{ verifiability: Verifiability; question_type: QuestionType }[]>`
@@ -158,7 +165,6 @@ export async function updateQuestion(
   // The form is laid out for the subtype's type, so saving gives the question that type.
   const content = validateQuestionContent(input, subtype.question_type);
   if (!content.ok) return content;
-  const [image] = await sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`;
   if (!image) return fail("Pick one of your images.");
 
   return sql.begin(async (tx) => {
@@ -340,19 +346,25 @@ export async function listMyImages(userId: string): Promise<MyImage[]> {
 }
 
 export async function setImageTags(userId: string, imageId: string, tagIds: number[]): Promise<Result> {
-  const [image] = await sql`select 1 from images where id = ${imageId} and uploader_id = ${userId}`;
+  // Runs on every tag click, so: one parallel read, then one write statement.
+  const [[image], valid, required] = await Promise.all([
+    sql`select 1 from images where id = ${imageId} and uploader_id = ${userId}`,
+    // One tag per group; if a group is given more than one, the last one listed wins.
+    sql<{ id: number; group_id: number }[]>`
+      select distinct on (group_id) id, group_id from tags where active and id = any(${tagIds}::int[])
+      order by group_id, array_position(${tagIds}::int[], id) desc`,
+    sql<{ id: number; name: string }[]>`select id, name from tag_groups where required and active order by sort`,
+  ]);
   if (!image) return fail("Image not found.");
-  // One tag per group; if a group is given more than one, the last one listed wins.
-  const valid = await sql<{ id: number }[]>`
-    select distinct on (group_id) id from tags where active and id = any(${tagIds}::int[])
-    order by group_id, array_position(${tagIds}::int[], id) desc`;
-  await sql.begin(async (tx) => {
-    await tx`delete from image_tags where image_id = ${imageId}`;
-    if (valid.length) {
-      await tx`insert into image_tags (image_id, tag_id) select ${imageId}, unnest(${valid.map((v) => v.id)}::int[])`;
-    }
-  });
-  const missing = await missingRequiredTags(imageId);
+  const ids = valid.map((v) => v.id);
+  // One statement is atomic on its own. Rows to keep aren't deleted, so the insert
+  // skips them rather than colliding with a delete it can't see.
+  await sql`
+    with gone as (delete from image_tags where image_id = ${imageId} and tag_id <> all(${ids}::int[]))
+    insert into image_tags (image_id, tag_id) select ${imageId}, unnest(${ids}::int[])
+    on conflict do nothing`;
+  // The image's tags are now exactly `valid`, so what's missing follows from it.
+  const missing = required.filter((g) => !valid.some((v) => v.group_id === g.id)).map((g) => g.name);
   return missing.length ? fail(`Still needed: ${missing.join(", ")}.`) : { ok: true };
 }
 

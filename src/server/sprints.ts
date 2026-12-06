@@ -1,10 +1,10 @@
 import "server-only";
+import { cache } from "react";
 import { audit } from "./audit";
 import { sql } from "./db";
 import { drawCheckers, type DrawTopic } from "./draw";
 import { optionOrder, shuffled, type QuestionType, type Verifiability } from "./engine";
 import type { Option } from "./questions";
-import { topicSubtypeIds } from "./taxonomy";
 
 /**
  * A sprint goes setup → writing → verifying → closed.
@@ -235,12 +235,13 @@ export async function isGrounder(sprintId: number, userId: string): Promise<bool
 }
 
 /** Whether this person is only checking in the live sprint, so has nothing to write. */
-export async function groundingInLiveSprint(userId: string): Promise<boolean> {
+// Memoised per request: the layout's nav and the page both ask.
+export const groundingInLiveSprint = cache(async (userId: string): Promise<boolean> => {
   const [row] = await sql`
     select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
     where g.user_id = ${userId} and s.status in ('writing', 'verifying')`;
   return Boolean(row);
-}
+});
 
 export async function addSprintGrounder(adminId: string, sprintId: number, userId: string): Promise<Result> {
   const sprint = await getSprint(sprintId);
@@ -284,15 +285,17 @@ async function sprintTopics(sprintId: number): Promise<{ facts: TopicFacts[]; to
       count(q.id) filter (where q.status = 'written' and q.verifiability <> 'V')::int as ci
     from assignments a left join questions q on q.assignment_id = a.id
     where a.sprint_id = ${sprintId} group by a.id`;
-  const topics: DrawTopic[] = [];
-  for (const f of facts) {
-    topics.push({
-      assignmentId: f.assignment_id,
-      authorId: f.annotator_id,
-      subtypeIds: await topicSubtypeIds(f.category_id, f.subtype_id),
-      loadPerChecker: f.ci + Math.ceil(f.v / 2),
-    });
-  }
+  // Whole-type topics need their category's subtypes: fetched once, not per topic.
+  const categories = [...new Set(facts.filter((f) => !f.subtype_id).map((f) => f.category_id))];
+  const subtypes = categories.length
+    ? await sql<{ id: number; category_id: number }[]>`select id, category_id from subtypes where category_id in ${sql(categories)}`
+    : [];
+  const topics: DrawTopic[] = facts.map((f) => ({
+    assignmentId: f.assignment_id,
+    authorId: f.annotator_id,
+    subtypeIds: f.subtype_id ? [f.subtype_id] : subtypes.filter((s) => s.category_id === f.category_id).map((s) => s.id),
+    loadPerChecker: f.ci + Math.ceil(f.v / 2),
+  }));
   return { facts, topics };
 }
 

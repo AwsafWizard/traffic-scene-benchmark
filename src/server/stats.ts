@@ -64,8 +64,58 @@ export interface Overview {
 export async function overview(sprintId: number | null): Promise<Overview> {
   const where = scope(sprintId);
 
-  const statusRows = await sql<{ status: keyof StatusCounts; verifiability: Verifiability; n: number }[]>`
-    select status, verifiability, count(*)::int as n from questions q where ${where} group by status, verifiability`;
+  // Independent reads, sent together so the page waits for the slowest, not the sum.
+  const [statusRows, bySubtype, byTag, flagReasons, [checks], agreement, models, [{ n: sampleSize }]] = await Promise.all([
+    sql<{ status: keyof StatusCounts; verifiability: Verifiability; n: number }[]>`
+      select status, verifiability, count(*)::int as n from questions q where ${where} group by status, verifiability`,
+
+    sql<SubtypeStat[]>`
+      select c.code as category_code, c.name as category_name, st.id as subtype_id, st.code, st.name, st.verifiability,
+        count(q.id) filter (where q.status = 'written')::int as written,
+        count(q.id) filter (where q.status = 'checking')::int as checking,
+        count(q.id) filter (where q.status = 'accepted')::int as accepted,
+        count(q.id) filter (where q.status = 'flagged')::int as flagged,
+        count(q.id) filter (where q.status = 'returned')::int as returned,
+        count(q.id) filter (where q.status = 'dropped')::int as dropped,
+        count(q.id) filter (where q.status <> 'dropped')::int as total
+      from subtypes st join categories c on c.id = st.category_id
+      left join questions q on q.subtype_id = st.id and ${where}
+      group by c.code, c.name, c.sort, st.id, st.code, st.name, st.verifiability, st.sort
+      order by c.sort, st.sort, st.code`,
+
+    sql<{ group: string; tag: string; accepted: number; flagged: number; total: number }[]>`
+      select g.name as group, t.name as tag,
+        count(distinct q.id) filter (where q.status = 'accepted')::int as accepted,
+        count(distinct q.id) filter (where q.status = 'flagged')::int as flagged,
+        count(distinct q.id) filter (where q.status <> 'dropped')::int as total
+      from tags t join tag_groups g on g.id = t.group_id
+      join image_tags it on it.tag_id = t.id
+      join questions q on q.image_id = it.image_id and ${where}
+      group by g.name, g.sort, t.name, t.sort order by g.sort, t.sort`,
+
+    sql<{ reason: string; n: number }[]>`
+      select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
+      where ${where} and status = 'flagged' group by resolution order by n desc`,
+
+    sql<{ total: number; complete: number }[]>`
+      select count(*)::int as total, count(*) filter (where ${COMPLETE})::int as complete
+      from checks c join questions q on q.id = c.question_id where ${where} and q.status <> 'dropped'`,
+
+    agreementStats(sprintId),
+
+    sql<{ model: string; answered: number; correct: number }[]>`
+      select m.name as model, count(*)::int as answered,
+        count(*) filter (where a.chosen_option = q.correct_option)::int as correct
+      from (select distinct on (question_id, model_id) * from model_answers where error is null
+            order by question_id, model_id, created_at desc) a
+      join models m on m.id = a.model_id join questions q on q.id = a.question_id
+      where ${where} and q.status <> 'dropped'
+      group by m.name order by m.name`,
+
+    sql<{ n: number }[]>`
+      select count(*)::int as n from model_samples ms join questions q on q.id = ms.question_id where ${where}`,
+  ]);
+
   const status = emptyCounts();
   const byVerifiability = { V: emptyCounts(), C: emptyCounts(), I: emptyCounts() };
   for (const r of statusRows) {
@@ -76,52 +126,6 @@ export async function overview(sprintId: number | null): Promise<Overview> {
       byVerifiability[r.verifiability].total += r.n;
     }
   }
-
-  const bySubtype = await sql<SubtypeStat[]>`
-    select c.code as category_code, c.name as category_name, st.id as subtype_id, st.code, st.name, st.verifiability,
-      count(q.id) filter (where q.status = 'written')::int as written,
-      count(q.id) filter (where q.status = 'checking')::int as checking,
-      count(q.id) filter (where q.status = 'accepted')::int as accepted,
-      count(q.id) filter (where q.status = 'flagged')::int as flagged,
-      count(q.id) filter (where q.status = 'returned')::int as returned,
-      count(q.id) filter (where q.status = 'dropped')::int as dropped,
-      count(q.id) filter (where q.status <> 'dropped')::int as total
-    from subtypes st join categories c on c.id = st.category_id
-    left join questions q on q.subtype_id = st.id and ${where}
-    group by c.code, c.name, c.sort, st.id, st.code, st.name, st.verifiability, st.sort
-    order by c.sort, st.sort, st.code`;
-
-  const byTag = await sql<{ group: string; tag: string; accepted: number; flagged: number; total: number }[]>`
-    select g.name as group, t.name as tag,
-      count(distinct q.id) filter (where q.status = 'accepted')::int as accepted,
-      count(distinct q.id) filter (where q.status = 'flagged')::int as flagged,
-      count(distinct q.id) filter (where q.status <> 'dropped')::int as total
-    from tags t join tag_groups g on g.id = t.group_id
-    join image_tags it on it.tag_id = t.id
-    join questions q on q.image_id = it.image_id and ${where}
-    group by g.name, g.sort, t.name, t.sort order by g.sort, t.sort`;
-
-  const flagReasons = await sql<{ reason: string; n: number }[]>`
-    select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
-    where ${where} and status = 'flagged' group by resolution order by n desc`;
-
-  const [checks] = await sql<{ total: number; complete: number }[]>`
-    select count(*)::int as total, count(*) filter (where ${COMPLETE})::int as complete
-    from checks c join questions q on q.id = c.question_id where ${where} and q.status <> 'dropped'`;
-
-  const agreement = await agreementStats(sprintId);
-
-  const models = await sql<{ model: string; answered: number; correct: number }[]>`
-    select m.name as model, count(*)::int as answered,
-      count(*) filter (where a.chosen_option = q.correct_option)::int as correct
-    from (select distinct on (question_id, model_id) * from model_answers where error is null
-          order by question_id, model_id, created_at desc) a
-    join models m on m.id = a.model_id join questions q on q.id = a.question_id
-    where ${where} and q.status <> 'dropped'
-    group by m.name order by m.name`;
-
-  const [{ n: sampleSize }] = await sql<{ n: number }[]>`
-    select count(*)::int as n from model_samples ms join questions q on q.id = ms.question_id where ${where}`;
 
   return { status, byVerifiability, bySubtype, byTag, flagReasons, checks, agreement, models, sampleSize };
 }
@@ -239,40 +243,42 @@ export interface AnnotatorDetail {
 
 export async function annotatorDetail(userId: string, sprintId: number | null): Promise<AnnotatorDetail> {
   const where = scope(sprintId);
-  const bySubtype = await sql<AnnotatorDetail["bySubtype"]>`
-    select st.code, st.name, q.verifiability,
-      count(*) filter (where q.status <> 'dropped')::int as written,
-      count(*) filter (where q.status = 'accepted')::int as accepted,
-      count(*) filter (where q.status = 'flagged')::int as flagged
-    from questions q join subtypes st on st.id = q.subtype_id
-    where q.author_id = ${userId} and ${where}
-    group by st.code, st.name, st.sort, q.verifiability order by st.code`;
-  const flagReasons = await sql<{ reason: string; n: number }[]>`
-    select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
-    where q.author_id = ${userId} and ${where} and q.status = 'flagged' group by resolution order by n desc`;
-  const judgments = await sql<{ judgment: string; n: number }[]>`
-    select c.judgment, count(*)::int as n from checks c join questions q on q.id = c.question_id
-    where c.checker_id = ${userId} and ${where} and c.judgment is not null group by c.judgment order by n desc`;
-  const specials = await sql<{ choice: string; n: number }[]>`
-    select c.blind_choice as choice, count(*)::int as n from checks c join questions q on q.id = c.question_id
-    where c.checker_id = ${userId} and ${where} and c.blind_choice in ('none', 'cant_tell') group by c.blind_choice`;
-  const recentReasons = await sql<AnnotatorDetail["recentReasons"]>`
-    select * from (
-      select q.id as question_id, st.code as subtype, c.judgment as kind, c.judgment_reason as text, c.judged_at as at
-      from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
-      where c.checker_id = ${userId} and ${where} and c.judgment_reason is not null
-      union all
-      select q.id, st.code, c.blind_choice, c.blind_note, c.blind_at
-      from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
-      where c.checker_id = ${userId} and ${where} and c.blind_note is not null
-    ) r order by at desc limit 25`;
-  const activity = await sql<AnnotatorDetail["activity"]>`
-    with days as (select generate_series(current_date - 29, current_date, interval '1 day')::date as day)
-    select to_char(d.day, 'YYYY-MM-DD') as day,
-      (select count(*)::int from questions q where q.author_id = ${userId} and q.created_at::date = d.day and ${where}) as written,
-      (select count(*)::int from checks c join questions q on q.id = c.question_id
-        where c.checker_id = ${userId} and c.blind_at::date = d.day and ${where}) as checked
-    from days d order by d.day`;
+  const [bySubtype, flagReasons, judgments, specials, recentReasons, activity] = await Promise.all([
+    sql<AnnotatorDetail["bySubtype"]>`
+      select st.code, st.name, q.verifiability,
+        count(*) filter (where q.status <> 'dropped')::int as written,
+        count(*) filter (where q.status = 'accepted')::int as accepted,
+        count(*) filter (where q.status = 'flagged')::int as flagged
+      from questions q join subtypes st on st.id = q.subtype_id
+      where q.author_id = ${userId} and ${where}
+      group by st.code, st.name, st.sort, q.verifiability order by st.code`,
+    sql<{ reason: string; n: number }[]>`
+      select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
+      where q.author_id = ${userId} and ${where} and q.status = 'flagged' group by resolution order by n desc`,
+    sql<{ judgment: string; n: number }[]>`
+      select c.judgment, count(*)::int as n from checks c join questions q on q.id = c.question_id
+      where c.checker_id = ${userId} and ${where} and c.judgment is not null group by c.judgment order by n desc`,
+    sql<{ choice: string; n: number }[]>`
+      select c.blind_choice as choice, count(*)::int as n from checks c join questions q on q.id = c.question_id
+      where c.checker_id = ${userId} and ${where} and c.blind_choice in ('none', 'cant_tell') group by c.blind_choice`,
+    sql<AnnotatorDetail["recentReasons"]>`
+      select * from (
+        select q.id as question_id, st.code as subtype, c.judgment as kind, c.judgment_reason as text, c.judged_at as at
+        from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
+        where c.checker_id = ${userId} and ${where} and c.judgment_reason is not null
+        union all
+        select q.id, st.code, c.blind_choice, c.blind_note, c.blind_at
+        from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
+        where c.checker_id = ${userId} and ${where} and c.blind_note is not null
+      ) r order by at desc limit 25`,
+    sql<AnnotatorDetail["activity"]>`
+      with days as (select generate_series(current_date - 29, current_date, interval '1 day')::date as day)
+      select to_char(d.day, 'YYYY-MM-DD') as day,
+        (select count(*)::int from questions q where q.author_id = ${userId} and q.created_at::date = d.day and ${where}) as written,
+        (select count(*)::int from checks c join questions q on q.id = c.question_id
+          where c.checker_id = ${userId} and c.blind_at::date = d.day and ${where}) as checked
+      from days d order by d.day`,
+  ]);
   return { bySubtype, flagReasons, judgments, specials, recentReasons, activity };
 }
 
@@ -338,20 +344,22 @@ export async function questionDetail(id: string): Promise<QuestionDetail | null>
     join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
     join images i on i.id = q.image_id where q.id = ${id}`;
   if (!q) return null;
-  const tags = await sql<{ group: string; tag: string }[]>`
-    select g.name as group, t.name as tag from image_tags it join tags t on t.id = it.tag_id
-    join tag_groups g on g.id = t.group_id where it.image_id = ${q.image_id} order by g.sort, t.sort`;
-  const checks = await sql<QuestionDetail["checks"]>`
-    select c.id, u.display_name as checker_name, c.role, c.option_order, c.blind_choice, c.blind_note,
-      c.judgment, c.judgment_reason, c.odd_one, c.opened_at, c.blind_at, c.judged_at
-    from checks c join users u on u.id = c.checker_id where c.question_id = ${id}
-    order by c.blind_at nulls last, c.created_at`;
-  const modelAnswers = await sql<QuestionDetail["modelAnswers"]>`
-    select a.id, m.name as model, a.chosen_option, a.raw_output, a.source, a.error, a.created_at
-    from model_answers a join models m on m.id = a.model_id where a.question_id = ${id} order by a.created_at desc`;
-  const history = await sql<QuestionDetail["history"]>`
-    select l.action, u.display_name as actor, l.details, l.created_at from audit_log l
-    left join users u on u.id = l.actor_id where l.target = ${id} order by l.created_at desc`;
+  const [tags, checks, modelAnswers, history] = await Promise.all([
+    sql<{ group: string; tag: string }[]>`
+      select g.name as group, t.name as tag from image_tags it join tags t on t.id = it.tag_id
+      join tag_groups g on g.id = t.group_id where it.image_id = ${q.image_id} order by g.sort, t.sort`,
+    sql<QuestionDetail["checks"]>`
+      select c.id, u.display_name as checker_name, c.role, c.option_order, c.blind_choice, c.blind_note,
+        c.judgment, c.judgment_reason, c.odd_one, c.opened_at, c.blind_at, c.judged_at
+      from checks c join users u on u.id = c.checker_id where c.question_id = ${id}
+      order by c.blind_at nulls last, c.created_at`,
+    sql<QuestionDetail["modelAnswers"]>`
+      select a.id, m.name as model, a.chosen_option, a.raw_output, a.source, a.error, a.created_at
+      from model_answers a join models m on m.id = a.model_id where a.question_id = ${id} order by a.created_at desc`,
+    sql<QuestionDetail["history"]>`
+      select l.action, u.display_name as actor, l.details, l.created_at from audit_log l
+      left join users u on u.id = l.actor_id where l.target = ${id} order by l.created_at desc`,
+  ]);
   return {
     ...(q as unknown as QuestionDetail),
     image: { id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version },

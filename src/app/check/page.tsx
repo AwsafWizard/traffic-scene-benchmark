@@ -8,7 +8,7 @@ import { button, card } from "../ui/styles";
 export default async function CheckQueuePage({ searchParams }: PageProps<"/check">) {
   const user = await requireAnnotator();
   const { done: justFinished } = await searchParams;
-  const sprint = await liveSprint();
+  const [sprint, queue] = await Promise.all([liveSprint(), myQueue(user.id)]);
 
   if (sprint?.status !== "verifying") {
     return (
@@ -19,7 +19,7 @@ export default async function CheckQueuePage({ searchParams }: PageProps<"/check
     );
   }
 
-  const { todo, done } = await myQueue(user.id);
+  const { todo, done } = queue;
   return (
     <>
       <PageHeader title="Check" sub={`${sprint.name} · ${done} done, ${todo.length} to go`} />

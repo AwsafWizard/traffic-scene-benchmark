@@ -10,9 +10,8 @@ export default async function CheckTaskPage({ params }: PageProps<"/check/[id]">
   const user = await requireAnnotator();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const task = await getTask(user.id, id);
+  const [task, { todo, done }] = await Promise.all([getTask(user.id, id), myQueue(user.id)]);
   if (!task) notFound();
-  const { todo, done } = await myQueue(user.id);
   const { image, ...view } = task;
 
   return (

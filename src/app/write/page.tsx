@@ -14,9 +14,17 @@ import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
 
 export default async function WritePage({ searchParams }: PageProps<"/write">) {
   const user = await requireAnnotator();
-  if (await groundingInLiveSprint(user.id)) redirect("/");
-  const { topic } = await searchParams;
-  const { sprint, topics: all } = await myTopics(user.id);
+  // Everything the page needs, fetched together rather than one after another.
+  const [grounding, { topic }, { sprint, topics: all }, myImages, library, myFrames, groups] = await Promise.all([
+    groundingInLiveSprint(user.id),
+    searchParams,
+    myTopics(user.id),
+    listMyImages(user.id),
+    listVideos({ activeOnly: true }),
+    myFrameCounts(user.id),
+    getTagGroups({ activeOnly: true }),
+  ]);
+  if (grounding) redirect("/");
   // A topic whose subtypes were all hidden or deleted has nothing left to write in.
   const topics = all.filter((t) => t.subtypes.length > 0);
 
@@ -44,16 +52,15 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
     target: t.target,
     subtypes: t.subtypes,
   }));
-  const images: FormImage[] = (await listMyImages(user.id)).map((i) => ({
+  const images: FormImage[] = myImages.map((i) => ({
     id: i.id,
     src: imageSrc(i, 900),
     tagIds: i.tag_ids,
     sourceVideo: i.source_video,
     sourceTime: i.source_time,
   }));
-  const [library, myFrames] = await Promise.all([listVideos({ activeOnly: true }), myFrameCounts(user.id)]);
   const videos = library.map((v) => ({ id: v.id, repo: v.repo, path: v.path, name: v.name, folder: v.folder, frames: myFrames.get(v.id) ?? 0 }));
-  const tagGroups = (await getTagGroups({ activeOnly: true })).map((g) => ({
+  const tagGroups = groups.map((g) => ({
     id: g.id,
     name: g.name,
     required: g.required,

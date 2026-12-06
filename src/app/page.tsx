@@ -10,8 +10,16 @@ import { button, buttonSecondary, card } from "./ui/styles";
 
 export default async function Home() {
   const user = await requireAnnotator();
-  const { sprint, topics } = await myTopics(user.id);
-  const grounder = await groundingInLiveSprint(user.id);
+  // Independent reads run together; the page waits once, not once per query.
+  const [{ sprint, topics }, grounder, [{ returned }], dropped] = await Promise.all([
+    myTopics(user.id),
+    groundingInLiveSprint(user.id),
+    sql<{ returned: number }[]>`
+      select count(*)::int as returned from questions where author_id = ${user.id} and status = 'returned'`,
+    sql<{ id: string; code: string; prompt: string; admin_note: string | null; updated_at: Date }[]>`
+      select id, code, prompt, admin_note, updated_at from questions
+      where author_id = ${user.id} and status = 'dropped' order by updated_at desc`,
+  ]);
   const queue = sprint?.status === "verifying" ? await myQueue(user.id) : null;
   // With no live sprint, say whether one this person works in is only paused.
   const [paused] = sprint
@@ -23,11 +31,6 @@ export default async function Home() {
           or exists (select 1 from checks c join questions q on q.id = c.question_id
                      where q.sprint_id = s.id and c.checker_id = ${user.id}))
         limit 1`;
-  const [{ returned }] = await sql<{ returned: number }[]>`
-    select count(*)::int as returned from questions where author_id = ${user.id} and status = 'returned'`;
-  const dropped = await sql<{ id: string; code: string; prompt: string; admin_note: string | null; updated_at: Date }[]>`
-    select id, code, prompt, admin_note, updated_at from questions
-    where author_id = ${user.id} and status = 'dropped' order by updated_at desc`;
 
   return (
     <div className="space-y-6">
