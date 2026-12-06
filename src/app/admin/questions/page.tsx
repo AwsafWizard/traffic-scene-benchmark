@@ -5,9 +5,13 @@ import { ADMIN_PAGE_SIZE, adminListQuestions } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
 import { getTaxonomy } from "@/server/taxonomy";
 import { listAnnotators } from "@/server/users";
+import { transferQuestionsAction } from "../../actions/admin";
 import { PageHeader, StatusBadge, VBadge } from "../../ui/components";
+import SubmitButton from "../../ui/SubmitButton";
 import { buttonSecondary, card, input, select } from "../../ui/styles";
+import ActionForm from "../ActionForm";
 import { resolveScope } from "../scope";
+import SelectPage from "./SelectPage";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
@@ -36,6 +40,9 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
     listAnnotators(),
   ]);
   const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
+  // Questions can be moved into a sprint that's being set up or written, where they're checked afresh.
+  const targets = sprints.filter((s) => s.status === "setup" || s.status === "writing" || (s.status === "paused" && s.paused_from === "writing"));
+  const restart = "They start over there: their checks are cleared (kept in each question's history) and they're checked again with that sprint's team.";
   const pageHref = (p: number) => `/admin/questions?${new URLSearchParams({ sprint: value, status, subtype, v, author, q: search, page: String(p) })}`;
 
   return (
@@ -75,11 +82,57 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
         </div>
       </form>
 
+      {total > 0 && (
+        <ActionForm id="transfer" action={transferQuestionsAction} className={`${card} space-y-2 p-4`}>
+          <input type="hidden" name="f_sprint" value={sprintId ?? ""} />
+          <input type="hidden" name="f_status" value={status} />
+          <input type="hidden" name="f_subtype" value={subtype} />
+          <input type="hidden" name="f_v" value={v} />
+          <input type="hidden" name="f_author" value={author} />
+          <input type="hidden" name="f_q" value={search} />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">Move to another sprint</span>
+            {targets.length === 0 ? (
+              <span className="text-sm text-muted">No sprint is being set up or written right now. Create one on the Sprints page first.</span>
+            ) : (
+              <>
+                <select name="target_sprint" required defaultValue="" className={`${select} w-auto`} aria-label="Sprint to move to">
+                  <option value="" disabled>Pick a sprint…</option>
+                  {targets.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name} ({s.status === "paused" ? "paused, writing" : s.status})</option>
+                  ))}
+                </select>
+                <SubmitButton className={buttonSecondary} name="scope" value="selected" pending="Moving…" confirm={`Move the ticked questions to this sprint? ${restart}`}>
+                  Move ticked
+                </SubmitButton>
+                <SubmitButton
+                  className={buttonSecondary}
+                  name="scope"
+                  value="all"
+                  pending="Moving…"
+                  confirm={`Move all ${total} question${total === 1 ? "" : "s"} matching these filters, on every page? ${restart}`}
+                >
+                  Move all {total} matching
+                </SubmitButton>
+                <span className="ml-auto"><SelectPage form="transfer" /></span>
+              </>
+            )}
+          </div>
+          <p className="text-xs text-muted">
+            Moved questions arrive unchecked in their setter&apos;s topic there (a topic is added if the setter has none on that subtype), keep
+            their codes and model answers, and leave the old sprint&apos;s model-check sample. Rejected questions stay where they are.
+          </p>
+        </ActionForm>
+      )}
+
       <ul className="space-y-2">
         {rows.length === 0 && <li className={`${card} p-6 text-center text-sm text-muted`}>No questions match.</li>}
         {rows.map((q) => (
-          <li key={q.id}>
-            <Link href={`/admin/questions/${q.id}`} className={`${card} flex gap-4 p-3 transition hover:border-accent`}>
+          <li key={q.id} className="flex items-center gap-2">
+            {targets.length > 0 && (
+              <input type="checkbox" name="question" value={q.id} form="transfer" aria-label={`Select ${q.code}`} className="size-4 shrink-0" />
+            )}
+            <Link href={`/admin/questions/${q.id}`} className={`${card} flex min-w-0 flex-1 gap-4 p-3 transition hover:border-accent`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={imageSrc(q.image, 240)} alt="" className="h-16 w-24 shrink-0 rounded object-cover" />
               <div className="min-w-0 flex-1">

@@ -7,7 +7,8 @@ import { actionUser, AuthError } from "@/server/auth";
 import { sql } from "@/server/db";
 import { deleteConnection, listRemoteModels, saveConnection } from "@/server/connections";
 import { deleteModel, recordManualAnswer, runModelApi, saveModel } from "@/server/models";
-import { adminDeleteQuestion, recordAdminAnswer, reviewQuestion, type ReviewAction } from "@/server/questions";
+import { adminDeleteQuestion, adminQuestionIds, recordAdminAnswer, reviewQuestion, type ReviewAction } from "@/server/questions";
+import { transferQuestions } from "@/server/transfer";
 import {
   addAssignment,
   addSprintGrounder,
@@ -454,6 +455,38 @@ export async function deleteQuestionAction(_prev: AdminState, form: FormData): P
   });
   if (result?.error) return result;
   redirect("/admin/questions");
+}
+
+/**
+ * Moves questions to another sprint: either the ticked ones, or every question
+ * matching the filters the admin was looking at (scope "all").
+ */
+export async function transferQuestionsAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const target = num(form, "target_sprint");
+    if (!Number.isInteger(target) || target < 1) return { error: "Pick the sprint to move them to." };
+    const author = text(form, "f_author");
+    const ids =
+      text(form, "scope") === "all"
+        ? await adminQuestionIds({
+            sprintId: num(form, "f_sprint") || null,
+            status: text(form, "f_status") || undefined,
+            subtypeId: num(form, "f_subtype") || undefined,
+            verifiability: text(form, "f_v") || undefined,
+            authorId: /^[0-9a-f-]{36}$/.test(author) ? author : undefined,
+            search: text(form, "f_q") || undefined,
+          })
+        : form.getAll("question").map(String);
+    const result = await transferQuestions(me.id, ids, target);
+    if (!result.ok) return { error: result.error };
+    revalidatePath("/admin/questions");
+    revalidatePath("/admin/sprints", "layout");
+    const parts = [`Moved ${result.moved} question${result.moved === 1 ? "" : "s"}.`];
+    if (result.newTopics) parts.push(`Added ${result.newTopics} topic${result.newTopics === 1 ? "" : "s"} for setters who had none on those subtypes there.`);
+    if (result.skipped) parts.push(`${result.skipped} rejected question${result.skipped === 1 ? " was" : "s were"} left where ${result.skipped === 1 ? "it was" : "they were"}.`);
+    return { ok: parts.join(" ") };
+  });
 }
 
 // Models -------------------------------------------------------------------------------------------

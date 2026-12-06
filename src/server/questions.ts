@@ -498,14 +498,23 @@ function searchMatch(search: string) {
   return sql`(q.code ilike ${like + "%"} or q.prompt ilike ${"%" + like + "%"})`;
 }
 
-export async function adminListQuestions(f: AdminQuestionFilters): Promise<{ rows: AdminQuestionRow[]; total: number }> {
-  const where = sql`
+function filterWhere(f: AdminQuestionFilters) {
+  return sql`
     ${f.sprintId ? sql`q.sprint_id = ${f.sprintId}` : sql`true`}
     and ${f.status ? sql`q.status = ${f.status}` : sql`true`}
     and ${f.subtypeId ? sql`q.subtype_id = ${f.subtypeId}` : sql`true`}
     and ${f.verifiability ? sql`q.verifiability = ${f.verifiability}` : sql`true`}
     and ${f.authorId ? sql`q.author_id = ${f.authorId}` : sql`true`}
     and ${f.search ? searchMatch(f.search) : sql`true`}`;
+}
+
+/** Every question matching the admin's filters, on any page. */
+export async function adminQuestionIds(f: AdminQuestionFilters): Promise<string[]> {
+  return (await sql<{ id: string }[]>`select q.id from questions q where ${filterWhere(f)}`).map((r) => r.id);
+}
+
+export async function adminListQuestions(f: AdminQuestionFilters): Promise<{ rows: AdminQuestionRow[]; total: number }> {
+  const where = filterWhere(f);
   const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from questions q where ${where}`;
   const page = Math.max(1, f.page ?? 1);
   const rows = await sql`

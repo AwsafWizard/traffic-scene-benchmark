@@ -12,16 +12,19 @@ export default function ActionForm({
   action,
   children,
   className,
+  id,
 }: {
   action: (state: AdminState, form: FormData) => Promise<AdminState>;
   children: ReactNode;
   className?: string;
+  /** Lets inputs elsewhere on the page join this form with form={id}. */
+  id?: string;
 }) {
   const [state, formAction] = useActionState(action, undefined);
   const [copied, setCopied] = useState(false);
 
   return (
-    <form action={formAction} className={className}>
+    <form id={id} action={formAction} className={className}>
       {children}
       {state?.error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{state.error}</p>}
       {state?.ok && !state.secret && <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">{state.ok}</p>}

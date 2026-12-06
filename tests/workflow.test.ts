@@ -40,6 +40,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     taxonomy: typeof import("../src/server/taxonomy");
     models: typeof import("../src/server/models");
     videos: typeof import("../src/server/videos");
+    transfer: typeof import("../src/server/transfer");
   };
   const ids: Record<string, string> = {};
   let sprintId = 0;
@@ -76,6 +77,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       taxonomy: await import("../src/server/taxonomy"),
       models: await import("../src/server/models"),
       videos: await import("../src/server/videos"),
+      transfer: await import("../src/server/transfer"),
     };
     for (const row of await m.sql<{ id: number; code: string }[]>`select id, code from subtypes`) subtype[row.code] = row.id;
   });
@@ -781,5 +783,52 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     // Someone else's image is refused and left alone.
     expect((await m.questions.setImageTags(ids.bob, image.id, [viewA.id])).ok).toBe(false);
     expect(await current()).toEqual([]);
+  });
+
+  it("moves questions to another sprint, where they start over unchecked", async () => {
+    const target = (await m.sprints.createSprint(ids.admin, "Transfer target", 10)).id!;
+    const closed = (await m.sprints.createSprint(ids.admin, "Transfer closed", 10)).id!;
+    await m.sql`update sprints set status = 'closed', closed_at = now() where id = ${closed}`;
+    const { transferQuestions } = m.transfer;
+
+    // Only into a sprint being set up or written.
+    expect((await transferQuestions(ids.admin, [question.bob1], closed)).ok).toBe(false);
+    expect((await transferQuestions(ids.admin, [], target)).ok).toBe(false);
+    // A setter who's a grounder there can't have questions there.
+    expect(await m.sprints.addSprintGrounder(ids.admin, target, ids.cat)).toEqual({ ok: true });
+    expect(await transferQuestions(ids.admin, [question.bob1, question.cat1], target)).toMatchObject({ ok: false, error: expect.stringContaining("CAT") });
+    expect(await m.sprints.removeSprintGrounder(ids.admin, target, ids.cat)).toEqual({ ok: true });
+    // Rejected questions alone can't be moved.
+    expect(await m.questions.reviewQuestion(ids.admin, question.ann2, "drop", { note: "Still blurry" })).toEqual({ ok: true });
+    expect((await transferQuestions(ids.admin, [question.ann2], target)).ok).toBe(false);
+
+    const before = await m.sql<{ code: string; sprint_id: number }[]>`select code, sprint_id from questions where id = ${question.bob1}`;
+    expect((await m.sql`select 1 from checks where question_id = ${question.bob1}`).length).toBeGreaterThan(0);
+    expect(await transferQuestions(ids.admin, [question.bob1, question.cat1, question.ann2], target)).toEqual({ ok: true, moved: 2, newTopics: 2, skipped: 1 });
+
+    for (const key of ["bob1", "cat1"]) {
+      const [q] = await m.sql<{ sprint_id: number; status: string; resolution: string | null; topic_sprint: number }[]>`
+        select q.sprint_id, q.status, q.resolution, a.sprint_id as topic_sprint
+        from questions q join assignments a on a.id = q.assignment_id where q.id = ${question[key]}`;
+      expect(q).toEqual({ sprint_id: target, status: "written", resolution: null, topic_sprint: target });
+      expect(await m.sql`select 1 from checks where question_id = ${question[key]}`).toHaveLength(0);
+      expect(await m.sql`select 1 from question_checkers where question_id = ${question[key]}`).toHaveLength(0);
+      expect(await m.sql`select 1 from model_samples where question_id = ${question[key]}`).toHaveLength(0);
+    }
+    // Same code; the old checks are in the question's history.
+    expect((await m.sql<{ code: string }[]>`select code from questions where id = ${question.bob1}`)[0].code).toBe(before[0].code);
+    const history = (await m.stats.questionDetail(question.bob1))!.history.find((h) => h.action === "question.transfer")!;
+    expect(history.details).toMatchObject({ from_sprint: before[0].sprint_id, to_sprint: target, old_checks: expect.arrayContaining([expect.objectContaining({ blind_choice: expect.any(String) })]) });
+    // The dropped one stayed put.
+    expect((await m.sql<{ sprint_id: number }[]>`select sprint_id from questions where id = ${question.ann2}`)[0].sprint_id).not.toBe(target);
+
+    // Bob got a topic on that subtype, sized to what moved in; a second move reuses it.
+    const bobTopics = (await m.sprints.sprintAssignments(target)).filter((a) => a.annotator_id === ids.bob);
+    expect(bobTopics).toHaveLength(1);
+    expect(bobTopics[0]).toMatchObject({ target: 1, written: 1 });
+    expect(await transferQuestions(ids.admin, [question.bob2], target)).toMatchObject({ ok: true, moved: 1, newTopics: 0 });
+    expect((await m.sprints.sprintAssignments(target)).find((a) => a.annotator_id === ids.bob)).toMatchObject({ written: 2 });
+    // Already there.
+    expect((await transferQuestions(ids.admin, [question.bob2], target)).ok).toBe(false);
   });
 });
