@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { HALO, markShapes, shapePath, strokeWidth, type Mark } from "@/server/marks";
+import { Check, Copy } from "lucide-react";
 import { buttonSecondary } from "./styles";
 
 /**
@@ -83,6 +84,7 @@ export default function CopyQuestion({ src, text, marks = [] }: { src: string; t
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={copy} disabled={status === "busy"} className={buttonSecondary}>
+        {status === "done" ? <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
         {status === "busy" ? "Copying…" : status === "done" ? "Copied" : "Copy image and question"}
       </button>
       {/* Some apps (and some systems' clipboards) keep only the image of a mixed copy. */}

@@ -1,9 +1,11 @@
 import "server-only";
 import { audit } from "./audit";
+import type { Fragment } from "postgres";
 import { meSql, type Who } from "./auth";
 import { sql, type Tx } from "./db";
 import { optionOrder, type QuestionType, type Verifiability } from "./engine";
 import { parseMarks, type Mark } from "./marks";
+import { oneStatement, type Row } from "./one";
 import { liveSprint, sprintAssignments, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
@@ -555,7 +557,8 @@ export interface AdminQuestionRow {
 }
 
 export interface AdminQuestionFilters {
-  sprintId: number | null;
+  /** A sprint id, SQL yielding one (a page's resolved scope), or null for all sprints. */
+  sprintId: number | Fragment | null;
   status?: string;
   subtypeId?: number;
   verifiability?: string;
@@ -591,25 +594,34 @@ export async function adminQuestionIds(f: AdminQuestionFilters): Promise<string[
 }
 
 export async function adminListQuestions(f: AdminQuestionFilters): Promise<{ rows: AdminQuestionRow[]; total: number }> {
-  const where = filterWhere(f);
-  const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from questions q where ${where}`;
+  return adminListQuestionsFrom(await oneStatement(adminListQuestionsParts(f)));
+}
+
+/** One page of the admin's question list and the total, as parts for one statement. */
+export function adminListQuestionsParts(f: AdminQuestionFilters) {
   const page = Math.max(1, f.page ?? 1);
-  const rows = await sql`
-    select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, q.admin_reviewed_at, st.code as subtype_code,
-      u.display_name as author_name, s.name as sprint_name, q.created_at,
-      i.id as image_id, i.storage, i.storage_key, i.version,
-      (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,
-      (select count(*)::int from checks c where c.question_id = q.id) as checks_total
-    from questions q join subtypes st on st.id = q.subtype_id join users u on u.id = q.author_id
-    join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
-    where ${where}
-    order by case q.status when 'flagged' then 0 when 'returned' then 1 else 2 end, q.updated_at desc
-    limit ${ADMIN_PAGE_SIZE} offset ${(page - 1) * ADMIN_PAGE_SIZE}`;
   return {
-    total,
-    rows: rows.map((r) => ({
-      ...(r as unknown as AdminQuestionRow),
-      image: { id: r.image_id, storage: r.storage, storage_key: r.storage_key, version: r.version },
+    aq_total: sql`select count(*)::int as total from questions q where ${filterWhere(f)}`,
+    aq_rows: sql`
+      select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, q.admin_reviewed_at, st.code as subtype_code,
+        u.display_name as author_name, s.name as sprint_name, q.created_at,
+        i.id as image_id, i.storage, i.storage_key, i.version,
+        (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,
+        (select count(*)::int from checks c where c.question_id = q.id) as checks_total
+      from questions q join subtypes st on st.id = q.subtype_id join users u on u.id = q.author_id
+      join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
+      where ${filterWhere(f)}
+      order by case q.status when 'flagged' then 0 when 'returned' then 1 else 2 end, q.updated_at desc
+      limit ${ADMIN_PAGE_SIZE} offset ${(page - 1) * ADMIN_PAGE_SIZE}`,
+  };
+}
+
+export function adminListQuestionsFrom(r: Record<"aq_total" | "aq_rows", Row[]>): { rows: AdminQuestionRow[]; total: number } {
+  return {
+    total: (r.aq_total[0]?.total ?? 0) as number,
+    rows: r.aq_rows.map((row) => ({
+      ...(row as unknown as AdminQuestionRow),
+      image: { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version },
     })),
   };
 }

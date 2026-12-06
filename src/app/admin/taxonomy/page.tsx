@@ -1,5 +1,5 @@
-import { requireAdmin } from "@/server/auth";
-import { getTagGroups, getTaxonomy, subtypeUsage, type Category, type Subtype } from "@/server/taxonomy";
+import { adminStatement } from "@/server/adminPages";
+import { subtypeUsageFrom, subtypeUsageSql, tagGroupsSql, taxonomySql, type Category, type Subtype, type TagGroup } from "@/server/taxonomy";
 import Link from "next/link";
 import {
   deleteCategoryAction,
@@ -17,8 +17,11 @@ import ActionForm from "../ActionForm";
 import SettingsTabs from "../SettingsTabs";
 
 export default async function TaxonomyPage() {
-  await requireAdmin();
-  const [all, groups, usage] = await Promise.all([getTaxonomy(), getTagGroups(), subtypeUsage()]);
+  // One statement: the admin check and every read (see server/adminPages).
+  const { rows } = await adminStatement({ taxonomy: taxonomySql(), groups: tagGroupsSql(), usage: subtypeUsageSql() });
+  const all = rows.taxonomy as Category[];
+  const groups = rows.groups as TagGroup[];
+  const usage = subtypeUsageFrom(rows.usage as Parameters<typeof subtypeUsageFrom>[0]);
   const taxonomy = all.filter((c) => !c.system);
   const uncategorised = all.find((c) => c.system)?.subtypes[0];
   const waiting = uncategorised ? usage.get(uncategorised.id) ?? 0 : 0;

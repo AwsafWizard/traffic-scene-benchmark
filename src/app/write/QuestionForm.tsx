@@ -8,7 +8,8 @@ import type { Mark } from "@/server/marks";
 import { Spinner, TypeBadge, VBadge } from "../ui/components";
 import CopyQuestion from "../ui/CopyQuestion";
 import { questionText } from "../ui/questionText";
-import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
+import { ClipboardPaste, Image as ImageIcon, Plus, RotateCw, Save, Trash2, Upload, X } from "lucide-react";
+import { button, buttonSecondary, card, hint, icon, input, label, select } from "../ui/styles";
 import { api, postWithProgress, prefetchTicket, takeTicket } from "./api";
 import { encodeCanvas, extensionOf, MAX_SIDE } from "./encode";
 import MarkEditor from "./MarkEditor";
@@ -615,14 +616,14 @@ export default function QuestionForm({
                         setCorrect((c) => (c === i ? -1 : c > i ? c - 1 : c));
                       }}
                     >
-                      ✕
+                      <X className={icon} aria-hidden="true" />
                     </button>
                   )}
                 </div>
               ))}
               {options.length < 5 && (
                 <button type="button" className={buttonSecondary} onClick={() => setOptions((list) => [...list, ""])}>
-                  Add option
+                  <Plus className={icon} aria-hidden="true" /> Add option
                 </button>
               )}
               <p className={hint}>
@@ -642,7 +643,7 @@ export default function QuestionForm({
           </p>
         )}
         <button type="submit" disabled={saving} className={`${button} gap-2`}>
-          {saving && <Spinner />}
+          {saving ? <Spinner /> : <Save className={icon} aria-hidden="true" />}
           {waitingForImage
             ? "Finishing the image upload…"
             : saving
@@ -667,13 +668,16 @@ export default function QuestionForm({
       <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
         <section className={`${card} space-y-3 p-5`}>
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">Image</span>
+            <span className="flex items-center gap-2 text-sm font-medium">
+              <ImageIcon className={`${icon} text-accent`} aria-hidden="true" />
+              Image
+            </span>
             <span className="flex gap-2">
               <button type="button" className={buttonSecondary} onClick={pasteFromClipboard}>
-                Paste image
+                <ClipboardPaste className={icon} aria-hidden="true" /> Paste image
               </button>
               <button type="button" className={buttonSecondary} onClick={() => fileInput.current?.click()}>
-                Upload new
+                <Upload className={icon} aria-hidden="true" /> Upload new
               </button>
             </span>
             <input
@@ -696,7 +700,8 @@ export default function QuestionForm({
                     >
                       <Spinner className="h-3 w-3" /> {uploadLabel(image.progress)}
                     </span>
-                    <ProgressLine value={image.progress} className="absolute inset-x-0 bottom-0 rounded-b-lg" />
+                    {/* Along the image's top edge: the mark tools sit below the image, inside this box. */}
+                    <ProgressLine value={image.progress} className="absolute inset-x-0 top-0 rounded-t-lg" />
                   </>
                 )}
               </div>
@@ -707,10 +712,10 @@ export default function QuestionForm({
                 >
                   <span className="min-w-0 flex-1">Upload failed: {image.error}</span>
                   <button type="button" className={buttonSecondary} onClick={() => retry(image.id)}>
-                    Retry
+                    <RotateCw className={icon} aria-hidden="true" /> Retry
                   </button>
                   <button type="button" className={buttonSecondary} onClick={() => discard(image.id)}>
-                    Remove
+                    <Trash2 className={icon} aria-hidden="true" /> Remove
                   </button>
                 </div>
               )}

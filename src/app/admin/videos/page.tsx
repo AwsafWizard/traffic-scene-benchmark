@@ -1,6 +1,6 @@
-import { requireAdmin } from "@/server/auth";
+import { adminStatement } from "@/server/adminPages";
 import { hfConfigured } from "@/server/hf";
-import { listVideos, type Video } from "@/server/videos";
+import { listVideosFrom, listVideosSql, type Video } from "@/server/videos";
 import { deleteVideoAction, setFolderActiveAction, setVideoActiveAction } from "../../actions/admin";
 import { Notice, PageHeader } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
@@ -17,8 +17,9 @@ function size(bytes: number | null): string {
 const viewUrl = (v: Video) => `https://huggingface.co/datasets/${v.repo}/blob/main/${v.path.split("/").map(encodeURIComponent).join("/")}`;
 
 export default async function VideosPage() {
-  await requireAdmin();
-  const videos = await listVideos();
+  // One statement: the admin check and every read (see server/adminPages).
+  const { rows } = await adminStatement({ videos: listVideosSql() });
+  const videos = listVideosFrom(rows.videos as Parameters<typeof listVideosFrom>[0]);
   const on = videos.filter((v) => v.active).length;
   const frames = videos.reduce((sum, v) => sum + v.frames, 0);
 

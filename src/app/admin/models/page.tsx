@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
-import { listConnections, PRESETS, type Connection } from "@/server/connections";
-import { listModels, modelSpend, type Model } from "@/server/models";
+import { adminStatement } from "@/server/adminPages";
+import { listConnectionsSql, PRESETS, type Connection } from "@/server/connections";
+import { listModelsFrom, listModelsSql, modelSpendFrom, modelSpendSql, type Model } from "@/server/models";
 import { encryptionConfigured } from "@/server/secrets";
 import { deleteConnectionAction, deleteModelAction, saveConnectionAction, saveModelAction } from "../../actions/admin";
 import { Notice, PageHeader } from "../../ui/components";
@@ -20,8 +20,11 @@ const FAMILIES: { key: Model["family"]; title: string }[] = [
 const KIND_LABEL = { anthropic: "Anthropic", google: "Google Gemini", openai_compatible: "OpenAI-compatible" } as const;
 
 export default async function ModelsPage() {
-  await requireAdmin();
-  const [models, connections, spend] = await Promise.all([listModels(), listConnections(), modelSpend()]);
+  // One statement: the admin check and every read (see server/adminPages).
+  const { rows } = await adminStatement({ models: listModelsSql(), connections: listConnectionsSql(), spend: modelSpendSql() });
+  const models = listModelsFrom(rows.models as Parameters<typeof listModelsFrom>[0]);
+  const connections = rows.connections as Connection[];
+  const spend = modelSpendFrom(rows.spend as Parameters<typeof modelSpendFrom>[0]);
   const encryption = encryptionConfigured();
   const ready = models.filter((m) => m.api_ready).length;
   const totalSpend = [...spend.values()].reduce((sum, s) => sum + (s.dollars ?? 0), 0);

@@ -1,5 +1,6 @@
 "use client";
 
+import { Clock } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { card } from "./styles";
 
@@ -82,7 +83,9 @@ export default function Countdown({
 
   return (
     <div className={`${card} space-y-1 p-4`}>
-      <div className="text-xs font-medium uppercase tracking-wide text-muted">{label}</div>
+      <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted">
+        <Clock className="h-3.5 w-3.5" aria-hidden="true" /> {label}
+      </div>
       <div className={`font-mono text-2xl font-semibold tabular-nums ${tone}`}>{value}</div>
       <div className="min-h-4 text-xs text-muted">{sub}</div>
     </div>

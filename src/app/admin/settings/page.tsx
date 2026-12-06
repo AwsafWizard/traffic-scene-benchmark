@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/server/auth";
 
 export default async function SettingsPage() {
-  await requireAdmin();
+  // The annotators page checks the admin itself; checking here too would only add a query.
   redirect("/admin/annotators");
 }

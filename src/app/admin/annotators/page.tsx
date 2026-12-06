@@ -1,18 +1,22 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
-import { annotatorTable } from "@/server/stats";
+import { adminStatement, scopeRef } from "@/server/adminPages";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
+import { annotatorTableSql, type AnnotatorRow } from "@/server/stats";
 import { createAnnotatorAction } from "../../actions/admin";
 import { PageHeader, pct } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { card, input, label, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
 import SettingsTabs from "../SettingsTabs";
-import { resolveScope, ScopePicker } from "../scope";
+import { ScopePicker } from "../scope";
 
 export default async function AnnotatorsPage({ searchParams }: PageProps<"/admin/annotators">) {
-  await requireAdmin();
-  const { sprints, sprintId, value } = await resolveScope((await searchParams).sprint);
-  const rows = await annotatorTable(sprintId);
+  // One statement: the admin check and every read (see server/adminPages).
+  const param = (await searchParams).sprint;
+  const r = await adminStatement({ sprints: listSprintsSql(), rows: annotatorTableSql(scopeRef(param)) }, param);
+  const sprints = r.rows.sprints as SprintListRow[];
+  const rows = r.rows.rows as AnnotatorRow[];
+  const value = r.scopeValue;
 
   return (
     <div className="space-y-6">

@@ -1,5 +1,6 @@
 import "server-only";
 import { audit } from "./audit";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 
 /**
@@ -32,14 +33,17 @@ type Row = Omit<Video, "name" | "folder">;
 const withNames = (rows: Row[]): Video[] => rows.map((r) => ({ ...r, ...splitPath(r.path) }));
 
 export async function listVideos({ activeOnly = false } = {}): Promise<Video[]> {
-  const rows = await sql<Row[]>`
+  return listVideosFrom(await sql<Row[]>`${listVideosSql({ activeOnly })}`);
+}
+
+export const listVideosFrom = (rows: Row[]): Video[] => withNames(rows);
+
+export const listVideosSql = ({ activeOnly = false } = {}): Fragment => sql`
     select v.id, v.repo, v.path, v.size_bytes::float8 as size_bytes, v.active, v.created_at,
       (select count(*)::int from images i where i.source_repo = v.repo and i.source_video = v.path) as frames
     from videos v
     where ${activeOnly ? sql`v.active` : sql`true`}
     order by v.repo, v.path`;
-  return withNames(rows);
-}
 
 export async function getVideo(id: number): Promise<Video | null> {
   const [row] = await sql<Row[]>`

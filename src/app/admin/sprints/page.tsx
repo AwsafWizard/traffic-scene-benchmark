@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
-import { listSprints } from "@/server/sprints";
+import { adminStatement } from "@/server/adminPages";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { createSprintAction } from "../../actions/admin";
 import { PageHeader, StatusBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
@@ -8,8 +8,9 @@ import { card, hint, input, label, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
 
 export default async function SprintsPage() {
-  await requireAdmin();
-  const sprints = await listSprints();
+  // One statement: the admin check and every read (see server/adminPages).
+  const { rows } = await adminStatement({ sprints: listSprintsSql() });
+  const sprints = rows.sprints as SprintListRow[];
 
   return (
     <div className="space-y-6">

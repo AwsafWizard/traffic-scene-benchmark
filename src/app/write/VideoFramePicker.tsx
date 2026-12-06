@@ -2,7 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Spinner } from "../ui/components";
-import { button, buttonSecondary, card, hint, select } from "../ui/styles";
+import { Camera, ChevronDown, ChevronUp, FastForward, Rewind, StepBack, StepForward, Video } from "lucide-react";
+import { button, buttonSecondary, card, hint, icon, select } from "../ui/styles";
 import { api } from "./api";
 import { encodeCanvas, extensionOf, fitted } from "./encode";
 
@@ -280,8 +281,17 @@ export default function VideoFramePicker({
   return (
     <section className={`${card} space-y-3 p-5`}>
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">Capture from a video</span>
-        <button type="button" className="text-xs text-muted hover:text-foreground" onClick={toggle} aria-expanded={open}>
+        <span className="flex items-center gap-2 text-sm font-medium">
+          <Video className={`${icon} text-accent`} aria-hidden="true" />
+          Capture from a video
+        </span>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-xs text-muted hover:text-foreground"
+          onClick={toggle}
+          aria-expanded={open}
+        >
+          {open ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
           {open ? "Hide" : "Show"}
         </button>
       </div>
@@ -375,10 +385,10 @@ export default function VideoFramePicker({
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" className={buttonSecondary} onClick={() => seek(-5)} title="Back 5 seconds">−5s</button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(-FRAME)} title="Back one frame ( , )">◀ 1f</button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(FRAME)} title="Forward one frame ( . )">1f ▶</button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(5)} title="Forward 5 seconds">+5s</button>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(-5)} title="Back 5 seconds"><Rewind className={icon} aria-hidden="true" />5s</button>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(-FRAME)} title="Back one frame ( , )"><StepBack className={icon} aria-hidden="true" />1f</button>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(FRAME)} title="Forward one frame ( . )">1f<StepForward className={icon} aria-hidden="true" /></button>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(5)} title="Forward 5 seconds">5s<FastForward className={icon} aria-hidden="true" /></button>
                   <select
                     className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
                     aria-label="Playback speed"
@@ -400,7 +410,9 @@ export default function VideoFramePicker({
                       <Spinner /> Capturing…
                     </>
                   ) : (
-                    "Capture this frame"
+                    <>
+                      <Camera className={icon} aria-hidden="true" /> Capture this frame
+                    </>
                   )}
                 </button>
                 {lastCapture && (

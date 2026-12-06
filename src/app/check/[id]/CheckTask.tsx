@@ -5,7 +5,8 @@ import { goToNextTaskAction, submitBlindAction, submitJudgmentAction } from "../
 import type { CheckView } from "@/server/checks";
 import { Spinner, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
-import { button, buttonSecondary, card, input, label } from "../../ui/styles";
+import { ArrowRight, Send } from "lucide-react";
+import { button, buttonSecondary, card, icon, input, label } from "../../ui/styles";
 
 type View = CheckView;
 
@@ -156,7 +157,7 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
           disabled={busy || !note.trim()}
           onClick={() => run(() => submitBlindAction(task.check_id, cantTell ? "cant_tell" : "typed", note))}
         >
-          {busy ? saving : "Submit answer"}
+          {busy ? saving : <><Send className={icon} aria-hidden="true" /> Submit answer</>}
         </button>
       </div>
     );
@@ -214,7 +215,7 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
           disabled={busy || !choice || (special && !note.trim())}
           onClick={() => run(() => submitBlindAction(task.check_id, choice!, note))}
         >
-          {busy ? saving : "Submit answer"}
+          {busy ? saving : <><Send className={icon} aria-hidden="true" /> Submit answer</>}
         </button>
       </div>
     );
@@ -287,7 +288,7 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
           disabled={busy || !judgment || (needsReason && !reason.trim()) || (judgment === "not_all_agree" && !oddOne)}
           onClick={() => run(() => submitJudgmentAction(task.check_id, judgment!, reason, oddOne))}
         >
-          {busy ? saving : "Submit"}
+          {busy ? saving : <><Send className={icon} aria-hidden="true" /> Submit</>}
         </button>
       </div>
     );
@@ -302,7 +303,7 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
       <form action={goToNextTaskAction}>
         {/* Focused as soon as the step is done, so Enter moves straight on. */}
         <SubmitButton pending="Opening the next question…" autoFocus>
-          Next question
+          Next question <ArrowRight className={icon} aria-hidden="true" />
         </SubmitButton>
       </form>
     </div>

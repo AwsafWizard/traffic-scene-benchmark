@@ -1,24 +1,22 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement, scopeRef } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { ADMIN_PAGE_SIZE, adminListQuestions } from "@/server/questions";
+import { ADMIN_PAGE_SIZE, adminListQuestionsFrom, adminListQuestionsParts } from "@/server/questions";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { imageSrc } from "@/server/storage";
-import { getTaxonomy } from "@/server/taxonomy";
-import { listAnnotators } from "@/server/users";
+import { taxonomySql, type Category } from "@/server/taxonomy";
+import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { transferQuestionsAction } from "../../actions/admin";
 import { PageHeader, StatusBadge, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonSecondary, card, input, select } from "../../ui/styles";
 import ActionForm from "../ActionForm";
-import { resolveScope } from "../scope";
 import SelectPage from "./SelectPage";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function AdminQuestionsPage({ searchParams }: PageProps<"/admin/questions">) {
-  await requireAdmin();
   const params = await searchParams;
-  const { sprints, sprintId, value } = await resolveScope(params.sprint);
   const status = one(params.status);
   const subtype = one(params.subtype);
   const v = one(params.v);
@@ -26,9 +24,12 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
   const search = one(params.q);
   const page = Math.max(1, Number(one(params.page)) || 1);
 
-  const [{ rows, total }, taxonomy, annotators] = await Promise.all([
-    adminListQuestions({
-      sprintId,
+  // One statement: the admin check, the sprint scope and every read (see server/adminPages).
+  const r = await adminStatement(
+    {
+      sprints: listSprintsSql(),
+      ...adminListQuestionsParts({
+      sprintId: scopeRef(params.sprint),
       status: status || undefined,
       subtypeId: Number(subtype) || undefined,
       verifiability: v || undefined,
@@ -36,9 +37,16 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
       search: search || undefined,
       page,
     }),
-    getTaxonomy(),
-    listAnnotators(),
-  ]);
+      taxonomy: taxonomySql(),
+      annotators: listAnnotatorsSql(),
+    },
+    params.sprint,
+  );
+  const sprints = r.rows.sprints as SprintListRow[];
+  const { scopeId: sprintId, scopeValue: value } = r;
+  const { rows, total } = adminListQuestionsFrom(r.rows);
+  const taxonomy = r.rows.taxonomy as Category[];
+  const annotators = r.rows.annotators as Annotator[];
   const pages = Math.max(1, Math.ceil(total / ADMIN_PAGE_SIZE));
   // Questions can be moved into a sprint that's being set up or written, where they're checked afresh.
   const targets = sprints.filter((s) => s.status === "setup" || s.status === "writing" || (s.status === "paused" && s.paused_from === "writing"));
@@ -136,7 +144,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
             )}
             <Link href={`/admin/questions/${q.id}`} className={`${card} flex min-w-0 flex-1 gap-4 p-3 transition hover:border-accent`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={imageSrc(q.image, 240)} alt="" className="h-16 w-24 shrink-0 rounded object-cover" />
+              <img loading="lazy" decoding="async" src={imageSrc(q.image, 240)} alt="" className="h-16 w-24 shrink-0 rounded object-cover" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <StatusBadge status={q.status} />

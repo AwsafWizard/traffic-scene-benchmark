@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  CircleCheckBig, Download, FileQuestion, Flag, House, LayoutDashboard, ListChecks, LogOut, Menu, PenLine, Settings, X,
+  type LucideIcon,
+} from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -8,6 +12,24 @@ import { Logo } from "./Logo";
 import SubmitButton from "./SubmitButton";
 
 type NavItem = { href: string; label: string };
+
+/** Each tab's icon, by its link. The layout (a server component) can't pass components, so they're looked up here. */
+const ICONS: Record<string, LucideIcon> = {
+  "/": House,
+  "/write": PenLine,
+  "/questions": ListChecks,
+  "/check": CircleCheckBig,
+  "/admin": LayoutDashboard,
+  "/admin/sprints": Flag,
+  "/admin/questions": FileQuestion,
+  "/admin/export": Download,
+  "/admin/settings": Settings,
+};
+
+function TabIcon({ href }: { href: string }) {
+  const Icon = ICONS[href];
+  return Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null;
+}
 
 /** "/" and "/admin" match only themselves; other tabs also own their sub-pages. */
 function isActive(pathname: string, href: string): boolean {
@@ -56,7 +78,11 @@ export default function NavBar({
   );
   const signOut = (
     <form action={logoutAction}>
-      <SubmitButton pending="Signing out…" className="rounded-md border border-line px-2.5 py-1 text-xs hover:bg-background disabled:opacity-50">
+      <SubmitButton
+        pending="Signing out…"
+        className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-xs hover:bg-background disabled:opacity-50"
+      >
+        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
         Sign out
       </SubmitButton>
     </form>
@@ -76,10 +102,11 @@ export default function NavBar({
                 key={item.href}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`relative rounded-md px-3 py-1.5 text-sm transition hover:bg-background hover:text-foreground ${
+                className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition hover:bg-background hover:text-foreground ${
                   active ? "bg-background font-medium text-foreground" : "text-muted"
                 }`}
               >
+                <TabIcon href={item.href} />
                 {item.label}
                 <PendingBar />
               </Link>
@@ -98,9 +125,7 @@ export default function NavBar({
           aria-label={open ? "Close menu" : "Open menu"}
           className="ml-auto rounded-md p-2 text-muted hover:bg-background hover:text-foreground md:hidden"
         >
-          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
-          </svg>
+          {open ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
         </button>
       </nav>
       {open && (
@@ -114,10 +139,11 @@ export default function NavBar({
                   href={item.href}
                   onClick={close}
                   aria-current={active ? "page" : undefined}
-                  className={`rounded-md px-3 py-2 text-sm transition hover:bg-background hover:text-foreground ${
+                  className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition hover:bg-background hover:text-foreground ${
                     active ? "bg-background font-medium text-foreground" : "text-muted"
                   }`}
                 >
+                  <TabIcon href={item.href} />
                   {item.label}
                 </Link>
               );

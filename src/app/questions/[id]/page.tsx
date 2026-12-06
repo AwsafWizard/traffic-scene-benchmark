@@ -7,7 +7,8 @@ import { imageSrc } from "@/server/storage";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
 import { Notice, PageHeader } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
-import { buttonDanger, buttonSecondary } from "../../ui/styles";
+import { Send, Trash2 } from "lucide-react";
+import { buttonDanger, buttonSecondary, icon } from "../../ui/styles";
 import QuestionForm from "../../write/QuestionForm";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
@@ -97,14 +98,14 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
         {toFix && (
           <form action={resubmitQuestionAction.bind(null, question.id)}>
             <SubmitButton className={buttonSecondary} pending="Sending…">
-              Send back to the admin
+              <Send className={icon} aria-hidden="true" /> Send back to the admin
             </SubmitButton>
           </form>
         )}
         {question.status === "written" && (
           <form action={deleteQuestionAction.bind(null, question.id)}>
             <SubmitButton className={buttonDanger} pending="Deleting…" confirm="Delete this question?">
-              Delete question
+              <Trash2 className={icon} aria-hidden="true" /> Delete question
             </SubmitButton>
           </form>
         )}

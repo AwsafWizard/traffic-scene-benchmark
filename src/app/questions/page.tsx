@@ -3,7 +3,8 @@ import { myQuestionsData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../ui/components";
-import { buttonSecondary, card } from "../ui/styles";
+import { Pencil, Wrench, X } from "lucide-react";
+import { buttonSecondary, card, icon } from "../ui/styles";
 
 export default async function MyQuestionsPage({ searchParams }: PageProps<"/questions">) {
   // The whole page in one database round trip (see server/pages).
@@ -18,7 +19,7 @@ export default async function MyQuestionsPage({ searchParams }: PageProps<"/ques
         actions={
           status ? (
             <Link href="/questions" className={buttonSecondary}>
-              Show all
+              <X className={icon} aria-hidden="true" /> Show all
             </Link>
           ) : undefined
         }
@@ -33,7 +34,7 @@ export default async function MyQuestionsPage({ searchParams }: PageProps<"/ques
             return (
               <li key={q.id} className={`${card} flex gap-4 p-4`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={imageSrc(q.image, 300)} alt="" className="h-20 w-28 shrink-0 rounded object-cover" />
+                <img loading="lazy" decoding="async" src={imageSrc(q.image, 300)} alt="" className="h-20 w-28 shrink-0 rounded object-cover" />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                     <StatusBadge status={q.status} />
@@ -52,6 +53,7 @@ export default async function MyQuestionsPage({ searchParams }: PageProps<"/ques
                 </div>
                 {editable && (
                   <Link href={`/questions/${q.id}`} className={`${buttonSecondary} self-start`}>
+                    {toFix ? <Wrench className={icon} aria-hidden="true" /> : <Pencil className={icon} aria-hidden="true" />}
                     {toFix ? "Fix" : editRestartsChecking(q.status) ? "Edit and resubmit" : "Edit"}
                   </Link>
                 )}

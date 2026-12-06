@@ -2,9 +2,22 @@
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { runOneAction } from "../../../actions/admin";
 import { Progress } from "../../../ui/components";
 import { buttonSecondary } from "../../../ui/styles";
+
+/** One question to one model, via a plain request so the three workers really run side by side. */
+async function runOne(questionId: string, modelId: number): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const response = await fetch("/api/admin/models/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ questionId, modelId }),
+    });
+    return (await response.json().catch(() => null)) ?? { ok: false, error: `The server answered ${response.status}.` };
+  } catch {
+    return { ok: false, error: "Couldn't reach the server." };
+  }
+}
 
 /**
  * Asks one model every sample question it hasn't answered yet, a few at a time,
@@ -23,7 +36,7 @@ export default function Runner({ modelId, questionIds }: { modelId: number; ques
     const worker = async () => {
       while (queue.length && !stop.current) {
         const id = queue.shift()!;
-        const result = await runOneAction(id, modelId);
+        const result = await runOne(id, modelId);
         setState((s) => ({
           ...s,
           done: s.done + 1,

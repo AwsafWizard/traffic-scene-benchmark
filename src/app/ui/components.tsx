@@ -1,3 +1,4 @@
+import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 
 const V_STYLE: Record<string, string> = {
@@ -11,7 +12,7 @@ export function VBadge({ v, long = false }: { v: string; long?: boolean }) {
   return (
     <span
       title={V_NAME[v]}
-      className={`inline-block rounded border px-1.5 py-0.5 text-xs font-semibold ${V_STYLE[v] ?? ""}`}
+      className={`inline-block shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-xs font-semibold ${V_STYLE[v] ?? ""}`}
     >
       {long ? `${v} · ${V_NAME[v]}` : v}
     </span>
@@ -84,7 +85,13 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "good" | "
     warn: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400",
     bad: "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400",
   }[tone];
-  return <div className={`rounded-lg border px-4 py-3 text-sm ${style}`}>{children}</div>;
+  const Icon = { info: Info, good: CircleCheck, warn: TriangleAlert, bad: CircleX }[tone];
+  return (
+    <div className={`flex gap-2.5 rounded-lg border px-4 py-3 text-sm ${style}`}>
+      <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
 }
 
 export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {

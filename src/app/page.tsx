@@ -2,7 +2,8 @@ import Link from "next/link";
 import { homeData } from "@/server/pages";
 import Countdown from "./ui/Countdown";
 import { Notice, PageHeader, Progress, StatusBadge } from "./ui/components";
-import { button, buttonSecondary, card } from "./ui/styles";
+import { CircleCheckBig, CircleX, ListChecks, PenLine, Play, Target, Wrench } from "lucide-react";
+import { button, buttonSecondary, card, icon } from "./ui/styles";
 
 export default async function Home() {
   // The whole page in one database round trip (see server/pages).
@@ -34,7 +35,9 @@ export default async function Home() {
 
       {dropped.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Dropped by the admin ({dropped.length})</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted">
+            <CircleX className={`${icon} text-red-500`} aria-hidden="true" /> Dropped by the admin ({dropped.length})
+          </h2>
           <ul className={`${card} divide-y divide-line`}>
             {dropped.map((q) => (
               <li key={q.id} className="flex flex-wrap items-start gap-3 p-4">
@@ -46,7 +49,7 @@ export default async function Home() {
                   )}
                 </div>
                 <Link href={`/questions/${q.id}`} className={buttonSecondary}>
-                  Fix and resubmit
+                  <Wrench className={icon} aria-hidden="true" /> Fix and resubmit
                 </Link>
               </li>
             ))}
@@ -68,7 +71,9 @@ export default async function Home() {
 
       {sprint?.status === "writing" && !grounder && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Your topics</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted">
+            <Target className={`${icon} text-accent`} aria-hidden="true" /> Your topics
+          </h2>
           {topics.length === 0 ? (
             <Notice>You don&apos;t have a topic in this sprint yet.</Notice>
           ) : (
@@ -87,7 +92,7 @@ export default async function Home() {
                       {t.written} of {t.target} written
                     </span>
                     <Link href={`/write?topic=${t.id}`} className={button}>
-                      Write
+                      <PenLine className={icon} aria-hidden="true" /> Write
                     </Link>
                   </div>
                 </div>
@@ -99,7 +104,9 @@ export default async function Home() {
 
       {sprint?.status === "verifying" && queue && (
         <section className={`${card} space-y-3 p-5`}>
-          <h2 className="font-medium">Checking</h2>
+          <h2 className="flex items-center gap-2 font-medium">
+            <CircleCheckBig className={`${icon} text-accent`} aria-hidden="true" /> Checking
+          </h2>
           {queue.todo.length === 0 ? (
             <p className="text-sm text-muted">
               {queue.done > 0 ? `All done — you've checked ${queue.done} questions. Thanks!` : "Nothing to check right now."}
@@ -111,7 +118,7 @@ export default async function Home() {
               </p>
               <Progress value={queue.done} max={queue.done + queue.todo.length} />
               <Link href={`/check/${queue.todo[0].check_id}`} className={button}>
-                {queue.done === 0 ? "Start checking" : "Continue"}
+                <Play className={icon} aria-hidden="true" /> {queue.done === 0 ? "Start checking" : "Continue"}
               </Link>
             </>
           )}
@@ -121,7 +128,7 @@ export default async function Home() {
       {!grounder && (
         <div className="flex gap-2">
           <Link href="/questions" className={buttonSecondary}>
-            My questions
+            <ListChecks className={icon} aria-hidden="true" /> My questions
           </Link>
         </div>
       )}

@@ -1,4 +1,5 @@
 import "server-only";
+import type { Fragment } from "postgres";
 import { sql, type Tx } from "./db";
 import { QUESTION_TYPES, type QuestionType, type Verifiability } from "./engine";
 
@@ -47,35 +48,43 @@ export interface TagGroup {
 
 /** Categories with their subtypes, in display order. */
 export async function getTaxonomy({ activeOnly = false } = {}): Promise<Category[]> {
-  const [categories, subtypes] = await Promise.all([
-    sql<Omit<Category, "subtypes">[]>`
-      select id, code, name, description, sort, active, system from categories
-      where ${activeOnly ? sql`active` : sql`true`}
-      order by sort, code`,
-    sql<Subtype[]>`
-      select id, category_id, code, name, keywords, verifiability, question_type, regional, sort, active, system from subtypes
-      where ${activeOnly ? sql`active` : sql`true`}
-      order by sort, code`,
-  ]);
-  return categories.map((c) => ({ ...c, subtypes: subtypes.filter((s) => s.category_id === c.id) }));
+  return sql<Category[]>`${taxonomySql({ activeOnly })}`;
 }
 
+/** Categories with their subtypes nested, in one query. */
+export const taxonomySql = ({ activeOnly = false } = {}): Fragment => sql`
+    select c.id, c.code, c.name, c.description, c.sort, c.active, c.system,
+      coalesce((
+        select json_agg(json_build_object('id', s.id, 'category_id', s.category_id, 'code', s.code, 'name', s.name,
+                 'keywords', s.keywords, 'verifiability', s.verifiability, 'question_type', s.question_type,
+                 'regional', s.regional, 'sort', s.sort, 'active', s.active, 'system', s.system) order by s.sort, s.code)
+        from subtypes s where s.category_id = c.id and ${activeOnly ? sql`s.active` : sql`true`}), '[]') as subtypes
+    from categories c
+    where ${activeOnly ? sql`c.active` : sql`true`}
+    order by c.sort, c.code`;
+
 export async function getTagGroups({ activeOnly = false } = {}): Promise<TagGroup[]> {
-  const [groups, tags] = await Promise.all([
-    sql<Omit<TagGroup, "tags">[]>`
-      select id, name, required, sort, active from tag_groups
-      where ${activeOnly ? sql`active` : sql`true`} order by sort, name`,
-    sql<Tag[]>`
-      select id, group_id, name, sort, active from tags
-      where ${activeOnly ? sql`active` : sql`true`} order by sort, name`,
-  ]);
-  return groups.map((g) => ({ ...g, tags: tags.filter((t) => t.group_id === g.id) }));
+  return sql<TagGroup[]>`${tagGroupsSql({ activeOnly })}`;
 }
+
+/** Tag groups with their tags nested, in one query. */
+export const tagGroupsSql = ({ activeOnly = false } = {}): Fragment => sql`
+    select g.id, g.name, g.required, g.sort, g.active,
+      coalesce((
+        select json_agg(json_build_object('id', t.id, 'group_id', t.group_id, 'name', t.name, 'sort', t.sort, 'active', t.active)
+                 order by t.sort, t.name)
+        from tags t where t.group_id = g.id and ${activeOnly ? sql`t.active` : sql`true`}), '[]') as tags
+    from tag_groups g
+    where ${activeOnly ? sql`g.active` : sql`true`} order by g.sort, g.name`;
 
 /** How many questions and assignments use each subtype, so the editor can warn before changes. */
 export async function subtypeUsage(): Promise<Map<number, number>> {
-  const rows = await sql<{ subtype_id: number; n: number }[]>`
-    select subtype_id, count(*)::int as n from questions group by subtype_id`;
+  return subtypeUsageFrom(await sql<{ subtype_id: number; n: number }[]>`${subtypeUsageSql()}`);
+}
+
+export const subtypeUsageSql = (): Fragment => sql`select subtype_id, count(*)::int as n from questions group by subtype_id`;
+
+export function subtypeUsageFrom(rows: { subtype_id: number; n: number }[]): Map<number, number> {
   return new Map(rows.map((r) => [r.subtype_id, r.n]));
 }
 

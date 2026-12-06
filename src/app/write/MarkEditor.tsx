@@ -1,5 +1,6 @@
 "use client";
 
+import { Eraser, PenLine, Square, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import {
   MARK_COLOR_NAMES,
@@ -19,7 +20,7 @@ const PEN_STEP = 0.004;
 
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 const pill = (on: boolean) =>
-  `rounded-full border px-2.5 py-0.5 text-xs transition disabled:opacity-50 ${
+  `inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition disabled:opacity-50 ${
     on ? "border-accent bg-accent/5 text-accent" : "border-line hover:bg-background"
   }`;
 
@@ -110,7 +111,8 @@ export default function MarkEditor({
             className={pill(tool === t)}
             onClick={() => setTool(tool === t ? null : t)}
           >
-            {t === "box" ? "▭ Box" : "✎ Pen"}
+            {t === "box" ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <PenLine className="h-3.5 w-3.5" aria-hidden="true" />}
+            {t === "box" ? "Box" : "Pen"}
           </button>
         ))}
         <span className="mx-1 h-4 w-px bg-line" />
@@ -128,10 +130,10 @@ export default function MarkEditor({
         ))}
         <span className="mx-1 h-4 w-px bg-line" />
         <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange(marks.slice(0, -1))}>
-          Undo
+          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Undo
         </button>
         <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange([])}>
-          Clear
+          <Eraser className="h-3.5 w-3.5" aria-hidden="true" /> Clear
         </button>
       </div>
       <p className={hint}>
