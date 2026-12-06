@@ -1,14 +1,13 @@
 import Link from "next/link";
-import { requireAnnotator } from "@/server/auth";
-import { myQueue } from "@/server/checks";
-import { liveSprint } from "@/server/sprints";
+import { preload } from "react-dom";
+import { checkQueueData } from "@/server/pages";
+import { imageSrc } from "@/server/storage";
 import { Notice, PageHeader, Progress, VBadge } from "../ui/components";
 import { button, card } from "../ui/styles";
 
 export default async function CheckQueuePage({ searchParams }: PageProps<"/check">) {
-  const user = await requireAnnotator();
-  const { done: justFinished } = await searchParams;
-  const [sprint, queue] = await Promise.all([liveSprint(), myQueue(user.id)]);
+  // The whole page in one database round trip (see server/pages).
+  const [{ sprint, todo, done }, { done: justFinished }] = await Promise.all([checkQueueData(), searchParams]);
 
   if (sprint?.status !== "verifying") {
     return (
@@ -19,7 +18,8 @@ export default async function CheckQueuePage({ searchParams }: PageProps<"/check
     );
   }
 
-  const { todo, done } = queue;
+  // The first task's image, fetched while the list is read (see check/[id]/page.tsx).
+  if (todo[0]) preload(imageSrc(todo[0].image), { as: "image", fetchPriority: "low" });
   return (
     <>
       <PageHeader title="Check" sub={`${sprint.name} · ${done} done, ${todo.length} to go`} />

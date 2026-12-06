@@ -1,5 +1,7 @@
 import "server-only";
-import { sql, type Tx } from "./db";
+import type { Fragment } from "postgres";
+import { meSql, type Who } from "./auth";
+import { sql } from "./db";
 import {
   allowedJudgments,
   CANT_TELL,
@@ -12,6 +14,7 @@ import {
   type CheckFacts,
   type CheckRole,
   type Judgment,
+  type Outcome,
   type QuestionType,
   type Verifiability,
 } from "./engine";
@@ -50,16 +53,35 @@ export interface QueueItem {
   subtype_code: string;
   subtype_name: string;
   prompt: string;
+  image: StoredImage;
 }
 
 /** Everything this person still has to do in the live sprint, blind steps first. */
-export async function myQueue(userId: string): Promise<{ todo: QueueItem[]; done: number }> {
-  const rows = await sql<(CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string; subtype_code: string; subtype_name: string; prompt: string })[]>`
-    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, st.code as subtype_code, st.name as subtype_name
+/** One of a checker's checks in the live sprint, as queueSql returns it. */
+export type QueueRow = CheckFacts & {
+  id: string; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
+  subtype_code: string; subtype_name: string; prompt: string; image: StoredImage;
+};
+
+/**
+ * A JSON array of the checker's checks in the live (verifying) sprint, for use as a
+ * column in a page's own statement. `me` must be a CTE in that statement.
+ */
+export function queueSql(): Fragment {
+  return sql`coalesce((
+    select json_agg(json_build_object(
+        'id', c.id, 'role', c.role, 'blind_choice', c.blind_choice, 'judgment', c.judgment,
+        'verifiability', q.verifiability, 'question_type', q.question_type, 'correct_option', q.correct_option,
+        'prompt', q.prompt, 'subtype_code', st.code, 'subtype_name', st.name,
+        'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
+      order by c.created_at, st.sort, q.created_at)
     from checks c join questions q on q.id = c.question_id join sprints s on s.id = q.sprint_id
-    join subtypes st on st.id = q.subtype_id
-    where c.checker_id = ${userId} and s.status = 'verifying'
-    order by c.created_at, st.sort, q.created_at`;
+    join subtypes st on st.id = q.subtype_id join images i on i.id = q.image_id
+    where c.checker_id = (select id from me) and s.status = 'verifying'), '[]')`;
+}
+
+/** What's left to do and how much is done, blind steps after second steps. */
+export function queueFrom(rows: QueueRow[]): { todo: QueueItem[]; done: number } {
   const todo: QueueItem[] = [];
   let done = 0;
   for (const r of rows) {
@@ -74,11 +96,18 @@ export async function myQueue(userId: string): Promise<{ todo: QueueItem[]; done
       subtype_code: r.subtype_code,
       subtype_name: r.subtype_name,
       prompt: r.prompt,
+      image: r.image,
     });
   }
   // Finish second steps before starting new questions.
   todo.sort((a, b) => (a.step === b.step ? 0 : a.step === "judgment" ? -1 : 1));
   return { todo, done };
+}
+
+/** Everything this person still has to do in the live sprint, blind steps first. */
+export async function myQueue(who: Who): Promise<{ todo: QueueItem[]; done: number }> {
+  const [{ queue }] = await sql<{ queue: QueueRow[] }[]>`with me as (${meSql(who)}) select ${queueSql()} as queue`;
+  return queueFrom(queue);
 }
 
 export interface ChoiceView {
@@ -113,23 +142,57 @@ export type TaskView = {
   | { step: "done"; summary: string }
 );
 
-export async function getTask(userId: string, checkId: string): Promise<TaskView | null> {
-  const [row] = await sql<(CheckRow & {
-    verifiability: Verifiability; question_type: QuestionType; correct_option: string; prompt: string; options: Option[];
-    subtype_code: string; subtype_name: string; image_id: string; storage: "cloudinary" | "local";
-    storage_key: string; version: string | null; sprint_status: string; marks: Mark[];
-  })[]>`
+type TaskRow = CheckRow & {
+  verifiability: Verifiability; question_type: QuestionType; correct_option: string; prompt: string; options: Option[];
+  subtype_code: string; subtype_name: string; sprint_status: string; marks: Mark[];
+};
+type SecondAnswer = { blind_choice: string | null; blind_note: string | null };
+
+type TaskRowWithImage = TaskRow & {
+  image_id: string; storage: "cloudinary" | "local"; storage_key: string; version: string | null;
+  second_choice: string | null; second_note: string | null;
+};
+
+/**
+ * One check as a JSON object (null if it isn't this checker's), for a column in a
+ * page's own statement; `me` must be a CTE there. Includes the second checker's
+ * answer, which the third is shown.
+ */
+export function taskSql(checkId: string): Fragment {
+  return sql`(select row_to_json(t) from (
     select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, st.code as subtype_code,
-      st.name as subtype_name, i.id as image_id, i.storage, i.storage_key, i.version, s.status as sprint_status
+      st.name as subtype_name, i.id as image_id, i.storage, i.storage_key, i.version, s.status as sprint_status,
+      sc.blind_choice as second_choice, sc.blind_note as second_note
     from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
     join images i on i.id = q.image_id join sprints s on s.id = q.sprint_id
-    where c.id = ${checkId} and c.checker_id = ${userId}`;
+    left join checks sc on c.role = 'third' and sc.question_id = c.question_id and sc.role = 'second'
+    where c.id = ${checkId} and c.checker_id = (select id from me)) t)`;
+}
+
+/** A data-modifying CTE marking the check opened on its first visit during verification. */
+export function markOpenedSql(checkId: string): Fragment {
+  return sql`update checks set opened_at = now()
+    where id = ${checkId} and checker_id = (select id from me) and opened_at is null and exists (
+      select 1 from questions q join sprints s on s.id = q.sprint_id
+      where q.id = checks.question_id and s.status = 'verifying')
+    returning id`;
+}
+
+export function taskFrom(row: TaskRowWithImage | null): TaskView | null {
   if (!row) return null;
+  const image = { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version };
+  return { ...viewOf(row, { blind_choice: row.second_choice, blind_note: row.second_note }), image } as TaskView;
+}
 
-  if (!row.opened_at && row.sprint_status === "verifying") {
-    await sql`update checks set opened_at = now() where id = ${checkId} and opened_at is null`;
-  }
+export async function getTask(userId: string, checkId: string): Promise<TaskView | null> {
+  const [{ task }] = await sql<{ task: TaskRowWithImage | null }[]>`
+    with me as (${meSql(userId)}), opened as (${markOpenedSql(checkId)})
+    select ${taskSql(checkId)} as task`;
+  return taskFrom(task);
+}
 
+/** What the checker sees, from their check and its question. `second` is the second checker's answer, shown to the third. */
+function viewOf(row: TaskRow, second: SecondAnswer | undefined): CheckView {
   const byId = new Map(row.options.map((o) => [o.id, o]));
   const blindStep = row.blind_choice === null;
   const base = {
@@ -141,7 +204,6 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
     prompt: row.prompt,
     // A description question's only option is the setter's answer: never sent before the blind answer is in.
     options: isOpen(row) && blindStep ? [] : row.option_order.map((id) => byId.get(id)!).filter(Boolean),
-    image: { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version },
     marks: row.marks,
   };
 
@@ -151,9 +213,7 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   const mine = { choice: row.blind_choice, note: row.blind_note };
 
   if (needsJudgment(row, row) && row.judgment === null && row.sprint_status === "verifying") {
-    if (row.role === "third") {
-      const [second] = await sql<{ blind_choice: string; blind_note: string | null }[]>`
-        select blind_choice, blind_note from checks where question_id = ${row.question_id} and role = 'second'`;
+    if (row.role === "third" && second?.blind_choice) {
       return { ...base, step: "judgment", mine, setter: row.correct_option, second: { choice: second.blind_choice, note: second.blind_note } };
     }
     return { ...base, step: "judgment", mine, setter: row.correct_option };
@@ -163,6 +223,15 @@ export async function getTask(userId: string, checkId: string): Promise<TaskView
   }
 
   return { ...base, step: "done", summary: doneSummary(row) };
+}
+
+/** A task as the checker's browser gets it: everything but the image record, which the page turns into a URL. */
+export type CheckView = TaskView extends infer T ? (T extends unknown ? Omit<T, "image"> : never) : never;
+
+export function withoutImage(task: TaskView): CheckView {
+  const view: Partial<TaskView> = { ...task };
+  delete view.image;
+  return view as CheckView;
 }
 
 function doneSummary(row: CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string }): string {
@@ -182,37 +251,104 @@ function doneSummary(row: CheckRow & { verifiability: Verifiability; question_ty
   }
 }
 
-/** Re-decides a question from its checks, inside the caller's transaction. */
-async function settle(tx: Tx, questionId: string): Promise<void> {
-  const [q] = await tx<{ verifiability: Verifiability; question_type: QuestionType; correct_option: string; status: string }[]>`
-    select verifiability, question_type, correct_option, status from questions where id = ${questionId}`;
-  if (q.status !== "checking") return;
-  const checks = await tx<CheckFacts[]>`select role, blind_choice, judgment from checks where question_id = ${questionId}`;
-  const outcome = decide(q, checks);
-  if (outcome.state === "accepted") {
-    await tx`update questions set status = 'accepted', resolution = ${outcome.resolution}, updated_at = now() where id = ${questionId}`;
-  } else if (outcome.state === "flagged") {
-    await tx`update questions set status = 'flagged', resolution = ${outcome.reason}, updated_at = now() where id = ${questionId}`;
-  }
-}
+/** A check with its question and the question's other checks, as one save step needs them. */
+type Facts = TaskRow & {
+  /** The signed-in annotator, read in the same statement; null if the session has ended. */
+  me_id: string | null;
+  status: string;
+  checks_version: number;
+  others: (CheckFacts & { id: string; blind_note: string | null; blind_at: string | null })[];
+};
 
-async function lockCheck(tx: Tx, userId: string, checkId: string) {
-  // Lock the question row so two checkers answering at the same moment are
-  // processed one after the other (this is what decides who is "second").
-  const [row] = await tx<(CheckRow & { verifiability: Verifiability; question_type: QuestionType; correct_option: string; options: Option[]; status: string; sprint_status: string })[]>`
-    select c.*, q.verifiability, q.question_type, q.correct_option, q.options, q.status, s.status as sprint_status
-    from checks c join questions q on q.id = c.question_id join sprints s on s.id = q.sprint_id
-    where c.id = ${checkId} and c.checker_id = ${userId}
-    for update of q, c`;
+async function readFacts(who: Who, checkId: string): Promise<Facts | null> {
+  const [row] = await sql<Facts[]>`
+    with me as (${meSql(who)})
+    select (select id from me where role = 'annotator') as me_id, c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, q.status, q.checks_version,
+      st.code as subtype_code, st.name as subtype_name, s.status as sprint_status,
+      coalesce((select json_agg(json_build_object('id', o.id, 'role', o.role, 'blind_choice', o.blind_choice,
+                  'blind_note', o.blind_note, 'judgment', o.judgment, 'blind_at', o.blind_at))
+                from checks o where o.question_id = c.question_id and o.id <> c.id), '[]') as others
+    from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
+    join sprints s on s.id = q.sprint_id
+    where c.id = ${checkId}`;
   return row ?? null;
 }
 
-export async function submitBlind(userId: string, checkId: string, choice: string, noteInput: string): Promise<Result> {
-  const note = noteInput.trim();
-  return sql.begin(async (tx) => {
-    const row = await lockCheck(tx, userId, checkId);
+/**
+ * Writes one step and the question's new state in a single statement, but only if
+ * nothing about the question changed since `row` was read: same checks_version
+ * (bumped by a trigger whenever any of its checks changes), same status, sprint
+ * still verifying. The question row is locked while it checks, so two checkers
+ * saving at the same moment go one after the other. False if it didn't land.
+ */
+async function writeStep(row: Facts, userId: string, set: Fragment, guard: Fragment, outcome: Outcome): Promise<boolean> {
+  const status = outcome.state === "pending" ? null : outcome.state;
+  const resolution = outcome.state === "accepted" ? outcome.resolution : outcome.state === "flagged" ? outcome.reason : null;
+  const [result] = await sql<{ saved: number }[]>`
+    with lock as (
+      select q.id from questions q join sprints s on s.id = q.sprint_id
+      where q.id = ${row.question_id} and q.checks_version = ${row.checks_version} and q.status = ${row.status}
+        and s.status = 'verifying'
+      for update of q
+    ),
+    saved as (
+      update checks set ${set}
+      where id = ${row.id} and checker_id = ${userId} and ${guard} and exists (select 1 from lock)
+      returning id
+    ),
+    settled as (
+      update questions set status = ${status}, resolution = ${resolution}, updated_at = now()
+      where id = ${row.question_id} and ${status}::text is not null and exists (select 1 from saved)
+      returning id
+    )
+    select (select count(*) from saved)::int as saved`;
+  return result.saved > 0;
+}
+
+type Planned = { ok: true; set: Fragment; guard: Fragment; mine: Partial<CheckRow> };
+
+/**
+ * One check step in two round trips: one read (the session check included), then
+ * one guarded write. If someone else changed the question in between, read
+ * again and retry: as safe as the old locked transaction, without holding a lock
+ * across round trips. Answers with the task as it now stands.
+ */
+async function saveStep(
+  who: Who,
+  checkId: string,
+  plan: (row: Facts) => Result | Planned,
+): Promise<Result & { task?: CheckView }> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const row = await readFacts(who, checkId);
     if (!row) return fail("Task not found.");
+    if (!row.me_id) return fail("Your session has ended. Sign in again.");
+    if (row.checker_id !== row.me_id) return fail("Task not found.");
+    const me = { id: row.me_id };
     if (row.sprint_status !== "verifying") return fail(notVerifying(row.sprint_status));
+    const planned = plan(row);
+    if (!("set" in planned)) return planned;
+    const next: Facts = { ...row, ...planned.mine };
+    const outcome: Outcome = row.status === "checking" ? decide(row, [...row.others, next]) : { state: "pending" };
+    try {
+      if (await writeStep(row, me.id, planned.set, planned.guard, outcome)) {
+        return { ok: true, task: viewOf(next, row.others.find((o) => o.role === "second")) };
+      }
+    } catch (error) {
+      // Two writers locking the same rows in opposite order: Postgres cancels one. Just retry.
+      if ((error as { code?: string }).code !== "40P01") throw error;
+    }
+  }
+  return fail("Someone else was saving this question at the same moment. Try again.");
+}
+
+export function submitBlind(
+  who: Who,
+  checkId: string,
+  choice: string,
+  noteInput: string,
+): Promise<Result & { task?: CheckView }> {
+  const note = noteInput.trim();
+  return saveStep(who, checkId, (row) => {
     if (row.blind_choice !== null) return fail("You've already answered this one.");
 
     const open = isOpen(row);
@@ -225,31 +361,28 @@ export async function submitBlind(userId: string, checkId: string, choice: strin
     if (choice === CANT_TELL && !note) return fail("Say why it can't be told from the image.");
     if (note.length > MAX_NOTE) return fail("Keep it under 1,000 characters.");
 
-    let role = row.role;
-    if (row.verifiability === "I") {
-      const [{ n }] = await tx<{ n: number }[]>`
-        select count(*)::int as n from checks where question_id = ${row.question_id} and id <> ${checkId} and blind_at is not null`;
-      role = n === 0 ? "second" : "third";
-    }
-    await tx`update checks set blind_choice = ${choice}, blind_note = ${special ? note : null}, blind_at = now(),
-             role = ${role}, opened_at = coalesce(opened_at, now()) where id = ${checkId}`;
-    await settle(tx, row.question_id);
-    return { ok: true } as Result;
+    // On I questions whoever answers first plays "second".
+    const role = row.verifiability === "I" ? (row.others.some((o) => o.blind_at !== null) ? "third" : "second") : row.role;
+    const blindNote = special ? note : null;
+    return {
+      ok: true,
+      set: sql`blind_choice = ${choice}, blind_note = ${blindNote}, blind_at = now(), role = ${role},
+               opened_at = coalesce(opened_at, now())`,
+      guard: sql`blind_choice is null`,
+      mine: { blind_choice: choice, blind_note: blindNote, role, blind_at: new Date() },
+    };
   });
 }
 
-export async function submitJudgment(
-  userId: string,
+export function submitJudgment(
+  who: Who,
   checkId: string,
   judgment: string,
   reasonInput: string,
   oddOne: string | null,
-): Promise<Result> {
+): Promise<Result & { task?: CheckView }> {
   const reason = reasonInput.trim();
-  return sql.begin(async (tx) => {
-    const row = await lockCheck(tx, userId, checkId);
-    if (!row) return fail("Task not found.");
-    if (row.sprint_status !== "verifying") return fail(notVerifying(row.sprint_status));
+  return saveStep(who, checkId, (row) => {
     if (row.blind_choice === null) return fail("Answer the question first.");
     if (row.judgment !== null) return fail("You've already finished this one.");
     if (!needsJudgment(row, row) || !row.role) return fail("Nothing more is needed here.");
@@ -262,16 +395,18 @@ export async function submitJudgment(
     if (judgment === "not_all_agree" && !["setter", "second", "mine"].includes(oddOne ?? "")) {
       return fail("Say which answer is the odd one out.");
     }
-
-    await tx`update checks set judgment = ${judgment}, judgment_reason = ${reason || null},
-             odd_one = ${judgment === "not_all_agree" ? oddOne : null}, judged_at = now() where id = ${checkId}`;
-    await settle(tx, row.question_id);
-    return { ok: true } as Result;
+    const odd = judgment === "not_all_agree" ? oddOne : null;
+    return {
+      ok: true,
+      set: sql`judgment = ${judgment}, judgment_reason = ${reason || null}, odd_one = ${odd}, judged_at = now()`,
+      guard: sql`judgment is null and blind_choice is not null`,
+      mine: { judgment: judgment as Judgment, judgment_reason: reason || null, odd_one: odd },
+    };
   });
 }
 
 /** The next unfinished task after this one, if any. */
-export async function nextTaskId(userId: string): Promise<string | null> {
-  const { todo } = await myQueue(userId);
+export async function nextTaskId(who: Who): Promise<string | null> {
+  const { todo } = await myQueue(who);
   return todo[0]?.check_id ?? null;
 }

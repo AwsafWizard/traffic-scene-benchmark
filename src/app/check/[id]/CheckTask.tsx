@@ -1,12 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { goToNextTaskAction, submitBlindAction, submitJudgmentAction } from "../../actions/annotator";
-import type { TaskView } from "@/server/checks";
+import type { CheckView } from "@/server/checks";
+import { Spinner, VBadge } from "../../ui/components";
+import SubmitButton from "../../ui/SubmitButton";
 import { button, buttonSecondary, card, input, label } from "../../ui/styles";
 
-type View = TaskView extends infer T ? (T extends unknown ? Omit<T, "image" | "marks"> : never) : never;
+type View = CheckView;
 
 function describe(task: View, choice: string, note: string | null): string {
   if (choice === "typed") return note ?? "";
@@ -69,8 +70,10 @@ function judgmentPrompt(role: View["role"], open: boolean): string {
   return "Do all three answers agree? Judge whether they're reasonable, not just whether the options match.";
 }
 
-export default function CheckTask({ task }: { task: View }) {
-  const router = useRouter();
+export default function CheckTask({ task: initial, done, todo }: { task: View; done: number; todo: number }) {
+  // Each save answers with the task as it now stands, so the next step shows without reloading the page.
+  const [task, setTask] = useState(initial);
+  const finishedHere = task.step === "done" && initial.step !== "done";
   const [choice, setChoice] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [judgment, setJudgment] = useState<string | null>(null);
@@ -79,24 +82,48 @@ export default function CheckTask({ task }: { task: View }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
+  /** Saves one step. The action re-renders this page in its response, so the next step arrives with it. */
+  async function run(action: () => Promise<{ ok: boolean; error?: string; task?: View }>) {
+    if (busy) return;
     setBusy(true);
     setError(null);
-    const result = await action();
-    setBusy(false);
-    if (!result.ok) return setError(result.error ?? "Couldn't save.");
-    setChoice(null);
-    setNote("");
-    setJudgment(null);
-    setReason("");
-    setOddOne(null);
-    router.refresh();
+    try {
+      const result = await action();
+      if (!result.ok) return setError(result.error ?? "Couldn't save.");
+      if (result.task) setTask(result.task);
+      setChoice(null);
+      setNote("");
+      setJudgment(null);
+      setReason("");
+      setOddOne(null);
+    } catch {
+      // Network drop or server crash: the answer typed so far stays on screen to resend.
+      setError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
+  const saving = (
+    <>
+      <Spinner /> <span className="ml-2">Saving…</span>
+    </>
+  );
+
   const question = (
-    <div className={`${card} p-5`}>
-      <p className="text-base leading-relaxed">{task.prompt}</p>
-    </div>
+    <>
+      <div className="flex items-center justify-between gap-3 text-xs text-muted">
+        <span className="flex items-center gap-2">
+          <VBadge v={task.verifiability} long /> {task.subtype}
+        </span>
+        <span className="shrink-0 tabular-nums">
+          {done + (finishedHere ? 1 : 0)} done · {todo - (finishedHere ? 1 : 0)} to go
+        </span>
+      </div>
+      <div className={`${card} p-5`}>
+        <p className="text-base leading-relaxed">{task.prompt}</p>
+      </div>
+    </>
   );
   const errorBox = error && (
     <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>
@@ -112,7 +139,7 @@ export default function CheckTask({ task }: { task: View }) {
         </p>
         <div>
           <label className={label} htmlFor="note">{cantTell ? "Why can't it be told?" : "Your answer"}</label>
-          <textarea id="note" rows={3} className={input} value={note} onChange={(e) => setNote(e.target.value)} />
+          <textarea id="note" rows={3} autoFocus className={input} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
         <label
           className={`flex cursor-pointer items-center gap-2 rounded-lg border border-dashed p-2.5 text-sm transition ${
@@ -129,7 +156,7 @@ export default function CheckTask({ task }: { task: View }) {
           disabled={busy || !note.trim()}
           onClick={() => run(() => submitBlindAction(task.check_id, cantTell ? "cant_tell" : "typed", note))}
         >
-          {busy ? "Saving…" : "Submit answer"}
+          {busy ? saving : "Submit answer"}
         </button>
       </div>
     );
@@ -187,7 +214,7 @@ export default function CheckTask({ task }: { task: View }) {
           disabled={busy || !choice || (special && !note.trim())}
           onClick={() => run(() => submitBlindAction(task.check_id, choice!, note))}
         >
-          {busy ? "Saving…" : "Submit answer"}
+          {busy ? saving : "Submit answer"}
         </button>
       </div>
     );
@@ -260,7 +287,7 @@ export default function CheckTask({ task }: { task: View }) {
           disabled={busy || !judgment || (needsReason && !reason.trim()) || (judgment === "not_all_agree" && !oddOne)}
           onClick={() => run(() => submitJudgmentAction(task.check_id, judgment!, reason, oddOne))}
         >
-          {busy ? "Saving…" : "Submit"}
+          {busy ? saving : "Submit"}
         </button>
       </div>
     );
@@ -273,9 +300,10 @@ export default function CheckTask({ task }: { task: View }) {
         {task.summary}
       </p>
       <form action={goToNextTaskAction}>
-        <button type="submit" className={button}>
+        {/* Focused as soon as the step is done, so Enter moves straight on. */}
+        <SubmitButton pending="Opening the next question…" autoFocus>
           Next question
-        </button>
+        </SubmitButton>
       </form>
     </div>
   );

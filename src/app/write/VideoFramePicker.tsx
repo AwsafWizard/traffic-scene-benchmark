@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { videoLinkAction } from "../actions/annotator";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { Spinner } from "../ui/components";
 import { button, buttonSecondary, card, hint, select } from "../ui/styles";
+import { api } from "./api";
+import { encodeCanvas, extensionOf, fitted } from "./encode";
 
 /**
  * Plays a video from the admin's library on the write page so the setter can
@@ -51,6 +53,41 @@ const store = {
   },
 };
 
+type Link = { url: string; expiresAt: number };
+
+// Links fetched this visit, by video id. Module-level, so coming back to the write
+// page or switching back to a video opens it at once while its link is still good.
+const linkCache = new Map<number, Link>();
+
+/** A playable link for one video: from the cache unless it's within 5 minutes of expiring, or `fresh` is asked. */
+async function getLink(id: number, fresh = false): Promise<Link | { error: string }> {
+  const hit = linkCache.get(id);
+  if (!fresh && hit && hit.expiresAt - Date.now() > 5 * 60_000) return hit;
+  const result = await api<Link | { error: string }>(`/api/write/videos/${id}/link`);
+  if (!("error" in result)) linkCache.set(id, result);
+  return result;
+}
+
+/**
+ * The playback clock. Its own component, listening to the video directly, so the
+ * ticks four times a second re-render only this and not the whole picker.
+ */
+function Clock({ videoRef }: { videoRef: RefObject<HTMLVideoElement | null> }) {
+  const [time, setTime] = useState(0);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const update = () => setTime(v.currentTime);
+    v.addEventListener("timeupdate", update);
+    v.addEventListener("seeked", update);
+    return () => {
+      v.removeEventListener("timeupdate", update);
+      v.removeEventListener("seeked", update);
+    };
+  }, [videoRef]);
+  return <span className="ml-auto font-mono text-xs tabular-nums text-muted">{clock(time)}</span>;
+}
+
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = (seconds % 60).toFixed(1).padStart(4, "0");
@@ -60,14 +97,15 @@ function clock(seconds: number): string {
 export default function VideoFramePicker({
   enabled,
   videos,
-  busy,
   onCapture,
 }: {
   /** False when the server has no Hugging Face token. */
   enabled: boolean;
   videos: LibraryVideo[];
-  busy: boolean;
-  /** Uploads the frame; resolves true once it's saved. */
+  /**
+   * Takes the frame (it shows up in the image panel at once) and uploads it in
+   * the background; resolves true once it's saved. Capturing never waits on it.
+   */
   onCapture: (frame: VideoFrame) => Promise<boolean>;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -77,12 +115,28 @@ export default function VideoFramePicker({
     const last = Number(store.get(VIDEO_KEY));
     return videos.some((v) => v.id === last) ? last : null;
   });
-  const [link, setLink] = useState<{ url: string; expiresAt: number } | null>(null);
+  const [link, setLink] = useState<Link | null>(null);
   const [loading, setLoading] = useState(() => videoId !== null);
   const [frames, setFrames] = useState(() => new Map(videos.map((v) => [v.id, v.frames])));
   const [error, setError] = useState<string | null>(null);
-  const [time, setTime] = useState(0);
+  // What the player is waiting on, for the overlay: the first frames, more data, or a seek.
+  const [playerWait, setPlayerWait] = useState<"loading" | "buffering" | "seeking" | null>(null);
+  // Set when the first frames take over 10 s: the file itself is the problem, so say so.
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    if (playerWait !== "loading") return;
+    const timer = setTimeout(() => setSlowStart(true), 10_000);
+    return () => {
+      clearTimeout(timer);
+      setSlowStart(false);
+    };
+  }, [playerWait, link]);
+  // The video whose link we want now, so a slow answer for an earlier choice is ignored.
+  const wanted = useRef(videoId);
   const [rate, setRate] = useState(1);
+  // Only the few hundred ms of encoding block the button; the upload doesn't.
+  const [capturing, setCapturing] = useState(false);
+  const [lastCapture, setLastCapture] = useState<{ time: number; state: "uploading" | "saved" | "failed" } | null>(null);
   // Where to pick up after a link is swapped for a fresh one, and whether this link was already retried.
   const resumeAt = useRef<number | null>(null);
   const retried = useRef(false);
@@ -97,28 +151,44 @@ export default function VideoFramePicker({
     return n ? `${v.name} — ${n} frame${n === 1 ? "" : "s"} by you` : v.name;
   };
 
-  /** Asks our server for a playable link. Only sets state once the answer arrives. */
-  function fetchLink(id: number) {
-    videoLinkAction(id).then((result) => {
-      setLoading(false);
-      if ("error" in result) {
-        setLink(null);
-        setError(result.error);
-        return;
-      }
-      retried.current = false;
-      setLink(result);
-    });
+  /** Gets a playable link. Sets state only if the setter still wants this video when it arrives. */
+  function fetchLink(id: number, fresh = false) {
+    getLink(id, fresh).then(
+      (result) => {
+        if (wanted.current !== id) return;
+        setLoading(false);
+        if ("error" in result) {
+          setLink(null);
+          setError(result.error);
+          return;
+        }
+        setLink(result);
+      },
+      (e: Error) => {
+        if (wanted.current !== id) return;
+        setLoading(false);
+        setError(e.message);
+      },
+    );
   }
 
   function choose(id: number) {
+    wanted.current = id;
     setVideoId(id);
     setLink(null);
     setError(null);
-    setTime(0);
-    setLoading(true);
+    setPlayerWait(null);
     resumeAt.current = null;
+    retried.current = false;
     store.set(VIDEO_KEY, String(id));
+    // A cached link plays at once, with no "Opening" flash.
+    const hit = linkCache.get(id);
+    if (hit && hit.expiresAt - Date.now() > 5 * 60_000) {
+      setLoading(false);
+      setLink(hit);
+      return;
+    }
+    setLoading(true);
     fetchLink(id);
   }
 
@@ -145,38 +215,44 @@ export default function VideoFramePicker({
     if (!retried.current) {
       retried.current = true;
       resumeAt.current = videoRef.current?.currentTime || null;
-      videoLinkAction(video.id).then((result) => {
-        if ("error" in result) return setError(result.error);
-        setLink(result);
-      });
+      setPlayerWait("loading");
+      fetchLink(video.id, true);
       return;
     }
+    setPlayerWait(null);
     setError("This video won't play here. Its format may not be supported: MP4 with H.264 plays everywhere. Tell the admin.");
   }
 
   async function capture() {
     const v = videoRef.current;
-    if (!v || !video || !v.videoWidth) return;
+    if (!v || !video || !v.videoWidth || capturing) return;
     setError(null);
     v.pause();
-    const canvas = document.createElement("canvas");
-    canvas.width = v.videoWidth;
-    canvas.height = v.videoHeight;
-    canvas.getContext("2d")!.drawImage(v, 0, 0);
-    let blob: Blob | null;
+    setCapturing(true);
+    let blob: Blob | null = null;
     try {
-      // PNG keeps the frame lossless; the uploader re-encodes it to WebP once.
-      blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      const canvas = document.createElement("canvas");
+      Object.assign(canvas, fitted(v.videoWidth, v.videoHeight));
+      canvas.getContext("2d")!.drawImage(v, 0, 0, canvas.width, canvas.height);
+      // Encoded once, straight to WebP, scaled to MAX_SIDE; the uploader sends it as is.
+      blob = await encodeCanvas(canvas);
     } catch {
-      blob = null;
+      blob = null; // a canvas tainted by a video without CORS headers throws here
+    } finally {
+      setCapturing(false);
     }
     if (!blob) return setError("The browser wouldn't let the page read this video's pixels.");
     const t = Math.round(v.currentTime * 1000) / 1000;
-    const saved = await onCapture({
-      file: new File([blob], `${video.name.replace(/\.[^.]+$/, "")}-${t}s.png`, { type: "image/png" }),
+    const { id } = video;
+    setLastCapture({ time: t, state: "uploading" });
+    // Deliberately not awaited: the setter carries on while the frame uploads.
+    onCapture({
+      file: new File([blob], `${video.name.replace(/\.[^.]+$/, "")}-${t}s.${extensionOf(blob)}`, { type: blob.type }),
       source: { repo: video.repo, video: video.path, time: t },
+    }).then((saved) => {
+      setLastCapture((c) => (c?.time === t ? { time: t, state: saved ? "saved" : "failed" } : c));
+      if (saved) setFrames((m) => new Map(m).set(id, (m.get(id) ?? 0) + 1));
     });
-    if (saved) setFrames((m) => new Map(m).set(video.id, (m.get(video.id) ?? 0) + 1));
   }
 
   // , and . step a frame, the way video editors do, unless the setter is typing.
@@ -237,33 +313,67 @@ export default function VideoFramePicker({
             </select>
 
             {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
-            {loading && <p className={hint}>Opening the video…</p>}
+            {loading && (
+              <div className="flex aspect-video max-h-[70vh] w-full items-center justify-center gap-2 rounded-lg bg-black/90 text-sm text-white/80">
+                <Spinner /> Opening the video…
+              </div>
+            )}
 
             {video && src && (
               <div className="space-y-2">
-                <video
-                  key={video.id}
-                  ref={videoRef}
-                  src={src}
-                  crossOrigin="anonymous"
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="aspect-video max-h-[70vh] w-full rounded-lg bg-black"
-                  onLoadedMetadata={(e) => {
-                    setError(null);
-                    const saved = resumeAt.current ?? Number(store.get(timeKey(video.id)));
-                    resumeAt.current = null;
-                    if (saved > 0 && saved < e.currentTarget.duration) e.currentTarget.currentTime = saved;
-                    e.currentTarget.playbackRate = rate;
-                  }}
-                  onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-                  onPause={(e) => store.set(timeKey(video.id), String(e.currentTarget.currentTime))}
-                  onPlaying={() => {
-                    retried.current = false;
-                  }}
-                  onError={onVideoError}
-                />
+                <div className="relative">
+                  <video
+                    key={video.id}
+                    ref={videoRef}
+                    src={src}
+                    crossOrigin="anonymous"
+                    controls
+                    playsInline
+                    // Buffer ahead as soon as it opens, so play and frame steps don't wait on the network.
+                    preload="auto"
+                    className="aspect-video max-h-[70vh] w-full rounded-lg bg-black"
+                    onLoadStart={() => setPlayerWait("loading")}
+                    onLoadedData={() => setPlayerWait(null)}
+                    onWaiting={() => setPlayerWait("buffering")}
+                    onSeeking={() => setPlayerWait("seeking")}
+                    onSeeked={() => setPlayerWait(null)}
+                    onCanPlay={() => setPlayerWait(null)}
+                    onLoadedMetadata={(e) => {
+                      setError(null);
+                      const saved = resumeAt.current ?? Number(store.get(timeKey(video.id)));
+                      resumeAt.current = null;
+                      if (saved > 0 && saved < e.currentTarget.duration) e.currentTarget.currentTime = saved;
+                      e.currentTarget.playbackRate = rate;
+                    }}
+                    onPause={(e) => store.set(timeKey(video.id), String(e.currentTarget.currentTime))}
+                    onPlaying={() => {
+                      retried.current = false;
+                      setPlayerWait(null);
+                    }}
+                    onError={onVideoError}
+                  />
+                  {slowStart && (
+                  <p className="pointer-events-none absolute inset-x-3 bottom-14 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
+                    This file is slow to start: it isn&apos;t prepared for streaming (it may be H.265, very large, or
+                    have its index at the end). Try another video, and tell the admin which one.
+                  </p>
+                )}
+                {/* Never blocks the controls; says why the picture isn't moving yet. */}
+                  {playerWait === "seeking" ? (
+                    <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs text-white">
+                      <Spinner className="h-3 w-3" /> Seeking…
+                    </span>
+                  ) : playerWait ? (
+                    <span
+                      role="status"
+                      className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-sm text-white"
+                    >
+                      <span className="inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5">
+                        <Spinner /> {playerWait === "loading" ? "Loading video…" : "Buffering…"}
+                      </span>
+                    </span>
+                  ) : null}
+                </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button type="button" className={buttonSecondary} onClick={() => seek(-5)} title="Back 5 seconds">−5s</button>
                   <button type="button" className={buttonSecondary} onClick={() => seek(-FRAME)} title="Back one frame ( , )">◀ 1f</button>
@@ -282,14 +392,36 @@ export default function VideoFramePicker({
                       <option key={r} value={r}>{r}×</option>
                     ))}
                   </select>
-                  <span className="ml-auto font-mono text-xs text-muted">{clock(time)}</span>
+                  <Clock key={video.id} videoRef={videoRef} />
                 </div>
-                <button type="button" className={`${button} w-full`} disabled={busy} onClick={capture}>
-                  {busy ? "Uploading…" : "Capture this frame"}
+                <button type="button" className={`${button} w-full gap-2`} disabled={capturing || playerWait === "seeking" || playerWait === "loading"} onClick={capture}>
+                  {capturing ? (
+                    <>
+                      <Spinner /> Capturing…
+                    </>
+                  ) : (
+                    "Capture this frame"
+                  )}
                 </button>
+                {lastCapture && (
+                  <p
+                    role="status"
+                    className={`flex items-center gap-1.5 text-xs ${
+                      lastCapture.state === "failed" ? "text-red-600 dark:text-red-400" : "text-muted"
+                    }`}
+                  >
+                    {lastCapture.state === "uploading" && <Spinner className="h-3 w-3" />}
+                    Frame at {clock(lastCapture.time)}{" "}
+                    {lastCapture.state === "uploading"
+                      ? "captured and selected. Uploading in the background; you can keep writing."
+                      : lastCapture.state === "saved"
+                        ? "saved ✓"
+                        : "didn't upload. Retry it from the image panel."}
+                  </p>
+                )}
                 <p className={hint}>
-                  Pause on the moment you want, fine-tune with , and . (one frame each), then capture. The frame is saved at
-                  the video&apos;s full resolution and selected below.
+                  Pause on the moment you want, fine-tune with , and . (one frame each), then capture. The frame is selected
+                  below at once and uploads while you write.
                 </p>
               </div>
             )}

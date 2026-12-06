@@ -109,3 +109,28 @@ export function Progress({ value, max }: { value: number; max: number }) {
 export function pct(n: number, d: number): string {
   return d === 0 ? "—" : `${Math.round((n / d) * 100)}%`;
 }
+
+/** A grey placeholder block for loading states. Size it with className. */
+export function Skeleton({ className = "" }: { className?: string }) {
+  return <div aria-hidden="true" className={`animate-pulse rounded-md bg-line/70 ${className}`} />;
+}
+
+/** Wraps a loading state so screen readers announce it once. */
+export function Loading({ label = "Loading", children }: { label?: string; children: ReactNode }) {
+  return (
+    <div role="status" aria-live="polite" aria-busy="true">
+      <span className="sr-only">{label}…</span>
+      {children}
+    </div>
+  );
+}
+
+/** A spinner sized to sit inside a button or next to text. */
+export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`animate-spin ${className}`} fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}

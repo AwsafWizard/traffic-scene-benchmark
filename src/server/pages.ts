@@ -1,0 +1,217 @@
+import "server-only";
+import type { Fragment } from "postgres";
+import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
+import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
+import { sql } from "./db";
+import type { QuestionType, Verifiability } from "./engine";
+import type { Mark } from "./marks";
+import type { Option } from "./questions";
+import type { StoredImage } from "./storage";
+import { splitPath } from "./videos";
+
+/**
+ * The data behind each annotator page, one SQL statement per page: the session
+ * check and every read come back together as JSON columns, so opening a tab costs
+ * one database round trip. The pieces below are columns or CTEs in those
+ * statements, and expect a `me` CTE (the signed-in user) and, where noted, `live`.
+ */
+
+/** The live sprint (at most one is in writing or verifying). */
+const liveSql = (): Fragment =>
+  sql`select id, name, status, writing_deadline, checking_deadline from sprints where status in ('writing', 'verifying')`;
+
+/** Whether the signed-in user only checks (grounds) in the live sprint. Needs `live`. */
+const grounderSql = (): Fragment =>
+  sql`exists (select 1 from sprint_grounders g where g.sprint_id = (select id from live) and g.user_id = (select id from me))`;
+
+export interface TopicView {
+  id: number;
+  category_code: string;
+  category_name: string;
+  subtype_id: number | null;
+  subtype_code: string | null;
+  subtype_name: string | null;
+  target: number;
+  written: number;
+  subtypes: { id: number; code: string; name: string; verifiability: Verifiability; question_type: QuestionType }[];
+}
+
+/** The signed-in setter's topics in the live sprint, each with the subtypes it allows. Needs `live`. */
+const topicsSql = (): Fragment => sql`coalesce((
+  select json_agg(t order by t.category_sort, t.category_code, t.subtype_sort nulls first) from (
+    select a.id, c.code as category_code, c.name as category_name, c.sort as category_sort,
+      a.subtype_id, st.code as subtype_code, st.name as subtype_name, st.sort as subtype_sort, a.target,
+      (select count(*) from questions q where q.assignment_id = a.id and q.status <> 'dropped')::int as written,
+      coalesce((
+        select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
+                 'verifiability', s2.verifiability, 'question_type', s2.question_type) order by s2.sort, s2.code)
+        from subtypes s2
+        where s2.active and s2.category_id = a.category_id and (a.subtype_id is null or s2.id = a.subtype_id)), '[]') as subtypes
+    from assignments a join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
+    where a.sprint_id = (select id from live) and a.annotator_id = (select id from me)) t), '[]')`;
+
+export interface ImageRow extends StoredImage {
+  source_video: string | null;
+  source_time: number | null;
+  tag_ids: number[];
+}
+
+/** The signed-in user's images, newest first, with their tag ids. */
+const imagesSql = (): Fragment => sql`coalesce((
+  select json_agg(json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version,
+           'source_video', i.source_video, 'source_time', i.source_time,
+           'tag_ids', array(select it.tag_id from image_tags it where it.image_id = i.id)) order by i.created_at desc)
+  from images i where i.uploader_id = (select id from me)), '[]')`;
+
+/** The active video library, with how many frames the signed-in user took from each. */
+const videosSql = (): Fragment => sql`coalesce((
+  select json_agg(json_build_object('id', v.id, 'repo', v.repo, 'path', v.path,
+           'frames', (select count(*) from images i
+                      where i.uploader_id = (select id from me) and i.source_repo = v.repo and i.source_video = v.path))
+         order by v.repo, v.path)
+  from videos v where v.active), '[]')`;
+
+/** Active tag groups with their active tags. */
+const tagGroupsSql = (): Fragment => sql`coalesce((
+  select json_agg(json_build_object('id', g.id, 'name', g.name, 'required', g.required,
+           'tags', coalesce((select json_agg(json_build_object('id', t.id, 'name', t.name) order by t.sort, t.name)
+                             from tags t where t.group_id = g.id and t.active), '[]')) order by g.sort, g.name)
+  from tag_groups g where g.active), '[]')`;
+
+type VideoRow = { id: number; repo: string; path: string; frames: number };
+type TagGroupRow = { id: number; name: string; required: boolean; tags: { id: number; name: string }[] };
+const withNames = (videos: VideoRow[]) => videos.map((v) => ({ ...v, ...splitPath(v.path) }));
+
+type LiveSprint = {
+  id: number;
+  name: string;
+  status: "writing" | "verifying";
+  /** ISO timestamps: they arrive inside JSON. */
+  writing_deadline: string | null;
+  checking_deadline: string | null;
+};
+
+// Pages ---------------------------------------------------------------------------------
+
+export async function homeData() {
+  const [row] = await sql<{
+    me: SessionUser | null; sprint: LiveSprint | null; topics: TopicView[]; grounder: boolean; returned: number;
+    dropped: { id: string; code: string; prompt: string; admin_note: string | null }[]; queue: QueueRow[]; paused: boolean;
+  }[]>`
+    with me as (${meSql(await meQuery())}), live as (${liveSql()})
+    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint,
+      ${topicsSql()} as topics, ${grounderSql()} as grounder,
+      (select count(*) from questions where author_id = (select id from me) and status = 'returned')::int as returned,
+      coalesce((select json_agg(json_build_object('id', id, 'code', code, 'prompt', prompt, 'admin_note', admin_note)
+                order by updated_at desc)
+                from questions where author_id = (select id from me) and status = 'dropped'), '[]') as dropped,
+      ${queueSql()} as queue,
+      exists (
+        select 1 from sprints s where s.status = 'paused' and (
+          exists (select 1 from assignments a where a.sprint_id = s.id and a.annotator_id = (select id from me))
+          or exists (select 1 from sprint_grounders g where g.sprint_id = s.id and g.user_id = (select id from me))
+          or exists (select 1 from checks c join questions q on q.id = c.question_id
+                     where q.sprint_id = s.id and c.checker_id = (select id from me)))) as paused`;
+  const user = annotatorOr(row.me);
+  return { ...row, user, queue: row.sprint?.status === "verifying" ? queueFrom(row.queue) : null };
+}
+
+export async function writeData() {
+  const [row] = await sql<{
+    me: SessionUser | null; sprint: LiveSprint | null; topics: TopicView[]; grounder: boolean;
+    images: ImageRow[]; videos: VideoRow[]; tagGroups: TagGroupRow[];
+  }[]>`
+    with me as (${meSql(await meQuery())}), live as (${liveSql()})
+    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint,
+      ${topicsSql()} as topics, ${grounderSql()} as grounder,
+      ${imagesSql()} as images, ${videosSql()} as videos, ${tagGroupsSql()} as "tagGroups"`;
+  return { ...row, user: annotatorOr(row.me), videos: withNames(row.videos) };
+}
+
+export interface MyQuestionRow {
+  id: string;
+  code: string;
+  prompt: string;
+  status: string;
+  admin_note: string | null;
+  subtype_name: string;
+  verifiability: Verifiability;
+  sprint_name: string;
+  sprint_status: string;
+  image: StoredImage;
+}
+
+export async function myQuestionsData() {
+  const [row] = await sql<{ me: SessionUser | null; questions: MyQuestionRow[] }[]>`
+    with me as (${meSql(await meQuery())})
+    select (select row_to_json(me) from me) as me, coalesce((
+      select json_agg(json_build_object('id', q.id, 'code', q.code, 'prompt', q.prompt, 'status', q.status,
+               'admin_note', q.admin_note, 'subtype_name', st.name, 'verifiability', q.verifiability,
+               'sprint_name', s.name, 'sprint_status', s.status,
+               'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
+             order by q.created_at desc)
+      from questions q join subtypes st on st.id = q.subtype_id join sprints s on s.id = q.sprint_id
+      join images i on i.id = q.image_id
+      where q.author_id = (select id from me)), '[]') as questions`;
+  return { user: annotatorOr(row.me), questions: row.questions };
+}
+
+export async function checkQueueData() {
+  const [row] = await sql<{ me: SessionUser | null; sprint: LiveSprint | null; queue: QueueRow[] }[]>`
+    with me as (${meSql(await meQuery())}), live as (${liveSql()})
+    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint, ${queueSql()} as queue`;
+  annotatorOr(row.me);
+  return { sprint: row.sprint, ...queueFrom(row.queue) };
+}
+
+export async function checkTaskData(checkId: string): Promise<{ task: TaskView | null } & ReturnType<typeof queueFrom>> {
+  const [row] = await sql<{ me: SessionUser | null; task: Parameters<typeof taskFrom>[0]; queue: QueueRow[] }[]>`
+    with me as (${meSql(await meQuery())}), opened as (${markOpenedSql(checkId)})
+    select (select row_to_json(me) from me) as me, ${taskSql(checkId)} as task, ${queueSql()} as queue`;
+  annotatorOr(row.me);
+  return { task: taskFrom(row.task), ...queueFrom(row.queue) };
+}
+
+export interface EditQuestion {
+  id: string;
+  code: string;
+  author_id: string;
+  assignment_id: number;
+  subtype_id: number;
+  status: string;
+  resolution: string | null;
+  admin_note: string | null;
+  prompt: string;
+  question_type: QuestionType;
+  options: Option[];
+  correct_option: string;
+  marks: Mark[];
+  image_id: string;
+  sprint_status: string;
+  label: string;
+  subtypes: TopicView["subtypes"];
+}
+
+export async function editQuestionData(questionId: string) {
+  const [row] = await sql<{
+    me: SessionUser | null; question: EditQuestion | null; images: ImageRow[]; videos: VideoRow[]; tagGroups: TagGroupRow[];
+  }[]>`
+    with me as (${meSql(await meQuery())})
+    select (select row_to_json(me) from me) as me,
+      (select row_to_json(t) from (
+        select q.id, q.code, q.author_id, q.assignment_id, q.subtype_id, q.status, q.resolution, q.admin_note,
+          q.prompt, q.question_type, q.options, q.correct_option, q.marks, q.image_id, s.status as sprint_status,
+          coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label,
+          coalesce((
+            select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
+                     'verifiability', s2.verifiability, 'question_type', s2.question_type) order by s2.sort, s2.code)
+            from subtypes s2
+            where s2.category_id = a.category_id
+              and (case when a.subtype_id is not null then s2.id = a.subtype_id else (s2.active or s2.id = q.subtype_id) end)
+          ), '[]') as subtypes
+        from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
+        join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
+        where q.id = ${questionId} and q.author_id = (select id from me)) t) as question,
+      ${imagesSql()} as images, ${videosSql()} as videos, ${tagGroupsSql()} as "tagGroups"`;
+  return { ...row, user: annotatorOr(row.me), videos: withNames(row.videos) };
+}

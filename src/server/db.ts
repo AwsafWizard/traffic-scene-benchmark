@@ -49,7 +49,10 @@ function connect(): postgres.Sql {
   if (!url) throw new Error("DATABASE_URL is not set");
   const pool = postgres(url, {
     prepare: false,
-    max: onVercel ? 3 : 5,
+    // Per server instance. Supabase's transaction pooler takes 200 client connections
+    // on the smallest plan and multiplexes them onto its own pool, so 10 per instance
+    // leaves room for many instances; each statement holds one only for milliseconds.
+    max: 10,
     idle_timeout: IDLE_SECONDS,
     // Fail in seconds rather than leave a page hanging when the pooler doesn't answer.
     connect_timeout: 10,

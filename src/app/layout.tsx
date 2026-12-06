@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { getSessionUser } from "@/server/auth";
-import { groundingInLiveSprint } from "@/server/sprints";
+import { navUser } from "@/server/auth";
 import NavBar from "./ui/NavBar";
 import "./globals.css";
 
@@ -34,14 +33,9 @@ const ADMIN_NAV = [
 ];
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
-  const user = await getSessionUser();
-  const nav = !user
-    ? []
-    : user.role === "admin"
-      ? ADMIN_NAV
-      : (await groundingInLiveSprint(user.id))
-        ? GROUNDER_NAV
-        : ANNOTATOR_NAV;
+  // Who's signed in and whether they only check, in one statement.
+  const user = await navUser();
+  const nav = !user ? [] : user.role === "admin" ? ADMIN_NAV : user.grounder ? GROUNDER_NAV : ANNOTATOR_NAV;
 
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>

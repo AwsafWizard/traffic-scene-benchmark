@@ -1,47 +1,31 @@
 import { notFound } from "next/navigation";
-import { requireAnnotator } from "@/server/auth";
-import { sql } from "@/server/db";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { editRestartsChecking, getQuestion, listMyImages, setterCanEdit } from "@/server/questions";
-import { imageSrc } from "@/server/storage";
-import { getTagGroups } from "@/server/taxonomy";
 import { hfConfigured } from "@/server/hf";
-import { listVideos, myFrameCounts } from "@/server/videos";
+import { editQuestionData } from "@/server/pages";
+import { editRestartsChecking, setterCanEdit } from "@/server/questions";
+import { imageSrc } from "@/server/storage";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
 import { Notice, PageHeader } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary } from "../../ui/styles";
-import QuestionForm, { type QuestionType } from "../../write/QuestionForm";
+import QuestionForm from "../../write/QuestionForm";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
-  const user = await requireAnnotator();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  // Everything the page needs at once; ownership is checked before any of it is shown.
-  const [question, [meta], myImages, library, myFrames, groups] = await Promise.all([
-    getQuestion(id),
-    sql<{ sprint_status: string; category_id: number; topic_subtype: number | null; label: string }[]>`
-      select s.status as sprint_status, a.category_id, a.subtype_id as topic_subtype,
-        coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label
-      from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
-      join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
-      where q.id = ${id}`,
-    listMyImages(user.id),
-    listVideos({ activeOnly: true }),
-    myFrameCounts(user.id),
-    getTagGroups({ activeOnly: true }),
-  ]);
-  if (!question || question.author_id !== user.id) notFound();
+  // The whole page in one database round trip (see server/pages); only the author gets their question back.
+  const { question, images: myImages, videos, tagGroups } = await editQuestionData(id);
+  if (!question) notFound();
   const toFix = question.status === "returned" || question.status === "dropped";
   const restarts = editRestartsChecking(question.status);
-  const verifying = meta.sprint_status === "verifying";
+  const verifying = question.sprint_status === "verifying";
   const flagReason = question.status === "flagged" ? FLAG_LABEL[question.resolution as FlagReason] : undefined;
-  if (!setterCanEdit(question.status, meta.sprint_status)) {
+  if (!setterCanEdit(question.status, question.sprint_status)) {
     return (
       <>
         <PageHeader title="Question" />
         <Notice>
-          {meta.sprint_status === "paused"
+          {question.sprint_status === "paused"
             ? "This question's sprint is paused. You can edit it again once the admin resumes the sprint."
             : <>This question has been accepted, so it can&apos;t be edited any more.</>}
         </Notice>
@@ -49,23 +33,12 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
     );
   }
 
-  const subtypes = await sql<{ id: number; code: string; name: string; verifiability: string; question_type: QuestionType }[]>`
-    select id, code, name, verifiability, question_type from subtypes
-    where category_id = ${meta.category_id} and ${meta.topic_subtype ? sql`id = ${meta.topic_subtype}` : sql`(active or id = ${question.subtype_id})`}
-    order by sort, code`;
   const images = myImages.map((i) => ({
     id: i.id,
     src: imageSrc(i, 900),
     tagIds: i.tag_ids,
     sourceVideo: i.source_video,
     sourceTime: i.source_time,
-  }));
-  const videos = library.map((v) => ({ id: v.id, repo: v.repo, path: v.path, name: v.name, folder: v.folder, frames: myFrames.get(v.id) ?? 0 }));
-  const tagGroups = groups.map((g) => ({
-    id: g.id,
-    name: g.name,
-    required: g.required,
-    tags: g.tags.map((t) => ({ id: t.id, name: t.name })),
   }));
 
   return (
@@ -103,7 +76,7 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
               : "Send the edited question to the admin for review?"
             : undefined
         }
-        topics={[{ assignmentId: question.assignment_id, label: meta.label, written: 0, target: 0, subtypes }]}
+        topics={[{ assignmentId: question.assignment_id, label: question.label, written: 0, target: 0, subtypes: question.subtypes }]}
         images={images}
         tagGroups={tagGroups}
         videosEnabled={hfConfigured()}
@@ -111,7 +84,7 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
         initial={{
           assignmentId: question.assignment_id,
           subtypeId: question.subtype_id,
-          imageId: question.image.id,
+          imageId: question.image_id,
           prompt: question.prompt,
           questionType: question.question_type,
           options: question.options.map((o) => o.text),

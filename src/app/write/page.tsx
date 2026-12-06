@@ -1,29 +1,17 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { requireAnnotator } from "@/server/auth";
-import { listMyImages, myTopics } from "@/server/questions";
-import { groundingInLiveSprint } from "@/server/sprints";
 import { imageSrc } from "@/server/storage";
-import { getTagGroups } from "@/server/taxonomy";
 import { hfConfigured } from "@/server/hf";
-import { listVideos, myFrameCounts } from "@/server/videos";
+import { writeData } from "@/server/pages";
 import { Notice, PageHeader } from "../ui/components";
 import { PICK_COOKIE } from "./pickCookie";
 import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
 
 export default async function WritePage({ searchParams }: PageProps<"/write">) {
-  const user = await requireAnnotator();
-  // Everything the page needs, fetched together rather than one after another.
-  const [grounding, { topic }, { sprint, topics: all }, myImages, library, myFrames, groups] = await Promise.all([
-    groundingInLiveSprint(user.id),
-    searchParams,
-    myTopics(user.id),
-    listMyImages(user.id),
-    listVideos({ activeOnly: true }),
-    myFrameCounts(user.id),
-    getTagGroups({ activeOnly: true }),
-  ]);
+  // The whole page in one database round trip (see server/pages).
+  const [{ sprint, topics: all, grounder: grounding, images: myImages, videos: library, tagGroups: groups }, { topic }] =
+    await Promise.all([writeData(), searchParams]);
   if (grounding) redirect("/");
   // A topic whose subtypes were all hidden or deleted has nothing left to write in.
   const topics = all.filter((t) => t.subtypes.length > 0);
@@ -59,13 +47,8 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
     sourceVideo: i.source_video,
     sourceTime: i.source_time,
   }));
-  const videos = library.map((v) => ({ id: v.id, repo: v.repo, path: v.path, name: v.name, folder: v.folder, frames: myFrames.get(v.id) ?? 0 }));
-  const tagGroups = groups.map((g) => ({
-    id: g.id,
-    name: g.name,
-    required: g.required,
-    tags: g.tags.map((t) => ({ id: t.id, name: t.name })),
-  }));
+  const videos = library;
+  const tagGroups = groups;
   // Start from the topic and subtype the setter last picked (see PICK_COOKIE), unless
   // they followed a link to another topic. Stale ids from an old sprint match nothing.
   const [pickedTopic, pickedSubtype] = ((await cookies()).get(PICK_COOKIE)?.value ?? "").split(".");

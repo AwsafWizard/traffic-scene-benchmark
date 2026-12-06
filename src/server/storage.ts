@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { v2 as cloudinary } from "cloudinary";
+import { meSql, type Who } from "./auth";
 import { sql } from "./db";
 
 /**
@@ -103,25 +104,30 @@ export interface CloudinaryUploadResult {
  * public id has to sit in the uploader's own folder.
  */
 export async function registerCloudinaryUpload(
-  userId: string,
+  who: Who,
   result: CloudinaryUploadResult,
   source: VideoSource | null = null,
 ): Promise<string> {
   configure();
   const version = String(result.version);
-  if (!result.public_id.startsWith(`${FOLDER}/${userId}/`)) throw new Error("That upload doesn't belong to you.");
   const expected = cloudinary.utils.api_sign_request({ public_id: result.public_id, version }, process.env.CLOUDINARY_API_SECRET!);
   const given = Buffer.from(String(result.signature));
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, Buffer.from(expected))) {
     throw new Error("Upload signature didn't verify.");
   }
+  // One statement: the session check, the public id sitting in the uploader's own
+  // folder (tickets name it), and the insert.
   const [row] = await sql<{ id: string }[]>`
+    with me as (${meSql(who)})
     insert into images (uploader_id, storage, storage_key, version, format, width, height, bytes,
                         source_repo, source_video, source_time)
-    values (${userId}, 'cloudinary', ${result.public_id}, ${version}, ${result.format ?? null},
-            ${result.width ?? null}, ${result.height ?? null}, ${result.bytes ?? null},
-            ${source?.repo ?? null}, ${source?.video ?? null}, ${source?.time ?? null})
+    select me.id, 'cloudinary', ${result.public_id}, ${version}, ${result.format ?? null},
+           ${result.width ?? null}, ${result.height ?? null}, ${result.bytes ?? null},
+           ${source?.repo ?? null}, ${source?.video ?? null}, ${source?.time ?? null}
+    from me
+    where me.role = 'annotator' and starts_with(${result.public_id}, ${FOLDER + "/"} || me.id::text || '/')
     returning id`;
+  if (!row) throw new Error("That upload doesn't belong to you, or your session has ended.");
   return row.id;
 }
 

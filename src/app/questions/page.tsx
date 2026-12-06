@@ -1,14 +1,13 @@
 import Link from "next/link";
-import { requireAnnotator } from "@/server/auth";
-import { editRestartsChecking, listMyQuestions, setterCanEdit } from "@/server/questions";
+import { myQuestionsData } from "@/server/pages";
+import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../ui/components";
 import { buttonSecondary, card } from "../ui/styles";
 
 export default async function MyQuestionsPage({ searchParams }: PageProps<"/questions">) {
-  const user = await requireAnnotator();
-  const { status } = await searchParams;
-  const all = await listMyQuestions(user.id);
+  // The whole page in one database round trip (see server/pages).
+  const [{ questions: all }, { status }] = await Promise.all([myQuestionsData(), searchParams]);
   const questions = status ? all.filter((q) => q.status === status) : all;
 
   return (

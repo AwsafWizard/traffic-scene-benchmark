@@ -1,20 +1,16 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import {
-  createQuestionAction,
-  getUploadTicketAction,
-  registerUploadAction,
-  saveImageTagsAction,
-  updateQuestionAction,
-} from "../actions/annotator";
+import type { Result } from "@/server/sprints";
+import { createQuestionAction, updateQuestionAction } from "../actions/annotator";
 import type { Mark } from "@/server/marks";
-import { TypeBadge, VBadge } from "../ui/components";
+import { Spinner, TypeBadge, VBadge } from "../ui/components";
 import CopyQuestion from "../ui/CopyQuestion";
 import { questionText } from "../ui/questionText";
 import { button, buttonSecondary, card, hint, input, label, select } from "../ui/styles";
+import { api, postWithProgress, prefetchTicket, takeTicket } from "./api";
+import { encodeCanvas, extensionOf, MAX_SIDE } from "./encode";
 import MarkEditor from "./MarkEditor";
 import { PICK_COOKIE } from "./pickCookie";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
@@ -39,7 +35,16 @@ export interface FormImage {
   /** The video and second a captured frame came from. */
   sourceVideo?: string | null;
   sourceTime?: number | null;
+  /** Set while an image added on this page is still on its way to storage. */
+  status?: "uploading" | "failed";
+  /** How far the upload is, 0 to 1; unset while the image is still being prepared. */
+  progress?: number;
+  /** Why the upload failed. */
+  error?: string;
 }
+
+/** Id prefix of an image shown on the page but not saved yet; swapped for the real id once it is. */
+const PENDING = "pending:";
 
 interface TagGroupView {
   id: number;
@@ -63,22 +68,14 @@ interface Initial {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
-/**
- * Longest side we upload. Models get at most 1600 px (see imageBytes), so a 4K
- * frame would cost about 4× the upload for detail nobody uses, and uploads go
- * to Cloudinary in the US, which is slow on a weak connection from Dhaka.
- */
-const MAX_SIDE = 1920;
-const STORED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 /** The tag group that changes from frame to frame of one video, matched by name. */
 const ROAD_TYPE = /road/i;
+const STORED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 /**
- * Re-encodes an image as WebP (quality 0.9), scaled down to MAX_SIDE, before
- * upload. That's about 7× smaller than the PNG frames we tested, with no visible loss.
- * Falls back to JPEG where a browser can't write WebP, and keeps the original
- * if re-encoding wouldn't make it smaller. Formats we don't store (a pasted BMP
- * or GIF, say) are always re-encoded.
+ * Re-encodes an uploaded or pasted image as WebP (see encodeCanvas), capped at
+ * MAX_SIDE. Keeps the original if re-encoding wouldn't make it smaller. Formats
+ * we don't store (a pasted BMP or GIF, say) are always re-encoded.
  */
 async function compress(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
@@ -87,11 +84,29 @@ async function compress(file: File): Promise<Blob> {
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.9));
-  let blob = await encode("image/webp");
-  if (!blob || blob.type !== "image/webp") blob = await encode("image/jpeg");
+  bitmap.close();
+  const blob = await encodeCanvas(canvas);
   if (!blob) return file;
   return blob.size < file.size || scale < 1 || !STORED_TYPES.includes(file.type) ? blob : file;
+}
+
+/** What an uploading image is doing: preparing, sending (with percent), or being recorded. */
+function uploadLabel(progress: number | undefined): string {
+  if (progress === undefined) return "Preparing…";
+  if (progress >= 1) return "Finishing…";
+  return `Uploading ${Math.round(progress * 100)}%`;
+}
+
+/** A thin progress bar; with no value yet it pulses to say work has started. */
+function ProgressLine({ value, className = "" }: { value: number | undefined; className?: string }) {
+  return (
+    <span aria-hidden="true" className={`block h-1 overflow-hidden bg-black/30 ${className}`}>
+      <span
+        className={`block h-full bg-accent transition-[width] duration-200 ${value === undefined ? "w-1/4 animate-pulse" : ""}`}
+        style={value === undefined ? undefined : { width: `${Math.max(4, Math.round(value * 100))}%` }}
+      />
+    </span>
+  );
 }
 
 function clock(seconds: number): string {
@@ -128,8 +143,8 @@ export default function QuestionForm({
   /** The admin's video library, for capturing frames. */
   videos: LibraryVideo[];
 }) {
-  const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
+  const promptBox = useRef<HTMLTextAreaElement>(null);
   const [assignmentId, setAssignmentId] = useState(initial.assignmentId);
   const [subtypeId, setSubtypeId] = useState(initial.subtypeId);
   const [images, setImages] = useState(initialImages);
@@ -144,8 +159,19 @@ export default function QuestionForm({
   const [answer, setAnswer] = useState<string>(
     savedAs === "description" ? (initial.options?.[0] ?? "") : (initial.options?.[initial.correctIndex ?? -1] ?? ""),
   );
-  const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // True while a save waits for its image to finish uploading.
+  const [waitingForImage, setWaitingForImage] = useState(false);
+  // Per pending image: its upload (resolving to the saved id, or null), the file
+  // to resend on retry, and tags picked before it had an id to save them under.
+  const uploads = useRef(new Map<string, Promise<string | null>>());
+  const sources = useRef(new Map<string, { file: File; source: VideoFrame["source"] | null }>());
+  const pendingTags = useRef(new Map<string, number[]>());
+  const pendingCount = useRef(0);
+  // Fetch an upload ticket as the page opens, so the first image goes straight to storage.
+  useEffect(() => prefetchTicket(), []);
+  // Each image's tag saves run in order, so an earlier click can never land after a later one.
+  const tagSaves = useRef(new Map<string, Promise<void>>());
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [showAllImages, setShowAllImages] = useState(false);
@@ -171,10 +197,6 @@ export default function QuestionForm({
     if (id !== imageId) setMarks([]);
     setImageId(id);
   }
-  const missingTags = useMemo(() => {
-    if (!image) return [];
-    return tagGroups.filter((g) => g.required && !g.tags.some((t) => image.tagIds.includes(t.id))).map((g) => g.name);
-  }, [image, tagGroups]);
 
   /**
    * Tags for a new frame of `video`, copied from the latest tagged frame of the same
@@ -187,62 +209,146 @@ export default function QuestionForm({
     const kept = tagGroups.filter((g) => !ROAD_TYPE.test(g.name)).flatMap((g) => g.tags.map((t) => t.id));
     return previous.tagIds.filter((id) => kept.includes(id));
   }
+  const missingTags = useMemo(() => {
+    if (!image) return [];
+    return tagGroups.filter((g) => g.required && !g.tags.some((t) => image.tagIds.includes(t.id))).map((g) => g.name);
+  }, [image, tagGroups]);
 
-  /** Uploads an image and selects it. Resolves true once it's saved. */
-  async function upload(file: File, source: VideoFrame["source"] | null = null): Promise<boolean> {
+  /**
+   * Shows the image and selects it at once, then uploads it in the background, so
+   * the setter can tag it and write the question meanwhile. Resolves true once
+   * it's saved. Saving the question waits for it only if it's still uploading.
+   */
+  function upload(file: File, source: VideoFrame["source"] | null = null): Promise<boolean> {
     setError(null);
+    setSaved(null);
+    if (fileInput.current) fileInput.current.value = "";
     if (!file.type.startsWith("image/")) {
       setError("That isn't an image.");
-      return false;
+      return Promise.resolve(false);
     }
-    setUploading(true);
-    try {
-      const blob = await compress(file);
-      if (blob.size > MAX_BYTES) throw new Error("That image is over 10 MB even after compression.");
-      const ticket = await getUploadTicketAction();
-      if ("error" in ticket) throw new Error(ticket.error);
+    const tempId = `${PENDING}${++pendingCount.current}`;
+    sources.current.set(tempId, { file, source });
+    // shortcut: preview blob URLs live until the page closes; fine for a session's worth of images.
+    // A frame takes the tags of the latest frame of its video at once; they're saved
+    // with any picked meanwhile, as soon as the upload has an id.
+    const carried = source ? carriedTags(source.video) : [];
+    if (carried.length) pendingTags.current.set(tempId, carried);
+    const preview: FormImage = {
+      id: tempId,
+      src: URL.createObjectURL(file),
+      tagIds: carried,
+      sourceVideo: source?.video ?? null,
+      sourceTime: source?.time ?? null,
+      status: "uploading",
+    };
+    setImages((list) => [preview, ...list]);
+    selectImage(tempId);
+    return send(tempId);
+  }
 
-      const form = new FormData();
-      for (const [key, value] of Object.entries(ticket.fields)) form.append(key, value);
-      const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : "jpg";
-      form.append("file", new File([blob], `scene.${ext}`, { type: blob.type }));
-      if (ticket.mode === "local" && source) form.append("source", JSON.stringify(source));
-      const response = await fetch(ticket.url, { method: "POST", body: form });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body?.error?.message ?? body?.error ?? "Upload failed.");
+  /** Uploads one pending image. Also used to retry a failed one. */
+  function send(tempId: string): Promise<boolean> {
+    const { file, source } = sources.current.get(tempId)!;
+    const job = (async (): Promise<string | null> => {
+      let id: string;
+      try {
+        // Captured frames arrive already encoded by the picker; files and pastes are shrunk here.
+        const blob = source ? file : await compress(file);
+        if (blob.size > MAX_BYTES) throw new Error("That image is over 10 MB even after compression.");
+        const ticket = await takeTicket();
 
-      let added: FormImage;
-      if (ticket.mode === "local") {
-        added = { id: body.id, src: `/api/local-images/${body.id}`, tagIds: [] };
-      } else {
-        const registered = await registerUploadAction({
-          public_id: body.public_id,
-          version: body.version,
-          signature: body.signature,
-          width: body.width,
-          height: body.height,
-          bytes: body.bytes,
-          format: body.format,
-        }, source);
-        if ("error" in registered) throw new Error(registered.error);
-        added = { id: registered.id, src: registered.src, tagIds: [] };
+        const form = new FormData();
+        for (const [key, value] of Object.entries(ticket.fields)) form.append(key, value);
+        form.append("file", new File([blob], `scene.${extensionOf(blob)}`, { type: blob.type }));
+        if (ticket.mode === "local" && source) form.append("source", JSON.stringify(source));
+        const setProgress = (progress: number) =>
+          setImages((list) => list.map((i) => (i.id === tempId ? { ...i, progress } : i)));
+        setProgress(0);
+        const response = await postWithProgress(ticket.url, form, setProgress);
+        // Cloudinary answers {error: {message}}, our local route {error}.
+        const body = (response.body ?? {}) as { error?: { message?: string } | string; id?: string; [key: string]: unknown };
+        if (!response.ok) {
+          const reason = typeof body.error === "string" ? body.error : body.error?.message;
+          throw new Error(reason ?? `Upload failed (${response.status}).`);
+        }
+
+        if (ticket.mode === "local") {
+          id = String(body.id);
+        } else {
+          const registered = await api<{ id: string; src: string } | { error: string }>("/api/write/uploads", {
+            method: "POST",
+            body: {
+              result: {
+                public_id: body.public_id,
+                version: body.version,
+                signature: body.signature,
+                width: body.width,
+                height: body.height,
+                bytes: body.bytes,
+                format: body.format,
+              },
+              source,
+            },
+          });
+          if ("error" in registered) throw new Error(registered.error);
+          id = registered.id;
+        }
+      } catch (e) {
+        const message = e instanceof Error && e.message ? e.message : "Upload failed.";
+        setImages((list) => list.map((i) => (i.id === tempId ? { ...i, status: "failed", error: message } : i)));
+        return null;
       }
-      added.sourceVideo = source?.video ?? null;
-      added.sourceTime = source?.time ?? null;
-      if (source) {
-        added.tagIds = carriedTags(source.video);
-        if (added.tagIds.length) await saveImageTagsAction(added.id, added.tagIds);
+
+      // Swap the placeholder for the saved image. It keeps its local preview, so nothing reloads.
+      sources.current.delete(tempId);
+      setImages((list) =>
+        list.map((i) => (i.id === tempId ? { ...i, id, status: undefined, progress: undefined, error: undefined } : i)),
+      );
+      setImageId((current) => (current === tempId ? id : current));
+      // Tags picked while it uploaded are saved before this resolves, so a waiting save sees them.
+      const tags = pendingTags.current.get(tempId);
+      pendingTags.current.delete(tempId);
+      if (tags?.length) {
+        try {
+          await saveTags(id, tags);
+        } catch (e) {
+          setError(`The image uploaded, but its tags didn't save (${(e as Error).message}). Pick them again.`);
+        }
       }
-      setImages((list) => [added, ...list]);
-      selectImage(added.id);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setUploading(false);
-      if (fileInput.current) fileInput.current.value = "";
-    }
+      return id;
+    })();
+    uploads.current.set(tempId, job);
+    return job.then(Boolean);
+  }
+
+  /** Saves an image's tags after any save for it still in flight. Rejects if this one fails. */
+  function saveTags(imageId: string, tagIds: number[]): Promise<void> {
+    const run = (tagSaves.current.get(imageId) ?? Promise.resolve())
+      .catch(() => {}) // an earlier failure was already reported by its own click
+      .then(async () => {
+        const result = await api<Result>(`/api/write/images/${imageId}/tags`, { method: "PUT", body: { tagIds } });
+        if (!result.ok) throw new Error(result.error);
+      });
+    tagSaves.current.set(imageId, run);
+    return run;
+  }
+
+  function retry(tempId: string) {
+    setError(null);
+    setImages((list) =>
+      list.map((i) => (i.id === tempId ? { ...i, status: "uploading", progress: undefined, error: undefined } : i)),
+    );
+    send(tempId);
+  }
+
+  function discard(tempId: string) {
+    const gone = images.find((i) => i.id === tempId);
+    if (gone) URL.revokeObjectURL(gone.src);
+    for (const map of [uploads.current, sources.current, pendingTags.current]) map.delete(tempId);
+    setImages((list) => list.filter((i) => i.id !== tempId));
+    if (imageId === tempId) setMarks([]);
+    setImageId((current) => (current === tempId ? null : current));
   }
 
   /** One tag per group: picking a tag replaces the group's other one. Null clears an optional group. */
@@ -250,31 +356,63 @@ export default function QuestionForm({
     if (!image) return;
     const others = image.tagIds.filter((t) => !group.tags.some((g) => g.id === t));
     const tagIds = tagId === null ? others : [...others, tagId];
-    setImages((list) => list.map((i) => (i.id === image.id ? { ...i, tagIds } : i)));
-    await saveImageTagsAction(image.id, tagIds);
+    const before = image.tagIds;
+    const setTags = (ids: number[]) => setImages((list) => list.map((i) => (i.id === image.id ? { ...i, tagIds: ids } : i)));
+    setTags(tagIds);
+    // Not saved yet: the upload saves these once the image has an id.
+    if (image.status) return void pendingTags.current.set(image.id, tagIds);
+    try {
+      await saveTags(image.id, tagIds);
+    } catch (e) {
+      // Put the old tags back, unless another click has changed them since.
+      setImages((list) =>
+        list.map((i) => (i.id === image.id && i.tagIds.join() === tagIds.join() ? { ...i, tagIds: before } : i)),
+      );
+      setError(`Couldn't save the tag: ${(e as Error).message || "network error"}. Try again.`);
+    }
   }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (saving) return;
     setError(null);
     setSaved(null);
     if (!imageId) return setError("Choose or upload the image first.");
+    if (image?.status === "failed") return setError("The image didn't upload. Retry it, or choose another one.");
     if (missingTags.length) return setError(`Tag the image first: ${missingTags.join(", ")}.`);
     if (resubmit && !window.confirm(resubmit)) return;
     if (type === "true_false" && truth < 0) return setError("Mark whether the statement is true or false.");
     if (type === "description" && !answer.trim()) return setError("Write the answer.");
     setSaving(true);
-    const payload =
-      type === "true_false"
-        ? { subtypeId, imageId, prompt, options: ["True", "False"], correctIndex: truth, marks }
-        : type === "description"
-          ? { subtypeId, imageId, prompt, options: [answer], correctIndex: 0, marks }
-          : { subtypeId, imageId, prompt, options, correctIndex: correct, marks };
-    const result =
-      mode === "create"
-        ? await createQuestionAction(assignmentId, payload)
-        : await updateQuestionAction(initial.questionId!, payload);
-    setSaving(false);
+    let result: Awaited<ReturnType<typeof createQuestionAction>>;
+    try {
+      // The one place that has to wait for an upload: the question needs the image's saved id.
+      let savedImageId: string | null = imageId;
+      if (imageId.startsWith(PENDING)) {
+        setWaitingForImage(true);
+        savedImageId = (await uploads.current.get(imageId)) ?? null;
+        setWaitingForImage(false);
+        if (!savedImageId) return setError("The image didn't upload. Retry it, or choose another one.");
+      }
+      // The server checks the image's tags, so let any tag save still in flight land first.
+      await tagSaves.current.get(savedImageId)?.catch(() => {});
+      const payload =
+        type === "true_false"
+          ? { subtypeId, imageId: savedImageId, prompt, options: ["True", "False"], correctIndex: truth, marks }
+          : type === "description"
+            ? { subtypeId, imageId: savedImageId, prompt, options: [answer], correctIndex: 0, marks }
+            : { subtypeId, imageId: savedImageId, prompt, options, correctIndex: correct, marks };
+      result =
+        mode === "create"
+          ? await createQuestionAction(assignmentId, payload)
+          : await updateQuestionAction(initial.questionId!, payload);
+    } catch {
+      // Network drop or server crash: everything typed stays on screen to save again.
+      return setError("Couldn't reach the server. Your question is still here; try saving again.");
+    } finally {
+      setSaving(false);
+      setWaitingForImage(false);
+    }
     if (!result.ok) return setError(result.error);
     if (mode === "edit") {
       const rechecking = "rechecking" in result ? result.rechecking : undefined;
@@ -285,10 +423,10 @@ export default function QuestionForm({
             ? "Saved and sent to the admin for review."
             : "Changes saved.",
       );
-      router.refresh();
       return;
     }
     setSaved("Saved. Write the next one — the same image and subtype are still selected (the marks start fresh).");
+    promptBox.current?.focus();
     setWrittenHere((w) => ({ ...w, [assignmentId]: (w[assignmentId] ?? 0) + 1 }));
     setPrompt("");
     setOptions(["", ""]);
@@ -302,7 +440,7 @@ export default function QuestionForm({
   // image (ordinary text into the question or options) are left alone.
   const onPaste = useEffectEvent((event: ClipboardEvent) => {
     const file = pastedImage(event.clipboardData);
-    if (!file || uploading) return;
+    if (!file) return;
     event.preventDefault();
     upload(file);
   });
@@ -325,6 +463,22 @@ export default function QuestionForm({
       setError("The browser didn't allow reading the clipboard. Press Ctrl+V (⌘V on a Mac) instead.");
     }
   }
+
+  // The "Saved" note clears itself; errors stay until dealt with.
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(null), 5000);
+    return () => clearTimeout(timer);
+  }, [saved]);
+
+  // Leaving mid-upload would lose the image: let the browser ask first.
+  const uploadsInFlight = images.some((i) => i.status === "uploading");
+  useEffect(() => {
+    if (!uploadsInFlight) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploadsInFlight]);
 
   const visibleImages = showAllImages ? images : images.slice(0, 11);
 
@@ -380,6 +534,7 @@ export default function QuestionForm({
           <div>
             <label className={label} htmlFor="prompt">{type === "true_false" ? "Statement" : "Question"}</label>
             <textarea
+              ref={promptBox}
               id="prompt"
               rows={3}
               className={input}
@@ -477,10 +632,26 @@ export default function QuestionForm({
           )}
         </section>
 
-        {error && <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
-        {saved && <p className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-400">{saved}</p>}
-        <button type="submit" disabled={saving || uploading} className={button}>
-          {saving ? "Saving…" : mode === "create" ? "Save question" : resubmit ? "Save and resubmit" : "Save changes"}
+        {error && <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+        {saved && (
+          <p
+            role="status"
+            className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 transition-opacity dark:text-emerald-400"
+          >
+            ✓ {saved}
+          </p>
+        )}
+        <button type="submit" disabled={saving} className={`${button} gap-2`}>
+          {saving && <Spinner />}
+          {waitingForImage
+            ? "Finishing the image upload…"
+            : saving
+              ? "Saving…"
+              : mode === "create"
+                ? "Save question"
+                : resubmit
+                  ? "Save and resubmit"
+                  : "Save changes"}
         </button>
       </div>
 
@@ -489,7 +660,6 @@ export default function QuestionForm({
         <VideoFramePicker
           enabled={videosEnabled}
           videos={videos}
-          busy={uploading}
           onCapture={(frame) => upload(frame.file, frame.source)}
         />
       </div>
@@ -499,11 +669,11 @@ export default function QuestionForm({
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium">Image</span>
             <span className="flex gap-2">
-              <button type="button" className={buttonSecondary} disabled={uploading} onClick={pasteFromClipboard}>
+              <button type="button" className={buttonSecondary} onClick={pasteFromClipboard}>
                 Paste image
               </button>
-              <button type="button" className={buttonSecondary} disabled={uploading} onClick={() => fileInput.current?.click()}>
-                {uploading ? "Uploading…" : "Upload new"}
+              <button type="button" className={buttonSecondary} onClick={() => fileInput.current?.click()}>
+                Upload new
               </button>
             </span>
             <input
@@ -516,7 +686,34 @@ export default function QuestionForm({
           </div>
           {image ? (
             <figure>
-              <MarkEditor src={image.src} marks={marks} onChange={setMarks} />
+              <div className="relative">
+                <MarkEditor src={image.src} marks={marks} onChange={setMarks} />
+                {image.status === "uploading" && (
+                  <>
+                    <span
+                      role="status"
+                      className="absolute left-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs tabular-nums text-white"
+                    >
+                      <Spinner className="h-3 w-3" /> {uploadLabel(image.progress)}
+                    </span>
+                    <ProgressLine value={image.progress} className="absolute inset-x-0 bottom-0 rounded-b-lg" />
+                  </>
+                )}
+              </div>
+              {image.status === "failed" && (
+                <div
+                  role="alert"
+                  className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400"
+                >
+                  <span className="min-w-0 flex-1">Upload failed: {image.error}</span>
+                  <button type="button" className={buttonSecondary} onClick={() => retry(image.id)}>
+                    Retry
+                  </button>
+                  <button type="button" className={buttonSecondary} onClick={() => discard(image.id)}>
+                    Remove
+                  </button>
+                </div>
+              )}
               {image.sourceVideo && (
                 <figcaption className={hint}>
                   Frame from {image.sourceVideo} at {clock(image.sourceTime ?? 0)}
@@ -582,10 +779,25 @@ export default function QuestionForm({
                     key={i.id}
                     type="button"
                     onClick={() => selectImage(i.id)}
-                    className={`overflow-hidden rounded border-2 ${i.id === imageId ? "border-accent" : "border-transparent"}`}
+                    aria-pressed={i.id === imageId}
+                    aria-label={i.status === "uploading" ? "Image, uploading" : i.status === "failed" ? "Image, upload failed" : "Image"}
+                    className={`relative overflow-hidden rounded border-2 ${
+                      i.status === "failed" ? "border-red-500" : i.id === imageId ? "border-accent" : "border-transparent"
+                    }`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={i.src} alt="" className="h-14 w-full object-cover" />
+                    <img src={i.src} alt="" loading="lazy" className={`h-14 w-full object-cover ${i.status ? "opacity-60" : ""}`} />
+                    {i.status === "uploading" && (
+                      <>
+                        <span className="absolute inset-0 flex items-center justify-center text-white drop-shadow">
+                          <Spinner />
+                        </span>
+                        <ProgressLine value={i.progress} className="absolute inset-x-0 bottom-0" />
+                      </>
+                    )}
+                    {i.status === "failed" && (
+                      <span className="absolute inset-0 flex items-center justify-center text-lg font-bold text-red-600">!</span>
+                    )}
                   </button>
                 ))}
                 {images.length > 11 && !showAllImages && (

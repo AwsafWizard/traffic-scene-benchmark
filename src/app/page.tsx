@@ -1,36 +1,12 @@
 import Link from "next/link";
-import { requireAnnotator } from "@/server/auth";
-import { myQueue } from "@/server/checks";
-import { sql } from "@/server/db";
-import { myTopics } from "@/server/questions";
-import { groundingInLiveSprint } from "@/server/sprints";
+import { homeData } from "@/server/pages";
 import Countdown from "./ui/Countdown";
 import { Notice, PageHeader, Progress, StatusBadge } from "./ui/components";
 import { button, buttonSecondary, card } from "./ui/styles";
 
 export default async function Home() {
-  const user = await requireAnnotator();
-  // Independent reads run together; the page waits once, not once per query.
-  const [{ sprint, topics }, grounder, [{ returned }], dropped] = await Promise.all([
-    myTopics(user.id),
-    groundingInLiveSprint(user.id),
-    sql<{ returned: number }[]>`
-      select count(*)::int as returned from questions where author_id = ${user.id} and status = 'returned'`,
-    sql<{ id: string; code: string; prompt: string; admin_note: string | null; updated_at: Date }[]>`
-      select id, code, prompt, admin_note, updated_at from questions
-      where author_id = ${user.id} and status = 'dropped' order by updated_at desc`,
-  ]);
-  const queue = sprint?.status === "verifying" ? await myQueue(user.id) : null;
-  // With no live sprint, say whether one this person works in is only paused.
-  const [paused] = sprint
-    ? []
-    : await sql`
-        select 1 from sprints s where s.status = 'paused' and (
-          exists (select 1 from assignments a where a.sprint_id = s.id and a.annotator_id = ${user.id})
-          or exists (select 1 from sprint_grounders g where g.sprint_id = s.id and g.user_id = ${user.id})
-          or exists (select 1 from checks c join questions q on q.id = c.question_id
-                     where q.sprint_id = s.id and c.checker_id = ${user.id}))
-        limit 1`;
+  // The whole page in one database round trip (see server/pages).
+  const { user, sprint, topics, grounder, returned, dropped, queue, paused } = await homeData();
 
   return (
     <div className="space-y-6">
@@ -41,10 +17,10 @@ export default async function Home() {
 
       {/* The deadline for the stage this person is in: writing, or checking. */}
       {sprint?.status === "writing" && !grounder && sprint.writing_deadline && (
-        <Countdown label="Writing deadline" deadline={sprint.writing_deadline.toISOString()} />
+        <Countdown label="Writing deadline" deadline={sprint.writing_deadline} />
       )}
       {(sprint?.status === "verifying" || (sprint?.status === "writing" && grounder)) && sprint.checking_deadline && (
-        <Countdown label="Checking deadline" deadline={sprint.checking_deadline.toISOString()} />
+        <Countdown label="Checking deadline" deadline={sprint.checking_deadline} />
       )}
 
       {returned > 0 && (
