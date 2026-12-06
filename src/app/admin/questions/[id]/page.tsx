@@ -111,6 +111,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
             questionType={q.question_type}
             options={q.options}
             correctOption={q.correct_option}
+            reviewed={Boolean(q.admin_reviewed_at)}
           />
         </section>
 

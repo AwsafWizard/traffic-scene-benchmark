@@ -294,6 +294,7 @@ export interface QuestionDetail {
   status: string;
   resolution: string | null;
   admin_note: string | null;
+  admin_reviewed_at: Date | null;
   verifiability: Verifiability;
   question_type: QuestionType;
   marks: Mark[];

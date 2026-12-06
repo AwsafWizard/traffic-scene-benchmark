@@ -436,6 +436,9 @@ export async function reviewAction(_prev: AdminState, form: FormData): Promise<A
     });
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/questions/${id}`);
+    if (result.reviewed) {
+      return { ok: action === "fix" ? "Fix saved and marked as reviewed. It still goes to grounding." : "Marked as reviewed. It still goes to grounding." };
+    }
     const done = { accept: "Accepted.", fix: "Fix saved and accepted.", send_back: "Sent back to the setter.", drop: "Rejected.", restore: "Restored." };
     return { ok: done[action] };
   });

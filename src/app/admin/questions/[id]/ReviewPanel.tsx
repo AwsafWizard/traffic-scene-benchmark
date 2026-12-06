@@ -7,7 +7,7 @@ import { buttonSecondary, input, label } from "../../../ui/styles";
 const LETTERS = "ABCDE";
 
 const STATUS_NOTE: Record<string, string> = {
-  written: "Not sent for checking yet. Accepting it skips the checks.",
+  written: "Not checked yet. Accept marks it as reviewed by you; it still goes to grounding, and the checkers decide it.",
   checking: "Still being checked. You can decide now without waiting for the checkers.",
   flagged: "Flagged by the checks.",
   returned: "Sent back to the setter. You can still decide it yourself.",
@@ -34,9 +34,12 @@ export default function ReviewPanel({
   questionType,
   options,
   correctOption,
+  reviewed = false,
 }: {
   questionId: string;
   status: string;
+  /** Reviewed by the admin before checking. */
+  reviewed?: boolean;
   prompt: string;
   questionType: "mcq" | "true_false" | "description";
   options: { id: string; text: string }[];
@@ -61,9 +64,10 @@ export default function ReviewPanel({
   const feedback = useRef<HTMLTextAreaElement>(null);
 
   const dropped = status === "dropped";
-  const canAccept = status !== "accepted";
+  const unchecked = status === "written";
+  const canAccept = status !== "accepted" && !(unchecked && reviewed);
   const acceptValue: Action = fixing ? "fix" : "accept";
-  const acceptLabel = !fixing ? "Accept" : status === "accepted" ? "Save fix" : "Save fix and accept";
+  const acceptLabel = !fixing ? "Accept" : status === "accepted" || unchecked ? "Save fix" : "Save fix and accept";
 
   // Reject and Send back need a reason the setter can act on.
   const requireFeedback = (event: React.MouseEvent, why: string) => {
@@ -79,7 +83,9 @@ export default function ReviewPanel({
   return (
     <form action={formAction} className="space-y-4">
       <input type="hidden" name="question_id" value={questionId} />
-      <p className="text-sm text-muted">{STATUS_NOTE[status] ?? ""}</p>
+      <p className="text-sm text-muted">
+        {unchecked && reviewed ? "Reviewed by you. It still goes to grounding, and the checkers decide it." : STATUS_NOTE[status] ?? ""}
+      </p>
 
       {dropped ? (
         <button type="submit" name="action" value="restore" disabled={pending} className={buttonSecondary} onClick={() => setClicked("restore")}>
@@ -100,7 +106,7 @@ export default function ReviewPanel({
                 {busy(acceptValue, acceptLabel)}
               </button>
             ) : (
-              <span className={`${big} bg-emerald-600/40 cursor-default`}>Accepted ✓</span>
+              <span className={`${big} bg-emerald-600/40 cursor-default`}>{unchecked ? "Reviewed ✓" : "Accepted ✓"}</span>
             )}
             <button
               type="submit"

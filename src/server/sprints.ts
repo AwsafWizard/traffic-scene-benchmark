@@ -533,7 +533,9 @@ export async function startVerification(adminId: string, sprintId: number): Prom
                select question_id, checker_id, role, option_order
                from jsonb_to_recordset(${tx.json(rows)}) as r(question_id uuid, checker_id uuid, role text, option_order jsonb)`;
     }
-    await tx`update questions set status = 'accepted', resolution = 'unchecked', updated_at = now()
+    // V questions the admin reviewed count as accepted by the admin.
+    await tx`update questions set status = 'accepted',
+               resolution = case when admin_reviewed_at is not null then 'admin_accepted' else 'unchecked' end, updated_at = now()
              where sprint_id = ${sprintId} and status = 'written' and verifiability = 'V'`;
     await tx`update questions set status = 'checking', updated_at = now() where sprint_id = ${sprintId} and status = 'written'`;
     await tx`update sprints set status = 'verifying', verification_started_at = now() where id = ${sprintId}`;

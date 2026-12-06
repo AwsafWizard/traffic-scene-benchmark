@@ -57,6 +57,8 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
         <select name="status" defaultValue={status} className={select} aria-label="Status">
           <option value="">Any status</option>
           {["flagged", "returned", "checking", "accepted", "written", "dropped"].map((s) => <option key={s} value={s}>{s}</option>)}
+          <option value="unreviewed">written, not reviewed by you</option>
+          <option value="reviewed">written, reviewed by you</option>
         </select>
         <select name="subtype" defaultValue={subtype} className={select} aria-label="Subtype">
           <option value="">Any subtype</option>
@@ -139,6 +141,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <StatusBadge status={q.status} />
                   <VBadge v={q.verifiability} />
+                  {q.status === "written" && q.admin_reviewed_at && <span className="text-emerald-700 dark:text-emerald-400">reviewed</span>}
                   <span className="font-mono text-foreground">{q.code}</span>
                   <span>· {q.author_name}</span>
                   <span>· {q.sprint_name}</span>

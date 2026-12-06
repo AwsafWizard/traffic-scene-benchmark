@@ -188,8 +188,9 @@ export async function updateQuestion(
                verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
                updated_at = now()
              where id = ${questionId}`;
-    // The admin answered the old version; they answer the new one blind again.
+    // The admin answered and reviewed the old version; they answer the new one blind again.
     await tx`delete from admin_answers where question_id = ${questionId}`;
+    await tx`update questions set admin_reviewed_at = null where id = ${questionId}`;
     if (!editRestartsChecking(now.status)) return { ok: true };
     const rechecking = await restartChecking(tx, questionId, now.sprint_status === "verifying");
     await audit(userId, "question.edit_resubmit", questionId, {
@@ -319,6 +320,8 @@ export interface QuestionRecord {
   status: string;
   resolution: string | null;
   admin_note: string | null;
+  /** When the admin reviewed it before checking (Accept on a written question). */
+  admin_reviewed_at: Date | null;
   marks: Mark[];
   created_at: Date;
   updated_at: Date;
@@ -407,13 +410,21 @@ export async function reviewQuestion(
   questionId: string,
   action: ReviewAction,
   input: { note?: string; prompt?: string; options?: string[]; correctIndex?: number },
-): Promise<Result> {
+): Promise<Result & { reviewed?: boolean }> {
   const q = await getQuestion(questionId);
   if (!q) return fail("Question not found.");
   const note = input.note?.trim() || null;
+  // Before checking, Accept and Fix only mark the question as reviewed: it stays
+  // written and still goes to grounding, where the checkers decide it.
+  const unchecked = q.status === "written";
 
   switch (action) {
     case "accept":
+      if (unchecked) {
+        await sql`update questions set admin_reviewed_at = now(), admin_note = coalesce(${note}, admin_note), updated_at = now()
+                  where id = ${questionId}`;
+        break;
+      }
       if (q.status === "accepted") return fail("It's already accepted.");
       if (q.status === "dropped") return fail("Restore the question before accepting it.");
       await sql`update questions set status = 'accepted', resolution = 'admin_accepted', admin_note = coalesce(${note}, admin_note),
@@ -432,6 +443,12 @@ export async function reviewQuestion(
       if (!content.ok) return content;
       // Keep option ids stable for options whose position didn't change, so the
       // recorded checker and model choices still point at the same text.
+      if (unchecked) {
+        await sql`update questions set prompt = ${content.prompt}, options = ${sql.json(content.options)},
+                  correct_option = ${content.correct}, admin_reviewed_at = now(),
+                  admin_note = coalesce(${note}, admin_note), updated_at = now() where id = ${questionId}`;
+        break;
+      }
       await sql`update questions set prompt = ${content.prompt}, options = ${sql.json(content.options)},
                 correct_option = ${content.correct}, status = 'accepted', resolution = 'admin_fixed',
                 admin_note = coalesce(${note}, admin_note), updated_at = now() where id = ${questionId}`;
@@ -454,11 +471,12 @@ export async function reviewQuestion(
       await sql`update questions set status = 'flagged', resolution = null, updated_at = now() where id = ${questionId}`;
       break;
   }
-  await audit(adminId, `question.${action}`, questionId, {
+  const reviewed = unchecked && (action === "accept" || action === "fix");
+  await audit(adminId, reviewed ? `question.review_${action}` : `question.${action}`, questionId, {
     before: { status: q.status, prompt: q.prompt, options: q.options, correct: q.correct_option },
     note,
   });
-  return { ok: true };
+  return reviewed ? { ok: true, reviewed } : { ok: true };
 }
 
 // Admin browsing ---------------------------------------------------------------------------
@@ -470,6 +488,7 @@ export interface AdminQuestionRow {
   status: string;
   resolution: string | null;
   verifiability: Verifiability;
+  admin_reviewed_at: Date | null;
   subtype_code: string;
   author_name: string;
   sprint_name: string;
@@ -501,7 +520,9 @@ function searchMatch(search: string) {
 function filterWhere(f: AdminQuestionFilters) {
   return sql`
     ${f.sprintId ? sql`q.sprint_id = ${f.sprintId}` : sql`true`}
-    and ${f.status ? sql`q.status = ${f.status}` : sql`true`}
+    and ${f.status === "unreviewed" ? sql`q.status = 'written' and q.admin_reviewed_at is null`
+      : f.status === "reviewed" ? sql`q.status = 'written' and q.admin_reviewed_at is not null`
+      : f.status ? sql`q.status = ${f.status}` : sql`true`}
     and ${f.subtypeId ? sql`q.subtype_id = ${f.subtypeId}` : sql`true`}
     and ${f.verifiability ? sql`q.verifiability = ${f.verifiability}` : sql`true`}
     and ${f.authorId ? sql`q.author_id = ${f.authorId}` : sql`true`}
@@ -518,7 +539,7 @@ export async function adminListQuestions(f: AdminQuestionFilters): Promise<{ row
   const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from questions q where ${where}`;
   const page = Math.max(1, f.page ?? 1);
   const rows = await sql`
-    select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, st.code as subtype_code,
+    select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, q.admin_reviewed_at, st.code as subtype_code,
       u.display_name as author_name, s.name as sprint_name, q.created_at,
       i.id as image_id, i.storage, i.storage_key, i.version,
       (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,

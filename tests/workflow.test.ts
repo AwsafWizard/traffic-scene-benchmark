@@ -856,4 +856,30 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(await vOf("bob1")).toBe(st.verifiability);
     expect(await m.sql`select 1 from audit_log where action = 'question.sync_verifiability' and target = ${question.bob1} and details->>'by' = 'migration 0017'`).toHaveLength(1);
   });
+
+  it("treats the admin's Accept before checking as a review: the question still goes to grounding", async () => {
+    const row = async (key: string) =>
+      (await m.sql<{ status: string; resolution: string | null; admin_reviewed_at: Date | null }[]>`
+        select status, resolution, admin_reviewed_at from questions where id = ${question[key]}`)[0];
+    expect((await row("bob1")).status).toBe("written");
+
+    expect(await m.questions.reviewQuestion(ids.admin, question.bob1, "accept", {})).toEqual({ ok: true, reviewed: true });
+    expect(await row("bob1")).toMatchObject({ status: "written", resolution: null, admin_reviewed_at: expect.any(Date) });
+    const fixed = await m.questions.reviewQuestion(ids.admin, question.bob1, "fix", { prompt: "How many buses, reviewed?" });
+    expect(fixed).toEqual({ ok: true, reviewed: true });
+    expect((await row("bob1")).status).toBe("written");
+    expect((await m.questions.adminListQuestions({ sprintId: null, status: "reviewed" })).rows.map((r) => r.id)).toContain(question.bob1);
+    expect((await m.questions.adminListQuestions({ sprintId: null, status: "unreviewed" })).rows.map((r) => r.id)).not.toContain(question.bob1);
+
+    // Migration 0018: questions accepted that way before go back to written, marked as reviewed.
+    await m.sql`update questions set status = 'accepted', resolution = 'admin_accepted', admin_reviewed_at = null where id = ${question.bob2}`;
+    const checkedAccepted = (await m.sql<{ id: string }[]>`
+      select q.id from questions q where q.status = 'accepted' and exists (select 1 from checks c where c.question_id = q.id) limit 1`)[0];
+    const migration = fs.readFileSync(path.join(__dirname, "..", "db", "migrations", "0018_admin_review_before_grounding.sql"), "utf8");
+    await m.sql.unsafe(migration.slice(migration.indexOf("with returning_q")));
+    expect(await row("bob2")).toMatchObject({ status: "written", resolution: null, admin_reviewed_at: expect.any(Date) });
+    expect(await m.sql`select 1 from audit_log where action = 'question.back_to_grounding' and target = ${question.bob2}`).toHaveLength(1);
+    // A question accepted after real checks is left alone.
+    expect((await m.sql<{ status: string }[]>`select status from questions where id = ${checkedAccepted.id}`)[0].status).toBe("accepted");
+  });
 });
