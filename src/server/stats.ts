@@ -1,8 +1,10 @@
 import "server-only";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 import type { QuestionType, Verifiability } from "./engine";
 import { fleissKappa, pairwiseAgreement } from "./metrics";
 import type { Mark } from "./marks";
+import { oneStatement, type Row } from "./one";
 import type { Option } from "./questions";
 import type { StoredImage } from "./storage";
 
@@ -11,7 +13,16 @@ import type { StoredImage } from "./storage";
  * across all of them (sprintId null).
  */
 
-const scope = (sprintId: number | null) => (sprintId ? sql`q.sprint_id = ${sprintId}` : sql`true`);
+/**
+ * One sprint, as an id or as SQL that yields one (a page's resolved scope, see
+ * admin/scope); null means across all sprints.
+ */
+export type SprintRef = number | Fragment | null;
+
+const scope = (sprintId: SprintRef) => (sprintId ? sql`q.sprint_id = ${sprintId}` : sql`true`);
+
+/** Rows for each part of a loader, as oneStatement returns them. */
+type RowsOf<P> = Record<keyof P, Row[]>;
 
 /** SQL for "this check has nothing left to do", mirroring engine.checkComplete. */
 const COMPLETE = sql`(c.blind_choice is not null and (c.judgment is not null or not (
@@ -62,15 +73,14 @@ export interface Overview {
   sampleSize: number;
 }
 
-export async function overview(sprintId: number | null): Promise<Overview> {
+/** The overview's reads, as parts for one statement (see oneStatement). */
+export function overviewParts(sprintId: SprintRef) {
   const where = scope(sprintId);
-
-  // Independent reads, sent together so the page waits for the slowest, not the sum.
-  const [statusRows, bySubtype, byTag, flagReasons, [checks], agreement, models, [{ n: sampleSize }]] = await Promise.all([
-    sql<{ status: keyof StatusCounts; verifiability: Verifiability; n: number }[]>`
+  return {
+    ov_status: sql`
       select status, verifiability, count(*)::int as n from questions q where ${where} group by status, verifiability`,
 
-    sql<SubtypeStat[]>`
+    ov_subtypes: sql`
       select c.code as category_code, c.name as category_name, st.id as subtype_id, st.code, st.name, st.verifiability,
         count(q.id) filter (where q.status = 'written')::int as written,
         count(q.id) filter (where q.status = 'checking')::int as checking,
@@ -84,7 +94,7 @@ export async function overview(sprintId: number | null): Promise<Overview> {
       group by c.code, c.name, c.sort, st.id, st.code, st.name, st.verifiability, st.sort
       order by c.sort, st.sort, st.code`,
 
-    sql<{ group: string; tag: string; accepted: number; flagged: number; total: number }[]>`
+    ov_tags: sql`
       select g.name as group, t.name as tag,
         count(distinct q.id) filter (where q.status = 'accepted')::int as accepted,
         count(distinct q.id) filter (where q.status = 'flagged')::int as flagged,
@@ -94,17 +104,17 @@ export async function overview(sprintId: number | null): Promise<Overview> {
       join questions q on q.image_id = it.image_id and ${where}
       group by g.name, g.sort, t.name, t.sort order by g.sort, t.sort`,
 
-    sql<{ reason: string; n: number }[]>`
+    ov_flags: sql`
       select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
       where ${where} and status = 'flagged' group by resolution order by n desc`,
 
-    sql<{ total: number; complete: number }[]>`
+    ov_checks: sql`
       select count(*)::int as total, count(*) filter (where ${COMPLETE})::int as complete
       from checks c join questions q on q.id = c.question_id where ${where} and q.status <> 'dropped'`,
 
-    agreementStats(sprintId),
+    ov_agreement: agreementSql(sprintId),
 
-    sql<{ model: string; answered: number; correct: number }[]>`
+    ov_models: sql`
       select m.name as model, count(*)::int as answered,
         count(*) filter (where a.chosen_option = q.correct_option)::int as correct
       from (select distinct on (question_id, model_id) * from model_answers where error is null
@@ -113,10 +123,24 @@ export async function overview(sprintId: number | null): Promise<Overview> {
       where ${where} and q.status <> 'dropped'
       group by m.name order by m.name`,
 
-    sql<{ n: number }[]>`
+    ov_sample: sql`
       select count(*)::int as n from model_samples ms join questions q on q.id = ms.question_id where ${where}`,
-  ]);
+  };
+}
 
+export async function overview(sprintId: SprintRef): Promise<Overview> {
+  return overviewFrom(await oneStatement(overviewParts(sprintId)));
+}
+
+export function overviewFrom(r: RowsOf<ReturnType<typeof overviewParts>>): Overview {
+  const statusRows = r.ov_status as { status: keyof StatusCounts; verifiability: Verifiability; n: number }[];
+  const bySubtype = r.ov_subtypes as SubtypeStat[];
+  const byTag = r.ov_tags as Overview["byTag"];
+  const flagReasons = r.ov_flags as Overview["flagReasons"];
+  const checks = r.ov_checks[0] as Overview["checks"];
+  const agreement = agreementFrom(r.ov_agreement as AgreementRow[]);
+  const models = r.ov_models as Overview["models"];
+  const sampleSize = (r.ov_sample[0]?.n ?? 0) as number;
   const status = emptyCounts();
   const byVerifiability = { V: emptyCounts(), C: emptyCounts(), I: emptyCounts() };
   for (const r of statusRows) {
@@ -131,15 +155,18 @@ export async function overview(sprintId: number | null): Promise<Overview> {
   return { status, byVerifiability, bySubtype, byTag, flagReasons, checks, agreement, models, sampleSize };
 }
 
-async function agreementStats(sprintId: number | null): Promise<AgreementStats> {
-  const rows = await sql<{ question_id: string; verifiability: Verifiability; question_type: QuestionType; correct_option: string; status: string;
-    role: string | null; blind_choice: string | null; judgment: string | null }[]>`
+type AgreementRow = { question_id: string; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
+  status: string; role: string | null; blind_choice: string | null; judgment: string | null };
+
+function agreementSql(sprintId: SprintRef): Fragment {
+  return sql`
     select q.id as question_id, q.verifiability, q.question_type, q.correct_option, q.status, c.role, c.blind_choice, c.judgment
     from checks c join questions q on q.id = c.question_id
     where ${scope(sprintId)} and q.status <> 'dropped' and c.blind_choice is not null`;
+}
 
-  type Row = (typeof rows)[number];
-  const byQuestion = new Map<string, Row[]>();
+function agreementFrom(rows: AgreementRow[]): AgreementStats {
+  const byQuestion = new Map<string, AgreementRow[]>();
   for (const r of rows) byQuestion.set(r.question_id, [...(byQuestion.get(r.question_id) ?? []), r]);
 
   const stats: AgreementStats = {
@@ -208,9 +235,13 @@ export interface AnnotatorRow {
   avg_seconds: number | null;
 }
 
-export async function annotatorTable(sprintId: number | null): Promise<AnnotatorRow[]> {
+export async function annotatorTable(sprintId: SprintRef): Promise<AnnotatorRow[]> {
+  return (await oneStatement({ rows: annotatorTableSql(sprintId) })).rows as AnnotatorRow[];
+}
+
+export function annotatorTableSql(sprintId: SprintRef): Fragment {
   const where = scope(sprintId);
-  return sql<AnnotatorRow[]>`
+  return sql`
     select u.id, u.number, u.display_name, u.username, u.active,
       coalesce(w.written, 0)::int as written, coalesce(w.accepted, 0)::int as accepted, coalesce(w.flagged, 0)::int as flagged,
       coalesce(k.total, 0)::int as checks_total, coalesce(k.done, 0)::int as checks_done,
@@ -242,10 +273,26 @@ export interface AnnotatorDetail {
   activity: { day: string; written: number; checked: number }[];
 }
 
-export async function annotatorDetail(userId: string, sprintId: number | null): Promise<AnnotatorDetail> {
+export async function annotatorDetail(userId: string, sprintId: SprintRef): Promise<AnnotatorDetail> {
+  return annotatorDetailFrom(await oneStatement(annotatorDetailParts(userId, sprintId)));
+}
+
+export function annotatorDetailFrom(r: RowsOf<ReturnType<typeof annotatorDetailParts>>): AnnotatorDetail {
+  return {
+    bySubtype: r.ad_subtypes as AnnotatorDetail["bySubtype"],
+    flagReasons: r.ad_flags as AnnotatorDetail["flagReasons"],
+    judgments: r.ad_judgments as AnnotatorDetail["judgments"],
+    specials: r.ad_specials as AnnotatorDetail["specials"],
+    recentReasons: r.ad_reasons as AnnotatorDetail["recentReasons"],
+    activity: r.ad_activity as AnnotatorDetail["activity"],
+  };
+}
+
+/** One annotator's breakdown, as parts for one statement. */
+export function annotatorDetailParts(userId: string, sprintId: SprintRef) {
   const where = scope(sprintId);
-  const [bySubtype, flagReasons, judgments, specials, recentReasons, activity] = await Promise.all([
-    sql<AnnotatorDetail["bySubtype"]>`
+  return {
+    ad_subtypes: sql`
       select st.code, st.name, q.verifiability,
         count(*) filter (where q.status <> 'dropped')::int as written,
         count(*) filter (where q.status = 'accepted')::int as accepted,
@@ -253,16 +300,16 @@ export async function annotatorDetail(userId: string, sprintId: number | null): 
       from questions q join subtypes st on st.id = q.subtype_id
       where q.author_id = ${userId} and ${where}
       group by st.code, st.name, st.sort, q.verifiability order by st.code`,
-    sql<{ reason: string; n: number }[]>`
+    ad_flags: sql`
       select coalesce(resolution, 'unknown') as reason, count(*)::int as n from questions q
       where q.author_id = ${userId} and ${where} and q.status = 'flagged' group by resolution order by n desc`,
-    sql<{ judgment: string; n: number }[]>`
+    ad_judgments: sql`
       select c.judgment, count(*)::int as n from checks c join questions q on q.id = c.question_id
       where c.checker_id = ${userId} and ${where} and c.judgment is not null group by c.judgment order by n desc`,
-    sql<{ choice: string; n: number }[]>`
+    ad_specials: sql`
       select c.blind_choice as choice, count(*)::int as n from checks c join questions q on q.id = c.question_id
       where c.checker_id = ${userId} and ${where} and c.blind_choice in ('none', 'cant_tell') group by c.blind_choice`,
-    sql<AnnotatorDetail["recentReasons"]>`
+    ad_reasons: sql`
       select * from (
         select q.id as question_id, st.code as subtype, c.judgment as kind, c.judgment_reason as text, c.judged_at as at
         from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
@@ -272,15 +319,14 @@ export async function annotatorDetail(userId: string, sprintId: number | null): 
         from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
         where c.checker_id = ${userId} and ${where} and c.blind_note is not null
       ) r order by at desc limit 25`,
-    sql<AnnotatorDetail["activity"]>`
+    ad_activity: sql`
       with days as (select generate_series(current_date - 29, current_date, interval '1 day')::date as day)
       select to_char(d.day, 'YYYY-MM-DD') as day,
         (select count(*)::int from questions q where q.author_id = ${userId} and q.created_at::date = d.day and ${where}) as written,
         (select count(*)::int from checks c join questions q on q.id = c.question_id
           where c.checker_id = ${userId} and c.blind_at::date = d.day and ${where}) as checked
       from days d order by d.day`,
-  ]);
-  return { bySubtype, flagReasons, judgments, specials, recentReasons, activity };
+  };
 }
 
 // One question -------------------------------------------------------------------------------
@@ -336,39 +382,50 @@ export interface QuestionDetail {
 }
 
 export async function questionDetail(id: string): Promise<QuestionDetail | null> {
-  const [q] = await sql`
-    select q.*, s.name as sprint_name, u.display_name as author_name,
-      c.code || '. ' || c.name as category, st.code || ' ' || st.name as subtype, st.system as uncategorised,
-      i.storage, i.storage_key, i.version,
-      exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample,
-      (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice,
-      (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer
-    from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
-    join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
-    join images i on i.id = q.image_id where q.id = ${id}`;
-  if (!q) return null;
-  const [tags, checks, modelAnswers, history] = await Promise.all([
-    sql<{ group: string; tag: string }[]>`
-      select g.name as group, t.name as tag from image_tags it join tags t on t.id = it.tag_id
-      join tag_groups g on g.id = t.group_id where it.image_id = ${q.image_id} order by g.sort, t.sort`,
-    sql<QuestionDetail["checks"]>`
+  return questionDetailFrom(await oneStatement(questionDetailParts(id)));
+}
+
+/** One question with everything the admin's question page shows, as parts for one statement. */
+export function questionDetailParts(id: string) {
+  return {
+    qd_question: sql`
+      select q.*, s.name as sprint_name, u.display_name as author_name,
+        c.code || '. ' || c.name as category, st.code || ' ' || st.name as subtype, st.system as uncategorised,
+        i.storage, i.storage_key, i.version,
+        exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample,
+        (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice,
+        (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer
+      from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
+      join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
+      join images i on i.id = q.image_id where q.id = ${id}`,
+    // Through the question, so it doesn't have to wait for the question's image id.
+    qd_tags: sql`
+      select g.name as group, t.name as tag from questions q join image_tags it on it.image_id = q.image_id
+      join tags t on t.id = it.tag_id join tag_groups g on g.id = t.group_id
+      where q.id = ${id} order by g.sort, t.sort`,
+    qd_checks: sql`
       select c.id, u.display_name as checker_name, c.role, c.option_order, c.blind_choice, c.blind_note,
         c.judgment, c.judgment_reason, c.odd_one, c.opened_at, c.blind_at, c.judged_at
       from checks c join users u on u.id = c.checker_id where c.question_id = ${id}
       order by c.blind_at nulls last, c.created_at`,
-    sql<QuestionDetail["modelAnswers"]>`
+    qd_models: sql`
       select a.id, m.name as model, a.chosen_option, a.raw_output, a.source, a.error, a.created_at
       from model_answers a join models m on m.id = a.model_id where a.question_id = ${id} order by a.created_at desc`,
-    sql<QuestionDetail["history"]>`
+    qd_history: sql`
       select l.action, u.display_name as actor, l.details, l.created_at from audit_log l
       left join users u on u.id = l.actor_id where l.target = ${id} order by l.created_at desc`,
-  ]);
+  };
+}
+
+export function questionDetailFrom(r: RowsOf<ReturnType<typeof questionDetailParts>>): QuestionDetail | null {
+  const q = r.qd_question[0];
+  if (!q) return null;
   return {
     ...(q as unknown as QuestionDetail),
     image: { id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version },
-    tags,
-    checks,
-    modelAnswers,
-    history,
+    tags: r.qd_tags as QuestionDetail["tags"],
+    checks: r.qd_checks as QuestionDetail["checks"],
+    modelAnswers: r.qd_models as QuestionDetail["modelAnswers"],
+    history: r.qd_history as QuestionDetail["history"],
   };
 }

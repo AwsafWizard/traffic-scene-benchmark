@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormStatus } from "react-dom";
+import { Spinner } from "./components";
 import { button } from "./styles";
 
 export default function SubmitButton({
@@ -10,6 +11,7 @@ export default function SubmitButton({
   name,
   value,
   confirm,
+  autoFocus,
 }: {
   children: React.ReactNode;
   pending?: string;
@@ -17,6 +19,7 @@ export default function SubmitButton({
   name?: string;
   value?: string;
   confirm?: string;
+  autoFocus?: boolean;
 }) {
   const status = useFormStatus();
   return (
@@ -25,12 +28,19 @@ export default function SubmitButton({
       name={name}
       value={value}
       disabled={status.pending}
+      autoFocus={autoFocus}
       className={className}
       onClick={(event) => {
         if (confirm && !window.confirm(confirm)) event.preventDefault();
       }}
     >
-      {status.pending ? pending : children}
+      {status.pending ? (
+        <span className="inline-flex items-center gap-2">
+          <Spinner className="h-3.5 w-3.5" /> {pending}
+        </span>
+      ) : (
+        children
+      )}
     </button>
   );
 }

@@ -1,6 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { audit } from "./audit";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 import { decryptSecret, encryptSecret, encryptionConfigured } from "./secrets";
 
@@ -52,11 +53,13 @@ export const PRESETS: { label: string; kind: ConnectionKind; base_url: string; n
 const fail = (error: string) => ({ ok: false as const, error });
 
 export async function listConnections(): Promise<Connection[]> {
-  return sql<Connection[]>`
+  return sql<Connection[]>`${listConnectionsSql()}`;
+}
+
+export const listConnectionsSql = (): Fragment => sql`
     select c.id, c.name, c.kind, c.base_url, c.key_hint, c.api_key_enc is not null as has_key, c.active,
       (select count(*)::int from models m where m.connection_id = c.id) as models
     from api_connections c order by c.name`;
-}
 
 function checkUrl(kind: ConnectionKind, url: string): string | null {
   if (kind !== "openai_compatible") return null;

@@ -1,15 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
-import { getSprint, liveSprint, sprintAssignments, sprintGrounders, sprintTeam, type Assignment, type Sprint } from "@/server/sprints";
-import { getTaxonomy } from "@/server/taxonomy";
-import { listAnnotators } from "@/server/users";
+import {
+  getSprintSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
+  type Assignment, type Sprint, type SprintGrounder, type TeamMember,
+} from "@/server/sprints";
+import { taxonomySql, type Category } from "@/server/taxonomy";
+import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
 import { Notice, PageHeader, pct, Progress, Stat, StatusBadge } from "../../../ui/components";
 import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
-import { button, buttonDanger, buttonSecondary, card, input, label, select, td, th } from "../../../ui/styles";
+import { PenLine, Play, Save, Shuffle, UserPlus, Users } from "lucide-react";
+import { button, buttonDanger, buttonSecondary, card, icon, input, label, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
 import TeamPicker from "./TeamPicker";
 
@@ -81,22 +85,22 @@ function StageTrack({ sprint }: { sprint: Sprint }) {
 }
 
 export default async function SprintPage({ params }: PageProps<"/admin/sprints/[id]">) {
-  await requireAdmin();
   const id = Number((await params).id);
-  const sprint = Number.isInteger(id) ? await getSprint(id) : null;
-  if (!sprint) notFound();
+  if (!Number.isInteger(id)) notFound();
 
   // A check is done once the checker has answered, plus judged the setter's answer where the flow asks for that.
   const checkDone = sql`c.blind_choice is not null and (c.judgment is not null or not (q.verifiability = 'I'
     or q.question_type = 'description' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option)))`;
-  const [assignments, annotators, taxonomy, grounders, team, live, [counts], checkerLoad] = await Promise.all([
-    sprintAssignments(id),
-    listAnnotators({ activeOnly: true }),
-    getTaxonomy({ activeOnly: true }),
-    sprintGrounders(id),
-    sprintTeam(id),
-    liveSprint(),
-    sql<{ written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number }[]>`
+  // One statement: the admin check, the sprint and every read (see server/adminPages).
+  const { rows } = await adminStatement({
+    sprint: getSprintSql(id),
+    assignments: sprintAssignmentsSql(id),
+    annotators: listAnnotatorsSql({ activeOnly: true }),
+    taxonomy: taxonomySql({ activeOnly: true }),
+    grounders: sprintGroundersSql(id),
+    team: sprintTeamSql(id),
+    live: liveSprintSql(),
+    counts: sql`
       select
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written' and verifiability <> 'V') as ci,
@@ -107,11 +111,21 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id} and ${checkDone}) as checks_done,
         (select count(*)::int from model_samples where sprint_id = ${id}) as sample`,
-    sql<{ checker_id: string; total: number; done: number }[]>`
+    checkerLoad: sql`
       select c.checker_id, count(*)::int as total, count(*) filter (where ${checkDone})::int as done
       from checks c join questions q on q.id = c.question_id
       where q.sprint_id = ${id} group by c.checker_id`,
-  ]);
+  });
+  const sprint = (rows.sprint[0] as Sprint | undefined) ?? null;
+  if (!sprint) notFound();
+  const assignments = rows.assignments as Assignment[];
+  const annotators = rows.annotators as Annotator[];
+  const taxonomy = rows.taxonomy as Category[];
+  const grounders = rows.grounders as SprintGrounder[];
+  const team = rows.team as TeamMember[];
+  const live = (rows.live[0] as Sprint | undefined) ?? null;
+  const counts = rows.counts[0] as { written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number };
+  const checkerLoad = rows.checkerLoad as { checker_id: string; total: number; done: number }[];
   // Another sprint that is live blocks resuming this one.
   const liveNow = live && live.id !== id ? live : null;
 
@@ -239,7 +253,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <p className="text-sm text-muted">Annotators see nothing until writing starts.</p>
             <ActionForm action={sprintOpAction}>
               {hidden}{op("start_writing")}
-              <SubmitButton className={button} pending="Starting…" confirm="Start writing? Annotators will see their topics.">Start writing</SubmitButton>
+              <SubmitButton className={button} pending="Starting…" confirm="Start writing? Annotators will see their topics."><PenLine className={icon} aria-hidden="true" /> Start writing</SubmitButton>
             </ActionForm>
           </>
         )}
@@ -285,16 +299,16 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                   pending="Assigning…"
                   confirm={drawn ? "Reassign every question at random? The checkers picked so far, including your changes, are replaced." : undefined}
                 >
-                  {drawn ? "Reassign all at random" : "Assign questions at random"}
+                  <Shuffle className={icon} aria-hidden="true" /> {drawn ? "Reassign all at random" : "Assign questions at random"}
                 </SubmitButton>
               </ActionForm>
               {drawn && counts.missing > 0 && (
                 <ActionForm action={sprintOpAction}>
                   {hidden}{op("draw_missing")}
-                  <SubmitButton className={button} pending="Assigning…">Fill in missing ({counts.missing})</SubmitButton>
+                  <SubmitButton className={button} pending="Assigning…"><UserPlus className={icon} aria-hidden="true" /> Fill in missing ({counts.missing})</SubmitButton>
                 </ActionForm>
               )}
-              {drawn && <Link href={`/admin/sprints/${id}/grounding`} className={buttonSecondary}>Review and edit checkers</Link>}
+              {drawn && <Link href={`/admin/sprints/${id}/grounding`} className={buttonSecondary}><Users className={icon} aria-hidden="true" /> Review and edit checkers</Link>}
               {readyToVerify && (
                 <ActionForm action={sprintOpAction}>
                   {hidden}{op("start_verification")}
@@ -303,7 +317,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                     pending="Starting…"
                     confirm={`Start verification? Writing locks and ${counts.written} questions go to their checkers.${topicsMet < assignments.length ? " Targets aren't all met yet." : ""}`}
                   >
-                    Start verification
+                    <Play className={icon} aria-hidden="true" /> Start verification
                   </SubmitButton>
                 </ActionForm>
               )}
@@ -520,7 +534,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           )}
           {teamEditable && (
             <div className="flex items-center gap-3">
-              <SubmitButton pending="Saving…">Save team</SubmitButton>
+              <SubmitButton pending="Saving…"><Save className={icon} aria-hidden="true" /> Save team</SubmitButton>
               <span className="text-xs text-muted">{team.length} on the team</span>
             </div>
           )}

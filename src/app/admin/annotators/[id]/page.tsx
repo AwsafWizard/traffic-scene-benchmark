@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement, scopeRef } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { annotatorDetail, annotatorTable } from "@/server/stats";
-import { getAnnotator } from "@/server/users";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
+import { annotatorDetailFrom, annotatorDetailParts, annotatorTableSql, type AnnotatorRow } from "@/server/stats";
+import { getAnnotatorSql, type Annotator } from "@/server/users";
 import { renameAnnotatorAction, resetPasswordAction, setActiveAction } from "../../../actions/admin";
 import { PageHeader, pct, Stat, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, input, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
 import SettingsTabs from "../../SettingsTabs";
-import { resolveScope, ScopePicker } from "../../scope";
+import { ScopePicker } from "../../scope";
 
 const JUDGMENT_LABEL: Record<string, string> = {
   setter_mistake: "Said the setter made a mistake",
@@ -26,15 +27,21 @@ const JUDGMENT_LABEL: Record<string, string> = {
 };
 
 export default async function AnnotatorPage({ params, searchParams }: PageProps<"/admin/annotators/[id]">) {
-  await requireAdmin();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const [person, { sprints, sprintId, value }] = await Promise.all([
-    getAnnotator(id),
-    searchParams.then((p) => resolveScope(p.sprint)),
-  ]);
+  // One statement: the admin check, the sprint scope and every read (see server/adminPages).
+  const param = (await searchParams).sprint;
+  const ref = scopeRef(param);
+  const r = await adminStatement(
+    { person: getAnnotatorSql(id), sprints: listSprintsSql(), table: annotatorTableSql(ref), ...annotatorDetailParts(id, ref) },
+    param,
+  );
+  const person = (r.rows.person[0] as Annotator | undefined) ?? null;
   if (!person) notFound();
-  const [table, d] = await Promise.all([annotatorTable(sprintId), annotatorDetail(id, sprintId)]);
+  const sprints = r.rows.sprints as SprintListRow[];
+  const { scopeValue: value } = r;
+  const table = r.rows.table as AnnotatorRow[];
+  const d = annotatorDetailFrom(r.rows);
   const [summary] = table.filter((r) => r.id === id);
   const maxDay = Math.max(1, ...d.activity.map((a) => a.written + a.checked));
 

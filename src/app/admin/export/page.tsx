@@ -1,12 +1,12 @@
-import { requireAdmin } from "@/server/auth";
-import { listSprints } from "@/server/sprints";
+import { adminStatement } from "@/server/adminPages";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { PageHeader } from "../../ui/components";
 import { button, card, hint, label, select } from "../../ui/styles";
 
 export default async function ExportPage({ searchParams }: PageProps<"/admin/export">) {
-  await requireAdmin();
-  const sprints = await listSprints();
-  const { sprint } = await searchParams;
+  // One statement: the admin check and every read (see server/adminPages).
+  const [{ rows }, { sprint }] = await Promise.all([adminStatement({ sprints: listSprintsSql() }), searchParams]);
+  const sprints = rows.sprints as SprintListRow[];
 
   return (
     <div className="space-y-6">

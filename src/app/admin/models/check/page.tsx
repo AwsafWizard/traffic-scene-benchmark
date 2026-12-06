@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement, scopeRef } from "@/server/adminPages";
 import { sql } from "@/server/db";
-import { listModels, modelSpend } from "@/server/models";
+import { listModelsFrom, listModelsSql, modelSpendFrom, modelSpendSql } from "@/server/models";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { Notice, PageHeader, pct, StatusBadge } from "../../../ui/components";
 import { card, td, th } from "../../../ui/styles";
-import { resolveScope, ScopePicker } from "../../scope";
+import { ScopePicker } from "../../scope";
 import Runner from "./Runner";
 
 // Server actions started from this page may wait on a slow model.
@@ -21,9 +22,29 @@ interface SampleRow {
 }
 
 export default async function ModelCheckPage({ searchParams }: PageProps<"/admin/models/check">) {
-  await requireAdmin();
-  const { sprints, sprintId, value } = await resolveScope((await searchParams).sprint);
-  const [models, spend] = await Promise.all([listModels({ activeOnly: true }), modelSpend()]);
+  // One statement: the admin check, the sprint scope and every read (see server/adminPages).
+  const param = (await searchParams).sprint;
+  const r = await adminStatement(
+    {
+      sprints: listSprintsSql(),
+      models: listModelsSql({ activeOnly: true }),
+      spend: modelSpendSql(),
+      // Each sample question with the latest answer per model (null = an error was recorded).
+      samples: sql`
+        select q.id, q.code, q.prompt, q.status, st.code as subtype, q.correct_option,
+          (select jsonb_object_agg(a.model_id::text, a.chosen_option) from (
+            select distinct on (model_id) model_id, chosen_option from model_answers
+            where question_id = q.id order by model_id, created_at desc) a) as answers
+        from model_samples ms join questions q on q.id = ms.question_id join subtypes st on st.id = q.subtype_id
+        where ms.sprint_id = ${scopeRef(param)}
+        order by st.sort, st.code, q.created_at`,
+    },
+    param,
+  );
+  const sprints = r.rows.sprints as SprintListRow[];
+  const { scopeId: sprintId, scopeValue: value } = r;
+  const models = listModelsFrom(r.rows.models as Parameters<typeof listModelsFrom>[0]);
+  const spend = modelSpendFrom(r.rows.spend as Parameters<typeof modelSpendFrom>[0]);
 
   if (!sprintId) {
     return (
@@ -34,15 +55,7 @@ export default async function ModelCheckPage({ searchParams }: PageProps<"/admin
     );
   }
 
-  // Each sample question with the latest answer per model (null = an error was recorded).
-  const rows = await sql<SampleRow[]>`
-    select q.id, q.code, q.prompt, q.status, st.code as subtype, q.correct_option,
-      (select jsonb_object_agg(a.model_id::text, a.chosen_option) from (
-        select distinct on (model_id) model_id, chosen_option from model_answers
-        where question_id = q.id order by model_id, created_at desc) a) as answers
-    from model_samples ms join questions q on q.id = ms.question_id join subtypes st on st.id = q.subtype_id
-    where ms.sprint_id = ${sprintId}
-    order by st.sort, st.code, q.created_at`;
+  const rows = r.rows.samples as SampleRow[];
 
   return (
     <div className="space-y-6">

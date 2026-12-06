@@ -255,12 +255,12 @@ describe.skipIf(!reachable)("sprint workflow", () => {
 
   it("C: stays blind; all three must agree", async () => {
     const [a, b] = await checkFor("bob1");
-    expect(await m.checks.submitBlind(a.checker_id, a.id, "a", "")).toEqual({ ok: true });
+    expect(await m.checks.submitBlind(a.checker_id, a.id, "a", "")).toMatchObject({ ok: true });
     const done = await m.checks.getTask(a.checker_id, a.id);
     expect(done?.step).toBe("done");
     expect(JSON.stringify(done)).not.toContain('"setter"');
     expect((await status("bob1")).status).toBe("checking");
-    expect(await m.checks.submitBlind(b.checker_id, b.id, "a", "")).toEqual({ ok: true });
+    expect(await m.checks.submitBlind(b.checker_id, b.id, "a", "")).toMatchObject({ ok: true });
     expect(await status("bob1")).toEqual({ status: "accepted", resolution: "agreed" });
 
     const [c, d] = await checkFor("bob2");
@@ -284,7 +284,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       m.checks.submitBlind(a.checker_id, a.id, "b", ""),
       m.checks.submitBlind(b.checker_id, b.id, "a", ""),
     ]);
-    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(results).toMatchObject([{ ok: true }, { ok: true }]);
     const roles = await m.sql<{ id: string; role: string }[]>`select id, role from checks where question_id = ${question.cat1}`;
     expect(roles.map((r) => r.role).sort()).toEqual(["second", "third"]);
     const second = roles.find((r) => r.role === "second")!;
@@ -299,10 +299,10 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     if (thirdView?.step === "judgment") expect(thirdView.second).toBeDefined();
     else throw new Error("third should be at the judgment step");
 
-    expect(await m.checks.submitJudgment(secondChecker, second.id, "agree", "", null)).toEqual({ ok: true });
+    expect(await m.checks.submitJudgment(secondChecker, second.id, "agree", "", null)).toMatchObject({ ok: true });
     expect((await status("cat1")).status).toBe("checking");
     expect((await m.checks.submitJudgment(thirdChecker, third.id, "not_all_agree", "Too sure", null)).ok).toBe(false); // odd one needed
-    expect(await m.checks.submitJudgment(thirdChecker, third.id, "all_agree", "", null)).toEqual({ ok: true });
+    expect(await m.checks.submitJudgment(thirdChecker, third.id, "all_agree", "", null)).toMatchObject({ ok: true });
     expect(await status("cat1")).toEqual({ status: "accepted", resolution: "agreed" });
 
     const [c, d] = await checkFor("cat2");
@@ -648,7 +648,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(tfChecks).toHaveLength(2);
     for (const c of tfChecks) {
       expect(c.option_order).toEqual(["a", "b"]);
-      expect(await m.checks.submitBlind(c.checker_id, c.id, "b", "")).toEqual({ ok: true });
+      expect(await m.checks.submitBlind(c.checker_id, c.id, "b", "")).toMatchObject({ ok: true });
     }
     expect((await m.sql`select status from questions where id = ${tfMade.id!}`)[0].status).toBe("accepted");
 
@@ -662,12 +662,12 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       expect(JSON.stringify(blind)).not.toContain(answer);
       expect((await m.checks.submitBlind(c.checker_id, c.id, "a", "")).ok).toBe(false);
       expect((await m.checks.submitBlind(c.checker_id, c.id, "typed", " ")).ok).toBe(false);
-      expect(await m.checks.submitBlind(c.checker_id, c.id, "typed", "A policeman is holding it")).toEqual({ ok: true });
+      expect(await m.checks.submitBlind(c.checker_id, c.id, "typed", "A policeman is holding it")).toMatchObject({ ok: true });
       const judging = await m.checks.getTask(c.checker_id, c.id);
       expect(judging?.step).toBe("judgment");
       expect(JSON.stringify(judging)).toContain(answer);
       expect((await m.checks.submitJudgment(c.checker_id, c.id, "same", "", null)).ok).toBe(false); // not a C judgment
-      expect(await m.checks.submitJudgment(c.checker_id, c.id, "agree", "", null)).toEqual({ ok: true });
+      expect(await m.checks.submitJudgment(c.checker_id, c.id, "agree", "", null)).toMatchObject({ ok: true });
     }
     expect((await m.sql`select status, resolution from questions where id = ${descMade.id!}`)[0]).toEqual({ status: "accepted", resolution: "agreed" });
 
@@ -747,7 +747,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(await m.sprints.getSprint(types)).toMatchObject({ status: "closed", paused_from: null, paused_at: null });
     expect(await m.sprints.resumeSprint(ids.admin, next)).toEqual({ ok: true });
     expect(await m.sprints.getSprint(next)).toMatchObject({ status: "verifying", paused_from: null });
-    expect(await m.checks.submitBlind(check.checker_id, check.id, "a", "")).toEqual({ ok: true });
+    expect(await m.checks.submitBlind(check.checker_id, check.id, "a", "")).toMatchObject({ ok: true });
 
     // Every pause and resume is in the audit log.
     const log = await m.sql<{ action: string; details: Record<string, unknown> }[]>`

@@ -1,10 +1,9 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
-import { actionUser, AuthError } from "@/server/auth";
-import { nextTaskId, submitBlind, submitJudgment } from "@/server/checks";
-import { sql } from "@/server/db";
+import { actionUser, AuthError, meQuery } from "@/server/auth";
+import { nextTaskId, submitBlind, submitJudgment, type CheckView } from "@/server/checks";
 import {
   createQuestion,
   deleteQuestion,
@@ -51,11 +50,9 @@ export async function registerUploadAction(
   source: VideoSource | null = null,
 ): Promise<{ id: string; src: string } | { error: string }> {
   try {
-    const user = await annotator();
-    const id = await registerCloudinaryUpload(user.id, result, cleanVideoSource(source));
-    const [image] = await sql<{ id: string; storage: "cloudinary"; storage_key: string; version: string }[]>`
-      select id, storage, storage_key, version from images where id = ${id}`;
-    return { id, src: imageSrc(image, 900) };
+    const id = await registerCloudinaryUpload(await meQuery(), result, cleanVideoSource(source));
+    // The verified upload result already holds everything the URL needs; no second query.
+    return { id, src: imageSrc({ id, storage: "cloudinary", storage_key: result.public_id, version: String(result.version) }, 900) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Upload failed." };
   }
@@ -64,8 +61,8 @@ export async function registerUploadAction(
 /** A link that plays one library video for about an hour. */
 export async function videoLinkAction(videoId: number): Promise<{ url: string; expiresAt: number } | { error: string }> {
   try {
-    await annotator();
-    const video = await getVideo(Number(videoId));
+    // Together, not one after the other: the video row tells nothing without a valid session.
+    const [, video] = await Promise.all([annotator(), getVideo(Number(videoId))]);
     if (!video?.active) return { error: "That video isn't available any more." };
     return await videoLink(video.repo, video.path);
   } catch (error) {
@@ -76,8 +73,7 @@ export async function videoLinkAction(videoId: number): Promise<{ url: string; e
 
 export async function saveImageTagsAction(imageId: string, tagIds: number[]): Promise<Result> {
   try {
-    const user = await annotator();
-    return await setImageTags(user.id, imageId, tagIds.filter(Number.isInteger));
+    return await setImageTags(await meQuery(), imageId, tagIds.filter(Number.isInteger));
   } catch (error) {
     return failure(error);
   }
@@ -96,10 +92,9 @@ function cleanInput(raw: QuestionInput): QuestionInput {
 
 export async function createQuestionAction(assignmentId: number, raw: QuestionInput): Promise<Result> {
   try {
-    const user = await annotator();
-    const result = await createQuestion(user.id, Number(assignmentId), cleanInput(raw));
-    if (result.ok) revalidatePath("/");
-    return result;
+    // One statement, the session check included. No revalidation: every page here is
+    // rendered per request, and revalidating would re-render the write page inside this save.
+    return await createQuestion(await meQuery(), Number(assignmentId), cleanInput(raw));
   } catch (error) {
     return failure(error);
   }
@@ -107,9 +102,9 @@ export async function createQuestionAction(assignmentId: number, raw: QuestionIn
 
 export async function updateQuestionAction(questionId: string, raw: QuestionInput): Promise<Result> {
   try {
-    const user = await annotator();
-    const result = await updateQuestion(user.id, String(questionId), cleanInput(raw));
-    if (result.ok) revalidatePath("/questions");
+    const result = await updateQuestion(await meQuery(), String(questionId), cleanInput(raw));
+    // Re-renders the edit page (its status notice) in this same response.
+    if (result.ok) refresh();
     return result;
   } catch (error) {
     return failure(error);
@@ -130,10 +125,14 @@ export async function resubmitQuestionAction(questionId: string): Promise<void> 
   redirect("/questions");
 }
 
-export async function submitBlindAction(checkId: string, choice: string, note: string): Promise<Result> {
+/**
+ * Check steps. The session is checked inside the save's own first statement, and
+ * the step answers with the task as it now stands: two database round trips in
+ * all (see saveStep in server/checks).
+ */
+export async function submitBlindAction(checkId: string, choice: string, note: string): Promise<Result & { task?: CheckView }> {
   try {
-    const user = await annotator();
-    return await submitBlind(user.id, String(checkId), String(choice), String(note ?? ""));
+    return await submitBlind(await meQuery(), String(checkId), String(choice), String(note ?? ""));
   } catch (error) {
     return failure(error);
   }
@@ -144,17 +143,16 @@ export async function submitJudgmentAction(
   judgment: string,
   reason: string,
   oddOne: string | null,
-): Promise<Result> {
+): Promise<Result & { task?: CheckView }> {
   try {
-    const user = await annotator();
-    return await submitJudgment(user.id, String(checkId), String(judgment), String(reason ?? ""), oddOne ? String(oddOne) : null);
+    return await submitJudgment(await meQuery(), String(checkId), String(judgment), String(reason ?? ""), oddOne ? String(oddOne) : null);
   } catch (error) {
     return failure(error);
   }
 }
 
 export async function goToNextTaskAction(): Promise<void> {
-  const user = await annotator();
-  const next = await nextTaskId(user.id);
+  // One statement; signed out, the queue is empty and the check page sends them to log in.
+  const next = await nextTaskId(await meQuery());
   redirect(next ? `/check/${next}` : "/check?done=1");
 }

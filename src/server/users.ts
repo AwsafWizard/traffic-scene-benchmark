@@ -1,6 +1,7 @@
 import "server-only";
 import { audit } from "./audit";
 import { endAllSessions, endOtherSessions } from "./auth";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 import {
   generatePassword,
@@ -23,18 +24,22 @@ export interface Annotator {
 }
 
 export async function listAnnotators({ activeOnly = false } = {}): Promise<Annotator[]> {
-  return sql<Annotator[]>`
+  return sql<Annotator[]>`${listAnnotatorsSql({ activeOnly })}`;
+}
+
+export const listAnnotatorsSql = ({ activeOnly = false } = {}): Fragment => sql`
     select id, number, username, display_name, active, last_login_at, created_at from users
     where role = 'annotator' and ${activeOnly ? sql`active` : sql`true`}
     order by active desc, display_name`;
-}
 
 export async function getAnnotator(id: string): Promise<Annotator | null> {
-  const [row] = await sql<Annotator[]>`
-    select id, number, username, display_name, active, last_login_at, created_at from users
-    where id = ${id} and role = 'annotator'`;
+  const [row] = await sql<Annotator[]>`${getAnnotatorSql(id)}`;
   return row ?? null;
 }
+
+export const getAnnotatorSql = (id: string): Fragment => sql`
+    select id, number, username, display_name, active, last_login_at, created_at from users
+    where id = ${id} and role = 'annotator'`;
 
 /** Creates an annotator and returns the generated password, which is never stored or shown again. */
 export async function createAnnotator(

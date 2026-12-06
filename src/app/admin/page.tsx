@@ -1,18 +1,24 @@
 import Link from "next/link";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement, scopeRef } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { overview } from "@/server/stats";
+import { listSprintsSql, type SprintListRow } from "@/server/sprints";
+import { overviewFrom, overviewParts, type SubtypeStat } from "@/server/stats";
 import Countdown from "../ui/Countdown";
 import { Notice, PageHeader, pct, Progress, Stat, VBadge } from "../ui/components";
 import { card, link, td, th } from "../ui/styles";
 import DeadlineForm from "./DeadlineForm";
-import { resolveScope, ScopePicker } from "./scope";
+import { ScopePicker } from "./scope";
 
 const fmt = (x: number | null, digits = 2) => (x === null ? "—" : x.toFixed(digits));
 
 export default async function AdminOverview({ searchParams }: PageProps<"/admin">) {
-  await requireAdmin();
-  const { sprints, sprintId, value } = await resolveScope((await searchParams).sprint);
+  // One statement: the admin check, the sprint scope and every read (see server/adminPages).
+  const param = (await searchParams).sprint;
+  const { rows, scopeId: sprintId, scopeValue: value } = await adminStatement(
+    { sprints: listSprintsSql(), ...overviewParts(scopeRef(param)) },
+    param,
+  );
+  const sprints = rows.sprints as SprintListRow[];
 
   if (sprints.length === 0) {
     return (
@@ -26,7 +32,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
     );
   }
 
-  const s = await overview(sprintId);
+  const s = overviewFrom(rows);
   const a = s.agreement;
   const decided = s.status.accepted + s.status.flagged;
   const categories = [...new Set(s.bySubtype.map((r) => `${r.category_code}. ${r.category_name}`))];
@@ -199,7 +205,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
   );
 }
 
-function SubtypeRows({ category, rows, value }: { category: string; rows: Awaited<ReturnType<typeof overview>>["bySubtype"]; value: string }) {
+function SubtypeRows({ category, rows, value }: { category: string; rows: SubtypeStat[]; value: string }) {
   return (
     <>
       <tr>

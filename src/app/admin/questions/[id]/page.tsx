@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
-import { buildPrompt, listModels, newOrder } from "@/server/models";
+import { buildPrompt, listModelsFrom, listModelsSql, newOrder } from "@/server/models";
 import { imageSrc } from "@/server/storage";
-import { questionDetail } from "@/server/stats";
-import { getTaxonomy } from "@/server/taxonomy";
+import { questionDetailFrom, questionDetailParts } from "@/server/stats";
+import { taxonomySql, type Category } from "@/server/taxonomy";
 import { adminAnswerAction, deleteQuestionAction, manualModelAnswerAction, moveQuestionAction, runModelAction } from "../../../actions/admin";
 import { PageHeader, StatusBadge, TypeBadge, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
@@ -38,12 +38,18 @@ function seconds(from: Date | null, to: Date | null): string {
 }
 
 export default async function AdminQuestionPage({ params }: PageProps<"/admin/questions/[id]">) {
-  await requireAdmin();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const q = await questionDetail(id);
+  // One statement: the admin check, the sprint scope and every read (see server/adminPages).
+  const { rows } = await adminStatement({
+    ...questionDetailParts(id),
+    models: listModelsSql({ activeOnly: true }),
+    taxonomy: taxonomySql(),
+  });
+  const q = questionDetailFrom(rows);
+  const models = listModelsFrom(rows.models as Parameters<typeof listModelsFrom>[0]);
+  const taxonomy = rows.taxonomy as Category[];
   if (!q) notFound();
-  const [models, taxonomy] = await Promise.all([listModels({ activeOnly: true }), getTaxonomy()]);
 
   const optionText = (choice: string | null, note: string | null) => {
     if (choice === null) return <span className="text-muted">not answered yet</span>;

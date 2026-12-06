@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { audit } from "./audit";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 import { drawCheckers } from "./draw";
 import { optionOrder, shuffled, type QuestionType, type Verifiability } from "./engine";
@@ -67,26 +68,37 @@ export interface Assignment {
 export type Result = { ok: true } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
 
+export const liveSprintSql = (): Fragment => sql`select * from sprints where status in ('writing', 'verifying')`;
+
 export async function liveSprint(): Promise<Sprint | null> {
-  const [row] = await sql<Sprint[]>`select * from sprints where status in ('writing', 'verifying')`;
+  const [row] = await sql<Sprint[]>`${liveSprintSql()}`;
   return row ?? null;
 }
 
-export async function listSprints(): Promise<(Sprint & { questions: number; assignments: number })[]> {
-  return sql`
+export type SprintListRow = Sprint & { questions: number; assignments: number };
+
+export async function listSprints(): Promise<SprintListRow[]> {
+  return sql<SprintListRow[]>`${listSprintsSql()}`;
+}
+
+export const listSprintsSql = (): Fragment => sql`
     select s.*,
       (select count(*)::int from questions q where q.sprint_id = s.id and q.status <> 'dropped') as questions,
       (select count(*)::int from assignments a where a.sprint_id = s.id) as assignments
     from sprints s order by s.id desc`;
-}
+
+export const getSprintSql = (id: number): Fragment => sql`select * from sprints where id = ${id}`;
 
 export async function getSprint(id: number): Promise<Sprint | null> {
-  const [row] = await sql<Sprint[]>`select * from sprints where id = ${id}`;
+  const [row] = await sql<Sprint[]>`${getSprintSql(id)}`;
   return row ?? null;
 }
 
 export async function sprintAssignments(sprintId: number, annotatorId?: string): Promise<Assignment[]> {
-  return sql<Assignment[]>`
+  return sql<Assignment[]>`${sprintAssignmentsSql(sprintId, annotatorId)}`;
+}
+
+export const sprintAssignmentsSql = (sprintId: number, annotatorId?: string): Fragment => sql`
     select a.id, a.sprint_id, a.annotator_id, u.display_name as annotator_name,
       a.category_id, c.code as category_code, c.name as category_name,
       a.subtype_id, st.code as subtype_code, st.name as subtype_name, a.target,
@@ -105,7 +117,6 @@ export async function sprintAssignments(sprintId: number, annotatorId?: string):
     where a.sprint_id = ${sprintId} and ${annotatorId ? sql`a.annotator_id = ${annotatorId}` : sql`true`}
     group by a.id, u.display_name, c.code, c.name, c.sort, st.code, st.name, st.sort
     order by c.sort, c.code, st.sort nulls first, u.display_name`;
-}
 
 export async function createSprint(adminId: string, name: string, samplePct: number): Promise<Result & { id?: number }> {
   if (!name.trim()) return fail("Give the sprint a name.");
@@ -251,11 +262,13 @@ export interface SprintGrounder {
 }
 
 export async function sprintGrounders(sprintId: number): Promise<SprintGrounder[]> {
-  return sql<SprintGrounder[]>`
+  return sql<SprintGrounder[]>`${sprintGroundersSql(sprintId)}`;
+}
+
+export const sprintGroundersSql = (sprintId: number): Fragment => sql`
     select u.id, u.display_name
     from sprint_grounders g join users u on u.id = g.user_id
     where g.sprint_id = ${sprintId} order by u.display_name`;
-}
 
 export async function isGrounder(sprintId: number, userId: string): Promise<boolean> {
   const [row] = await sql`select 1 from sprint_grounders where sprint_id = ${sprintId} and user_id = ${userId}`;
@@ -318,14 +331,16 @@ export interface TeamMember {
 
 /** The people who check in this sprint, chosen by the admin. */
 export async function sprintTeam(sprintId: number): Promise<TeamMember[]> {
-  return sql<TeamMember[]>`
+  return sql<TeamMember[]>`${sprintTeamSql(sprintId)}`;
+}
+
+export const sprintTeamSql = (sprintId: number): Fragment => sql`
     select u.id, u.display_name,
       exists (select 1 from sprint_grounders g where g.sprint_id = t.sprint_id and g.user_id = u.id) as grounder,
       (select count(*)::int from question_checkers qc join questions q on q.id = qc.question_id
         where q.sprint_id = t.sprint_id and qc.checker_id = u.id) as questions
     from sprint_team t join users u on u.id = t.user_id
     where t.sprint_id = ${sprintId} order by u.display_name`;
-}
 
 /**
  * Sets the grounding team to exactly these people. Taking someone off it before
@@ -434,7 +449,10 @@ export interface GroundingRow {
 
 /** Every C and I question in the sprint with its checkers, for the admin to review and change. */
 export async function sprintGroundingRows(sprintId: number): Promise<GroundingRow[]> {
-  return sql<GroundingRow[]>`
+  return sql<GroundingRow[]>`${sprintGroundingRowsSql(sprintId)}`;
+}
+
+export const sprintGroundingRowsSql = (sprintId: number): Fragment => sql`
     select q.id, q.code, q.author_id, a.display_name as author_name, st.code as subtype_code, q.verifiability, q.status,
       coalesce((
         select json_agg(json_build_object('slot', qc.slot, 'id', u.id, 'name', u.display_name,
@@ -447,7 +465,6 @@ export async function sprintGroundingRows(sprintId: number): Promise<GroundingRo
     join subtypes st on st.id = q.subtype_id
     where q.sprint_id = ${sprintId} and q.verifiability <> 'V' and q.status <> 'dropped'
     order by q.code`;
-}
 
 /**
  * The admin picking a question's checker by hand: someone on the team who didn't

@@ -1,8 +1,11 @@
 import "server-only";
 import { audit } from "./audit";
+import type { Fragment } from "postgres";
+import { meSql, type Who } from "./auth";
 import { sql, type Tx } from "./db";
 import { optionOrder, type QuestionType, type Verifiability } from "./engine";
 import { parseMarks, type Mark } from "./marks";
+import { oneStatement, type Row } from "./one";
 import { liveSprint, sprintAssignments, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
@@ -76,14 +79,16 @@ export interface TopicSubtype {
 export async function myTopics(userId: string) {
   const sprint = await liveSprint();
   if (!sprint) return { sprint: null, topics: [] as (Assignment & { subtypes: TopicSubtype[] })[] };
-  const assignments = await sprintAssignments(sprint.id, userId);
-  // One query for every topic's subtypes, split up below.
-  const all = assignments.length
-    ? await sql<(TopicSubtype & { category_id: number })[]>`
-        select id, code, name, verifiability, question_type, category_id from subtypes
-        where active and category_id in ${sql([...new Set(assignments.map((a) => a.category_id))])}
-        order by sort, code`
-    : [];
+  // Both at once: the subtypes query finds this person's categories itself rather than
+  // waiting for the assignments, saving a database round trip on the home and write pages.
+  const [assignments, all] = await Promise.all([
+    sprintAssignments(sprint.id, userId),
+    sql<(TopicSubtype & { category_id: number })[]>`
+      select id, code, name, verifiability, question_type, category_id from subtypes
+      where active and category_id in (
+        select category_id from assignments where sprint_id = ${sprint.id} and annotator_id = ${userId})
+      order by sort, code`,
+  ]);
   const topics = assignments.map((a) => ({
     ...a,
     subtypes: all.filter((s) => (a.subtype_id ? s.id === a.subtype_id : s.category_id === a.category_id)),
@@ -91,46 +96,66 @@ export async function myTopics(userId: string) {
   return { sprint, topics };
 }
 
-export async function createQuestion(userId: string, assignmentId: number, input: QuestionInput): Promise<Result & { id?: string }> {
-  // Every check in one round trip: saving is latency-bound, not query-bound.
+const QUESTION_TYPES: QuestionType[] = ["mcq", "true_false", "description"];
+
+export async function createQuestion(who: Who, assignmentId: number, input: QuestionInput): Promise<Result & { id?: string }> {
+  // The subtype, read in the same statement, decides the question's type. So the
+  // content is validated for every type up front and the statement inserts the
+  // matching one: checks and insert in a single round trip.
+  const contents = Object.fromEntries(QUESTION_TYPES.map((t) => [t, validateQuestionContent(input, t)]));
+  const valid = Object.fromEntries(
+    Object.entries(contents).flatMap(([t, c]) => (c.ok ? [[t, { prompt: c.prompt, options: c.options, correct: c.correct }]] : [])),
+  );
+  // Marks don't depend on anything in the database, so they're checked before it.
+  const marks = parseMarks(input.marks);
+  if (!marks.ok) return marks;
   const [ctx] = await sql<{
-    sprint_id: number | null; sprint_status: string | null; assigned: boolean;
-    verifiability: Verifiability | null; question_type: QuestionType | null; own_image: boolean; missing: string[];
+    authed: boolean; sprint_status: string | null; assigned: boolean; verifiability: Verifiability | null;
+    question_type: QuestionType | null; own_image: boolean; missing: string[]; id: string | null;
   }[]>`
-    select s.id as sprint_id, s.status as sprint_status, a.id is not null as assigned,
-      st.verifiability, st.question_type,
-      exists (select 1 from images where id = ${input.imageId} and uploader_id = ${userId}) as own_image,
-      array(select g.name from tag_groups g
-            where g.required and g.active and not exists (
-              select 1 from image_tags it join tags t on t.id = it.tag_id
-              where it.image_id = ${input.imageId} and t.group_id = g.id)
-            order by g.sort) as missing
-    from (select 1) one
-    left join sprints s on s.status in ('writing', 'verifying')
-    left join assignments a on a.id = ${assignmentId} and a.annotator_id = ${userId} and a.sprint_id = s.id
-    left join subtypes st on st.id = ${input.subtypeId} and st.active and st.category_id = a.category_id
-      and (a.subtype_id is null or st.id = a.subtype_id)
-    limit 1`;
+    with me as (${meSql(who)}),
+    ctx as (
+      select (select id from me where role = 'annotator') as me_id, s.id as sprint_id, s.status as sprint_status, a.id is not null as assigned,
+        st.verifiability, st.question_type,
+        exists (select 1 from images where id = ${input.imageId}
+                and uploader_id = (select id from me where role = 'annotator')) as own_image,
+        array(select g.name from tag_groups g
+              where g.required and g.active and not exists (
+                select 1 from image_tags it join tags t on t.id = it.tag_id
+                where it.image_id = ${input.imageId} and t.group_id = g.id)
+              order by g.sort) as missing
+      from (select 1) one
+      left join sprints s on s.status in ('writing', 'verifying')
+      left join assignments a on a.id = ${assignmentId} and a.annotator_id = (select id from me where role = 'annotator')
+        and a.sprint_id = s.id
+      left join subtypes st on st.id = ${input.subtypeId} and st.active and st.category_id = a.category_id
+        and (a.subtype_id is null or st.id = a.subtype_id)
+      limit 1
+    ),
+    ins as (
+      insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, question_type,
+                             prompt, options, correct_option, marks)
+      select ctx.sprint_id, ${assignmentId}, ctx.me_id, ${input.imageId}, ${input.subtypeId}, ctx.verifiability,
+        ctx.question_type, v.c->>'prompt', v.c->'options', v.c->>'correct', ${sql.json(marks.marks)}
+      from ctx cross join lateral (select (${sql.json(valid)}::jsonb) -> ctx.question_type::text as c) v
+      where ctx.me_id is not null and ctx.sprint_status = 'writing' and ctx.assigned and ctx.question_type is not null and ctx.own_image
+        and cardinality(ctx.missing) = 0 and v.c is not null
+      returning id
+    )
+    select ctx.me_id is not null as authed, ctx.sprint_status, ctx.assigned, ctx.verifiability, ctx.question_type, ctx.own_image, ctx.missing,
+      (select id from ins) as id
+    from ctx`;
+  // Reported in the same order as the checks the insert made.
+  if (!ctx.authed) return fail("Your session has ended. Sign in again.");
   if (ctx.sprint_status !== "writing") return fail("Writing is closed right now.");
   if (!ctx.assigned) return fail("That topic isn't assigned to you.");
   if (!ctx.question_type || !ctx.verifiability) return fail("Pick a subtype from your topic.");
-  const sprint = { id: ctx.sprint_id! };
-  const subtype = { verifiability: ctx.verifiability, question_type: ctx.question_type };
-  // The subtype decides the question's type.
-  const content = validateQuestionContent(input, subtype.question_type);
+  const content = contents[ctx.question_type];
   if (!content.ok) return content;
-  const marks = parseMarks(input.marks);
-  if (!marks.ok) return marks;
   if (!ctx.own_image) return fail("Pick one of your images.");
   if (ctx.missing.length) return fail(`Tag the image first: ${ctx.missing.join(", ")}.`);
-
-  const [row] = await sql<{ id: string }[]>`
-    insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, question_type,
-                           prompt, options, correct_option, marks)
-    values (${sprint.id}, ${assignmentId}, ${userId}, ${input.imageId}, ${input.subtypeId}, ${subtype.verifiability},
-            ${subtype.question_type}, ${content.prompt}, ${sql.json(content.options)}, ${content.correct}, ${sql.json(marks.marks)})
-    returning id`;
-  return { ok: true, id: row.id };
+  if (!ctx.id) return fail("Couldn't save. Try again.");
+  return { ok: true, id: ctx.id };
 }
 
 /**
@@ -150,29 +175,58 @@ export function editRestartsChecking(status: string): boolean {
 }
 
 export async function updateQuestion(
-  userId: string,
+  who: Who,
   questionId: string,
   input: QuestionInput,
 ): Promise<Result & { rechecking?: boolean }> {
-  const [[q], [image]] = await Promise.all([
-    sql<{ status: string; sprint_status: string; assignment_id: number; category_id: number; topic_subtype: number | null }[]>`
-      select q.status, s.status as sprint_status, q.assignment_id, a.category_id, a.subtype_id as topic_subtype
-      from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
-      where q.id = ${questionId} and q.author_id = ${userId}`,
-    sql`select 1 from images where id = ${input.imageId} and uploader_id = ${userId}`,
-  ]);
-  if (!q) return fail("Question not found.");
+  // The session, the question, its chosen subtype and the image, in one statement.
+  const [q] = await sql<{
+    me_id: string; status: string | null; sprint_status: string; verifiability: Verifiability | null;
+    question_type: QuestionType | null; own_image: boolean;
+  }[]>`
+    with me as (${meSql(who)})
+    select me.id as me_id, q.status, s.status as sprint_status, st.verifiability, st.question_type,
+      exists (select 1 from images where id = ${input.imageId} and uploader_id = me.id) as own_image
+    from me
+    left join questions q on q.id = ${questionId} and q.author_id = me.id
+    left join sprints s on s.id = q.sprint_id left join assignments a on a.id = q.assignment_id
+    left join subtypes st on st.id = ${input.subtypeId} and st.category_id = a.category_id
+      and (a.subtype_id is null or st.id = a.subtype_id)
+    where me.role = 'annotator'`;
+  if (!q) return fail("Your session has ended. Sign in again.");
+  if (!q.status) return fail("Question not found.");
+  const userId = q.me_id;
   if (!setterCanEdit(q.status, q.sprint_status)) return fail("This question can't be edited any more.");
-  const [subtype] = await sql<{ verifiability: Verifiability; question_type: QuestionType }[]>`
-    select verifiability, question_type from subtypes where id = ${input.subtypeId} and category_id = ${q.category_id}
-      and ${q.topic_subtype ? sql`id = ${q.topic_subtype}` : sql`true`}`;
-  if (!subtype) return fail("Pick a subtype from your topic.");
+  if (!q.verifiability || !q.question_type) return fail("Pick a subtype from your topic.");
+  const subtype = { verifiability: q.verifiability, question_type: q.question_type };
   // The form is laid out for the subtype's type, so saving gives the question that type.
   const content = validateQuestionContent(input, subtype.question_type);
   if (!content.ok) return content;
   const marks = parseMarks(input.marks);
   if (!marks.ok) return marks;
-  if (!image) return fail("Pick one of your images.");
+  if (!q.own_image) return fail("Pick one of your images.");
+
+  // Not being checked (still written, or sent back): one guarded statement does it,
+  // provided nothing changed since the read. If something did (checking just
+  // started, say), the careful path below takes over.
+  if (!editRestartsChecking(q.status)) {
+    const [done] = await sql<{ n: number }[]>`
+      with upd as (
+        update questions set subtype_id = ${input.subtypeId}, image_id = ${input.imageId},
+          prompt = ${content.prompt}, options = ${sql.json(content.options)}, correct_option = ${content.correct},
+          question_type = ${subtype.question_type}, marks = ${sql.json(marks.marks)},
+          verifiability = case when status = 'written' then ${subtype.verifiability} else verifiability end,
+          -- The admin reviewed the old version; they review the new one again.
+          admin_reviewed_at = null,
+          updated_at = now()
+        where id = ${questionId} and author_id = ${userId} and status = ${q.status}
+          and exists (select 1 from sprints s where s.id = questions.sprint_id and s.status = ${q.sprint_status})
+        returning id
+      ),
+      cleared as (delete from admin_answers where question_id = ${questionId} and exists (select 1 from upd))
+      select count(*)::int as n from upd`;
+    if (done.n) return { ok: true };
+  }
 
   return sql.begin(async (tx) => {
     // Locked so a checker answering at this moment goes either before the edit or not at all.
@@ -356,27 +410,31 @@ export async function listMyImages(userId: string): Promise<MyImage[]> {
     group by i.id order by i.created_at desc`;
 }
 
-export async function setImageTags(userId: string, imageId: string, tagIds: number[]): Promise<Result> {
-  // Runs on every tag click, so: one parallel read, then one write statement.
-  const [[image], valid, required] = await Promise.all([
-    sql`select 1 from images where id = ${imageId} and uploader_id = ${userId}`,
-    // One tag per group; if a group is given more than one, the last one listed wins.
-    sql<{ id: number; group_id: number }[]>`
-      select distinct on (group_id) id, group_id from tags where active and id = any(${tagIds}::int[])
-      order by group_id, array_position(${tagIds}::int[], id) desc`,
-    sql<{ id: number; name: string }[]>`select id, name from tag_groups where required and active order by sort`,
-  ]);
-  if (!image) return fail("Image not found.");
-  const ids = valid.map((v) => v.id);
-  // One statement is atomic on its own. Rows to keep aren't deleted, so the insert
-  // skips them rather than colliding with a delete it can't see.
-  await sql`
-    with gone as (delete from image_tags where image_id = ${imageId} and tag_id <> all(${ids}::int[]))
-    insert into image_tags (image_id, tag_id) select ${imageId}, unnest(${ids}::int[])
-    on conflict do nothing`;
-  // The image's tags are now exactly `valid`, so what's missing follows from it.
-  const missing = required.filter((g) => !valid.some((v) => v.group_id === g.id)).map((g) => g.name);
-  return missing.length ? fail(`Still needed: ${missing.join(", ")}.`) : { ok: true };
+export async function setImageTags(who: Who, imageId: string, tagIds: number[]): Promise<Result> {
+  // Runs on every tag click, so one statement does it all: ownership, the valid
+  // tags (one per group; if a group is given more than one, the last listed wins),
+  // the swap, and which required groups are still missing.
+  const [r] = await sql<{ authed: boolean; owned: boolean; missing: string[] }[]>`
+    with me as (${meSql(who)}),
+    img as (select id from images where id = ${imageId} and uploader_id = (select id from me where role = 'annotator')),
+    valid as (
+      select distinct on (group_id) id, group_id from tags
+      where active and id = any(${tagIds}::int[]) and exists (select 1 from img)
+      order by group_id, array_position(${tagIds}::int[], id) desc
+    ),
+    -- Rows to keep aren't deleted, so the insert skips them rather than colliding
+    -- with a delete it can't see.
+    gone as (
+      delete from image_tags where image_id = ${imageId} and exists (select 1 from img)
+        and tag_id <> all(array(select id from valid))
+    ),
+    added as (insert into image_tags (image_id, tag_id) select ${imageId}, id from valid on conflict do nothing)
+    select exists (select 1 from me where role = 'annotator') as authed, exists (select 1 from img) as owned,
+      array(select g.name from tag_groups g where g.required and g.active
+            and not exists (select 1 from valid v where v.group_id = g.id) order by g.sort) as missing`;
+  if (!r.authed) return fail("Your session has ended. Sign in again.");
+  if (!r.owned) return fail("Image not found.");
+  return r.missing.length ? fail(`Still needed: ${r.missing.join(", ")}.`) : { ok: true };
 }
 
 // Admin review --------------------------------------------------------------------------
@@ -499,7 +557,8 @@ export interface AdminQuestionRow {
 }
 
 export interface AdminQuestionFilters {
-  sprintId: number | null;
+  /** A sprint id, SQL yielding one (a page's resolved scope), or null for all sprints. */
+  sprintId: number | Fragment | null;
   status?: string;
   subtypeId?: number;
   verifiability?: string;
@@ -535,25 +594,34 @@ export async function adminQuestionIds(f: AdminQuestionFilters): Promise<string[
 }
 
 export async function adminListQuestions(f: AdminQuestionFilters): Promise<{ rows: AdminQuestionRow[]; total: number }> {
-  const where = filterWhere(f);
-  const [{ total }] = await sql<{ total: number }[]>`select count(*)::int as total from questions q where ${where}`;
+  return adminListQuestionsFrom(await oneStatement(adminListQuestionsParts(f)));
+}
+
+/** One page of the admin's question list and the total, as parts for one statement. */
+export function adminListQuestionsParts(f: AdminQuestionFilters) {
   const page = Math.max(1, f.page ?? 1);
-  const rows = await sql`
-    select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, q.admin_reviewed_at, st.code as subtype_code,
-      u.display_name as author_name, s.name as sprint_name, q.created_at,
-      i.id as image_id, i.storage, i.storage_key, i.version,
-      (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,
-      (select count(*)::int from checks c where c.question_id = q.id) as checks_total
-    from questions q join subtypes st on st.id = q.subtype_id join users u on u.id = q.author_id
-    join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
-    where ${where}
-    order by case q.status when 'flagged' then 0 when 'returned' then 1 else 2 end, q.updated_at desc
-    limit ${ADMIN_PAGE_SIZE} offset ${(page - 1) * ADMIN_PAGE_SIZE}`;
   return {
-    total,
-    rows: rows.map((r) => ({
-      ...(r as unknown as AdminQuestionRow),
-      image: { id: r.image_id, storage: r.storage, storage_key: r.storage_key, version: r.version },
+    aq_total: sql`select count(*)::int as total from questions q where ${filterWhere(f)}`,
+    aq_rows: sql`
+      select q.id, q.code, q.prompt, q.status, q.resolution, q.verifiability, q.admin_reviewed_at, st.code as subtype_code,
+        u.display_name as author_name, s.name as sprint_name, q.created_at,
+        i.id as image_id, i.storage, i.storage_key, i.version,
+        (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,
+        (select count(*)::int from checks c where c.question_id = q.id) as checks_total
+      from questions q join subtypes st on st.id = q.subtype_id join users u on u.id = q.author_id
+      join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
+      where ${filterWhere(f)}
+      order by case q.status when 'flagged' then 0 when 'returned' then 1 else 2 end, q.updated_at desc
+      limit ${ADMIN_PAGE_SIZE} offset ${(page - 1) * ADMIN_PAGE_SIZE}`,
+  };
+}
+
+export function adminListQuestionsFrom(r: Record<"aq_total" | "aq_rows", Row[]>): { rows: AdminQuestionRow[]; total: number } {
+  return {
+    total: (r.aq_total[0]?.total ?? 0) as number,
+    rows: r.aq_rows.map((row) => ({
+      ...(row as unknown as AdminQuestionRow),
+      image: { id: row.image_id, storage: row.storage, storage_key: row.storage_key, version: row.version },
     })),
   };
 }

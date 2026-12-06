@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/server/auth";
+import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
-import { getSprint, sprintGroundingRows, sprintTeam } from "@/server/sprints";
+import { getSprintSql, sprintGroundingRowsSql, sprintTeamSql, type GroundingRow, type Sprint, type TeamMember } from "@/server/sprints";
 import { sprintOpAction } from "../../../../actions/admin";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../../../../ui/components";
 import SubmitButton from "../../../../ui/SubmitButton";
@@ -13,22 +13,27 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 
 /** Every C and I question's two checkers, for the admin to check and change after the draw. */
 export default async function GroundingPage({ params, searchParams }: PageProps<"/admin/sprints/[id]/grounding">) {
-  await requireAdmin();
-  const id = Number((await params).id);
-  const sprint = Number.isInteger(id) ? await getSprint(id) : null;
-  if (!sprint) notFound();
-  const query = await searchParams;
+  const [{ id: rawId }, query] = await Promise.all([params, searchParams]);
+  const id = Number(rawId);
+  if (!Number.isInteger(id)) notFound();
   const checker = one(query.checker);
   const show = one(query.show);
 
-  const [rows, team, load] = await Promise.all([
-    sprintGroundingRows(id),
-    sprintTeam(id),
-    sql<{ checker_id: string; total: number; answered: number }[]>`
+  // One statement: the admin check, the sprint and every read (see server/adminPages).
+  const r = await adminStatement({
+    sprint: getSprintSql(id),
+    rows: sprintGroundingRowsSql(id),
+    team: sprintTeamSql(id),
+    load: sql`
       select c.checker_id, count(*)::int as total, count(*) filter (where c.blind_choice is not null)::int as answered
       from checks c join questions q on q.id = c.question_id
       where q.sprint_id = ${id} group by c.checker_id`,
-  ]);
+  });
+  const sprint = (r.rows.sprint[0] as Sprint | undefined) ?? null;
+  if (!sprint) notFound();
+  const rows = r.rows.rows as GroundingRow[];
+  const team = r.rows.team as TeamMember[];
+  const load = r.rows.load as { checker_id: string; total: number; answered: number }[];
   const stage = sprint.status === "paused" ? sprint.paused_from : sprint.status;
   const editable = stage === "writing" || stage === "verifying";
   const loadOf = new Map(load.map((l) => [l.checker_id, l]));

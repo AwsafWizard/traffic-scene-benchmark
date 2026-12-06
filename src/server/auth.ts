@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import type { Fragment } from "postgres";
 import { cache } from "react";
 import { sql } from "./db";
 import { hashPassword, normalizeUsername, verifyPassword } from "./password";
@@ -54,6 +55,49 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
     where s.id = ${hashToken(token)} and s.expires_at > now() and u.active`;
   return user ?? null;
 });
+
+/** Whose behalf a statement acts on: the session making this request (meQuery) or, for trusted callers and tests, a user id. */
+export type Who = string | { session: string };
+
+/**
+ * The session making this request, for statements that check it themselves (see
+ * meSql) instead of spending a round trip on it first. Deliberately not a SQL
+ * fragment: postgres.js fragments are thenable, so returning one from an async
+ * function would run it on its own.
+ */
+export async function meQuery(): Promise<Who> {
+  return { session: hashToken((await cookies()).get(COOKIE)?.value ?? "") };
+}
+
+/**
+ * `me` for a statement: sql`with me as (${meSql(who)}) ...`. For a session, no row
+ * means nobody is signed in. A bare id is taken to be an annotator.
+ */
+export function meSql(who: Who): Fragment {
+  return typeof who === "string"
+    ? sql`select ${who}::uuid as id, ''::text as username, ''::text as display_name, 'annotator'::text as role`
+    : sql`select u.id, u.username, u.display_name, u.role
+          from sessions s join users u on u.id = s.user_id
+          where s.id = ${who.session} and s.expires_at > now() and u.active`;
+}
+
+/** For pages that read `me` in their own statement: the same redirects as requireAnnotator. */
+export function annotatorOr(me: SessionUser | null): SessionUser {
+  if (!me) redirect("/login");
+  if (me.role !== "annotator") redirect("/admin");
+  return me;
+}
+
+/** The signed-in user and whether they only check (ground) in the live sprint: one statement, for the nav. */
+export async function navUser(): Promise<(SessionUser & { grounder: boolean }) | null> {
+  const [row] = await sql<(SessionUser & { grounder: boolean })[]>`
+    with me as (${meSql(await meQuery())})
+    select me.*, exists (
+      select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
+      where g.user_id = me.id and s.status in ('writing', 'verifying')) as grounder
+    from me`;
+  return row ?? null;
+}
 
 /** For pages: send anyone not signed in to the login page. */
 export async function requireUser(): Promise<SessionUser> {

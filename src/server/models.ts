@@ -2,6 +2,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { audit } from "./audit";
 import { resolveConnection, type ResolvedConnection } from "./connections";
+import type { Fragment } from "postgres";
 import { sql } from "./db";
 import { shuffled } from "./engine";
 import type { Option } from "./questions";
@@ -43,8 +44,21 @@ export interface Model {
 const fail = (error: string): Result => ({ ok: false, error });
 const LETTERS = ["A", "B", "C", "D", "E"];
 
+type ModelRow = Omit<Model, "price_in" | "price_out"> & { price_in: string | number | null; price_out: string | number | null };
+
 export async function listModels({ activeOnly = false } = {}): Promise<Model[]> {
-  const rows = await sql<(Omit<Model, "price_in" | "price_out"> & { price_in: string | null; price_out: string | null })[]>`
+  return listModelsFrom(await sql<ModelRow[]>`${listModelsSql({ activeOnly })}`);
+}
+
+export function listModelsFrom(rows: ModelRow[]): Model[] {
+  return rows.map((r) => ({
+    ...r,
+    price_in: r.price_in === null ? null : Number(r.price_in),
+    price_out: r.price_out === null ? null : Number(r.price_out),
+  }));
+}
+
+export const listModelsSql = ({ activeOnly = false } = {}): Fragment => sql`
     select m.id, m.name, m.provider, m.model_id, m.connection_id, c.name as connection_name, m.family, m.funded,
       m.price_in, m.price_out, m.request_options, m.notes, m.active,
       (m.model_id is not null and c.active and (c.api_key_enc is not null or c.kind = 'openai_compatible')) is true as api_ready,
@@ -52,12 +66,6 @@ export async function listModels({ activeOnly = false } = {}): Promise<Model[]> 
     from models m left join api_connections c on c.id = m.connection_id
     where ${activeOnly ? sql`m.active` : sql`true`}
     order by m.active desc, m.sort, m.name`;
-  return rows.map((r) => ({
-    ...r,
-    price_in: r.price_in === null ? null : Number(r.price_in),
-    price_out: r.price_out === null ? null : Number(r.price_out),
-  }));
-}
 
 /** Deletes a model along with every answer recorded for it. */
 export async function deleteModel(adminId: string, id: number): Promise<Result> {
@@ -331,12 +339,20 @@ export async function runModelApi(adminId: string, questionId: string, modelDbId
 }
 
 /** Tokens used and estimated spend per model, from recorded API answers. */
-export async function modelSpend(): Promise<Map<number, { calls: number; tokensIn: number; tokensOut: number; dollars: number | null }>> {
-  const rows = await sql<{ model_id: number; calls: number; tin: string; tout: string; price_in: string | null; price_out: string | null }[]>`
+type SpendRow = { model_id: number; calls: number; tin: string | number; tout: string | number; price_in: string | number | null; price_out: string | number | null };
+export type ModelSpend = Map<number, { calls: number; tokensIn: number; tokensOut: number; dollars: number | null }>;
+
+export async function modelSpend(): Promise<ModelSpend> {
+  return modelSpendFrom(await sql<SpendRow[]>`${modelSpendSql()}`);
+}
+
+export const modelSpendSql = (): Fragment => sql`
     select a.model_id, count(*)::int as calls, coalesce(sum(a.tokens_in), 0) as tin, coalesce(sum(a.tokens_out), 0) as tout,
       m.price_in, m.price_out
     from model_answers a join models m on m.id = a.model_id where a.source = 'api'
     group by a.model_id, m.price_in, m.price_out`;
+
+export function modelSpendFrom(rows: SpendRow[]): ModelSpend {
   return new Map(
     rows.map((r) => {
       const tokensIn = Number(r.tin);

@@ -1,4 +1,4 @@
-import { requireAdmin } from "@/server/auth";
+import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
 import { changePasswordAction } from "../../actions/admin";
 import { PageHeader } from "../../ui/components";
@@ -8,10 +8,13 @@ import ActionForm from "../ActionForm";
 import SettingsTabs from "../SettingsTabs";
 
 export default async function AccountPage() {
-  const me = await requireAdmin();
-  const log = await sql<{ action: string; actor: string | null; target: string | null; created_at: Date }[]>`
-    select l.action, u.display_name as actor, l.target, l.created_at from audit_log l
-    left join users u on u.id = l.actor_id order by l.created_at desc limit 100`;
+  // One statement: the admin check and every read (see server/adminPages).
+  const { rows, me } = await adminStatement({
+    log: sql`
+      select l.action, u.display_name as actor, l.target, l.created_at from audit_log l
+      left join users u on u.id = l.actor_id order by l.created_at desc limit 100`,
+  });
+  const log = rows.log as { action: string; actor: string | null; target: string | null; created_at: Date }[];
 
   return (
     <div className="space-y-6">
