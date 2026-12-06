@@ -192,21 +192,37 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(m.questions.validateQuestionContent({ prompt: "q", options: ["a", "b"], correctIndex: 2 }).ok).toBe(false);
   });
 
-  it("draws two checkers per topic with C or I questions, never its writer, and hands out checks", async () => {
-    expect(await m.sprints.drawSprintCheckers(ids.admin, sprintId)).toEqual({ ok: true });
-    const assignments = await m.sprints.sprintAssignments(sprintId);
-    for (const a of assignments) {
-      // Ann's topic is V only: nothing to check, so no checkers.
-      if (a.annotator_id === ids.ann) {
-        expect(a.checkers).toHaveLength(0);
-        continue;
-      }
-      expect(a.checkers).toHaveLength(2);
-      expect(a.checkers.map((c) => c.id)).not.toContain(a.annotator_id);
+  it("assigns every C and I question two checkers from the team, never its setter, and hands out checks", async () => {
+    // No team yet: nothing to draw from.
+    expect((await m.sprints.drawSprintCheckers(ids.admin, sprintId)).ok).toBe(false);
+    expect(await m.sprints.setSprintTeam(ids.admin, sprintId, [ids.ann, ids.bob, ids.cat, ids.dan])).toEqual({ ok: true });
+    expect(await m.sprints.drawSprintCheckers(ids.admin, sprintId)).toEqual({ ok: true, drawn: 6 });
+    const rows = await m.sprints.sprintGroundingRows(sprintId);
+    // Ann's questions are V only: nothing to check, so they aren't listed.
+    expect(rows).toHaveLength(6);
+    for (const r of rows) {
+      expect(r.checkers).toHaveLength(2);
+      expect(r.checkers.map((c) => c.id)).not.toContain(r.author_id);
     }
-    // A swap that breaks the rule is refused.
-    const annTopic = assignments.find((a) => a.annotator_id === ids.ann)!;
-    expect((await m.sprints.setCheckerSlot(ids.admin, annTopic.id, 1, ids.ann)).ok).toBe(false);
+    // Picks that break the rules are refused: the setter, the other slot's checker, someone off the team.
+    const bobQ = rows.find((r) => r.author_id === ids.bob)!;
+    expect((await m.sprints.setQuestionChecker(ids.admin, bobQ.id, 1, ids.bob)).ok).toBe(false);
+    expect((await m.sprints.setQuestionChecker(ids.admin, bobQ.id, 1, bobQ.checkers[1].id)).ok).toBe(false);
+    const free = [ids.ann, ids.cat, ids.dan].find((p) => !bobQ.checkers.some((c) => c.id === p))!;
+    expect(await m.sprints.setSprintTeam(ids.admin, sprintId, [ids.ann, ids.bob, ids.cat, ids.dan].filter((p) => p !== free))).toEqual({ ok: true });
+    expect((await m.sprints.setQuestionChecker(ids.admin, bobQ.id, 1, free)).ok).toBe(false);
+    // Taking someone off the team before verification takes them off their questions; fill those in again.
+    expect(await m.sprints.setSprintTeam(ids.admin, sprintId, [ids.ann, ids.bob, ids.cat, ids.dan])).toEqual({ ok: true });
+    expect(await m.sprints.setQuestionChecker(ids.admin, bobQ.id, 1, free)).toEqual({ ok: true });
+    const taken = (await m.sprints.sprintGroundingRows(sprintId)).find((r) => r.id === bobQ.id)!.checkers[1].id;
+    expect(await m.sprints.setSprintTeam(ids.admin, sprintId, [ids.ann, ids.bob, ids.cat, ids.dan].filter((p) => p !== taken))).toEqual({ ok: true });
+    expect((await m.sprints.startVerification(ids.admin, sprintId)).ok).toBe(false);
+    expect(await m.sprints.setSprintTeam(ids.admin, sprintId, [ids.ann, ids.bob, ids.cat, ids.dan])).toEqual({ ok: true });
+    const filled = await m.sprints.drawSprintCheckers(ids.admin, sprintId, { onlyMissing: true });
+    expect(filled.ok && filled.drawn).toBeGreaterThan(0);
+    const after = (await m.sprints.sprintGroundingRows(sprintId)).find((r) => r.id === bobQ.id)!;
+    expect(after.checkers.find((c) => c.slot === 1)!.id).toBe(free);
+    expect(after.checkers).toHaveLength(2);
 
     expect(await m.sprints.startVerification(ids.admin, sprintId)).toEqual({ ok: true });
     const counts = await m.sql<{ verifiability: string; n: number }[]>`
@@ -398,7 +414,6 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const created = await m.users.createAnnotator(ids.admin, "gil", "Gil");
     expect(created.ok).toBe(true);
     const [gil] = await m.sql<{ id: string }[]>`select id from users where username = 'gil'`;
-    const danTopic = (await m.sprints.sprintAssignments(sprintId)).find((a) => a.annotator_id === ids.dan)!;
 
     expect(await m.sprints.addSprintGrounder(ids.admin, sprintId, gil.id)).toEqual({ ok: true });
     expect(await m.sprints.groundingInLiveSprint(gil.id)).toBe(true);
@@ -417,12 +432,15 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect((await m.sprints.addAssignment(ids.admin, next.id, topic(ids.bob))).ok).toBe(false);
 
     const [open] = await checkFor("dan1");
-    const slot = danTopic.checkers.find((c) => c.id === open.checker_id)!.slot;
+    const dan1 = (await m.sprints.sprintGroundingRows(sprintId)).find((r) => r.id === question.dan1)!;
+    const slot = dan1.checkers.find((c) => c.id === open.checker_id)!.slot;
     const answeredBefore = await m.sql<{ id: string }[]>`
-      select c.id from checks c join questions q on q.id = c.question_id
-      where q.assignment_id = ${danTopic.id} and c.checker_id = ${open.checker_id} and c.blind_choice is not null`;
+      select c.id from checks c join questions q on q.sprint_id = ${sprintId} and q.id = c.question_id
+      where c.checker_id = ${open.checker_id} and c.blind_choice is not null`;
+    // Grounders join the team.
+    expect((await m.sprints.sprintTeam(sprintId)).some((t) => t.id === gil.id)).toBe(true);
 
-    expect(await m.sprints.setCheckerSlot(ids.admin, danTopic.id, slot, gil.id)).toEqual({ ok: true });
+    expect(await m.sprints.setQuestionChecker(ids.admin, question.dan1, slot, gil.id)).toEqual({ ok: true });
     const [moved] = await m.sql<{ checker_id: string }[]>`select checker_id from checks where id = ${open.id}`;
     expect(moved.checker_id).toBe(gil.id);
     expect((await m.checks.myQueue(gil.id)).todo.some((t) => t.check_id === open.id)).toBe(true);
@@ -432,10 +450,13 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       const [row] = await m.sql<{ checker_id: string }[]>`select checker_id from checks where id = ${c.id}`;
       expect(row.checker_id).toBe(open.checker_id);
     }
-    // The topic's writer still can't be swapped in.
-    expect((await m.sprints.setCheckerSlot(ids.admin, danTopic.id, slot, ids.dan)).ok).toBe(false);
+    // The question's setter still can't be swapped in.
+    expect((await m.sprints.setQuestionChecker(ids.admin, question.dan1, slot, ids.dan)).ok).toBe(false);
     // A grounder holding a checker slot can't be removed from the sprint.
     expect((await m.sprints.removeSprintGrounder(ids.admin, sprintId, gil.id)).ok).toBe(false);
+    // Nor taken off the team while they have checks to answer.
+    const everyone = (await m.sprints.sprintTeam(sprintId)).map((t) => t.id);
+    expect((await m.sprints.setSprintTeam(ids.admin, sprintId, everyone.filter((p) => p !== gil.id))).ok).toBe(false);
   });
 
   it("sets separate writing and checking deadlines, until the sprint closes", async () => {
@@ -615,7 +636,8 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const descMade = await m.questions.createQuestion(ids.bob, bobTopic.id, { ...desc, options: [answer] });
     expect(descMade.ok).toBe(true);
 
-    expect(await m.sprints.drawSprintCheckers(ids.admin, typesSprint)).toEqual({ ok: true });
+    expect(await m.sprints.setSprintTeam(ids.admin, typesSprint, [ids.ann, ids.bob, ids.cat])).toEqual({ ok: true });
+    expect((await m.sprints.drawSprintCheckers(ids.admin, typesSprint)).ok).toBe(true);
     expect(await m.sprints.startVerification(ids.admin, typesSprint)).toEqual({ ok: true });
 
     // True/false: options always in order, checked like any multiple choice.
@@ -708,7 +730,8 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect((await m.sprints.resumeSprint(ids.admin, types)).ok).toBe(false);
 
     // Checking stops while paused too.
-    expect(await m.sprints.drawSprintCheckers(ids.admin, next)).toEqual({ ok: true });
+    expect(await m.sprints.setSprintTeam(ids.admin, next, [ids.bob, ids.cat])).toEqual({ ok: true });
+    expect((await m.sprints.drawSprintCheckers(ids.admin, next)).ok).toBe(true);
     expect(await m.sprints.startVerification(ids.admin, next)).toEqual({ ok: true });
     const [check] = await m.sql<{ id: string; checker_id: string }[]>`select id, checker_id from checks where question_id = ${made.id!}`;
     expect((await m.checks.myQueue(check.checker_id)).todo).toHaveLength(1);

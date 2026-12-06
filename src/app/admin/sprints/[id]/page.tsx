@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/server/auth";
 import { sql } from "@/server/db";
-import { getSprint, liveSprint, sprintAssignments, sprintGrounders, type Assignment, type Sprint } from "@/server/sprints";
+import { getSprint, liveSprint, sprintAssignments, sprintGrounders, sprintTeam, type Assignment, type Sprint } from "@/server/sprints";
 import { getTaxonomy } from "@/server/taxonomy";
 import { listAnnotators } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
@@ -11,6 +11,7 @@ import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
 import { button, buttonDanger, buttonSecondary, card, input, label, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
+import TeamPicker from "./TeamPicker";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const day = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -88,15 +89,19 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   // A check is done once the checker has answered, plus judged the setter's answer where the flow asks for that.
   const checkDone = sql`c.blind_choice is not null and (c.judgment is not null or not (q.verifiability = 'I'
     or q.question_type = 'description' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option)))`;
-  const [assignments, annotators, taxonomy, grounders, live, [counts], checkerLoad] = await Promise.all([
+  const [assignments, annotators, taxonomy, grounders, team, live, [counts], checkerLoad] = await Promise.all([
     sprintAssignments(id),
     listAnnotators({ activeOnly: true }),
     getTaxonomy({ activeOnly: true }),
     sprintGrounders(id),
+    sprintTeam(id),
     liveSprint(),
-    sql<{ written: number; checks_total: number; checks_done: number; sample: number }[]>`
+    sql<{ written: number; ci: number; missing: number; checks_total: number; checks_done: number; sample: number }[]>`
       select
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
+        (select count(*)::int from questions where sprint_id = ${id} and status = 'written' and verifiability <> 'V') as ci,
+        (select count(*)::int from questions q where q.sprint_id = ${id} and q.status = 'written' and q.verifiability <> 'V'
+          and (select count(*) from question_checkers qc where qc.question_id = q.id) < 2) as missing,
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id}) as checks_total,
         (select count(*)::int from checks c join questions q on q.id = c.question_id where q.sprint_id = ${id} and ${checkDone}) as checks_done,
         (select count(*)::int from model_samples where sprint_id = ${id}) as sample`,
@@ -119,9 +124,10 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const verificationStarted = !!sprint.verification_started_at;
 
   const editableTopics = sprint.status === "setup" || sprint.status === "writing";
-  const drawn = assignments.some((a) => a.checkers.length > 0);
-  const swappable = sprint.status === "writing" || sprint.status === "verifying";
+  const drawn = counts.ci > counts.missing;
+  const readyToVerify = counts.written > 0 && counts.missing === 0;
   const grounderIds = new Set(grounders.map((g) => g.id));
+  const teamIds = new Set(team.map((m) => m.id));
   const writerIds = new Set(assignments.map((a) => a.annotator_id));
   // Anyone but this sprint's grounders can be given a topic here.
   const assignable = annotators.filter((p) => !grounderIds.has(p.id));
@@ -137,11 +143,13 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     else groups.push({ code: a.category_code, name: a.category_name, rows: [a] });
   }
 
-  // Everyone taking part: writers, checkers and grounders.
-  type Person = { id: string; name: string; topics: number; written: number; target: number; checkerOn: number; grounder: boolean };
+  // Everyone taking part: writers, the grounding team and grounders.
+  type Person = { id: string; name: string; topics: number; written: number; target: number; checkerOn: number; grounder: boolean; onTeam: boolean };
   const people = new Map<string, Person>();
   const person = (pid: string, name: string) => {
-    if (!people.has(pid)) people.set(pid, { id: pid, name, topics: 0, written: 0, target: 0, checkerOn: 0, grounder: grounderIds.has(pid) });
+    if (!people.has(pid)) {
+      people.set(pid, { id: pid, name, topics: 0, written: 0, target: 0, checkerOn: 0, grounder: grounderIds.has(pid), onTeam: teamIds.has(pid) });
+    }
     return people.get(pid)!;
   };
   for (const a of assignments) {
@@ -149,10 +157,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     p.topics += 1;
     p.written += a.written;
     p.target += a.target;
-    for (const c of a.checkers) person(c.id, c.name).checkerOn += 1;
   }
+  for (const m of team) person(m.id, m.display_name).checkerOn = m.questions;
   for (const g of grounders) person(g.id, g.display_name);
-  const team = [...people.values()].sort((a, b) => Number(a.grounder) - Number(b.grounder) || a.name.localeCompare(b.name));
+  const everyone = [...people.values()].sort((a, b) => Number(a.grounder) - Number(b.grounder) || a.name.localeCompare(b.name));
+  const teamEditable = sprint.status !== "closed";
   const loadOf = new Map(checkerLoad.map((l) => [l.checker_id, l]));
 
   const deadlineCard =
@@ -211,7 +220,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             }
           />
         ) : (
-          <Stat label="Checkers" value={drawn ? "Drawn" : "Not drawn"} sub={drawn ? "Swap them in the topics table" : "Draw them once writing is done"} />
+          <Stat
+            label="Checkers"
+            value={counts.ci === 0 ? "—" : <>{counts.ci - counts.missing}<span className="text-base font-normal text-muted"> / {counts.ci}</span></>}
+            sub={counts.ci === 0 ? "No C or I questions yet" : counts.missing === 0 ? "Every C and I question has two" : drawn ? `${counts.missing} still need checkers` : `Team of ${team.length} · not drawn yet`}
+          />
         )}
         {deadlineCard}
       </div>
@@ -233,14 +246,30 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <h2 className="font-medium">Writing — {totalWritten} of {totalTarget} questions</h2>
             <Progress value={totalWritten} max={totalTarget} />
             <p className="text-sm text-muted">
-              When the targets are met, draw the checkers (you can swap them below), then start verification. Starting verification locks writing.
+              When the targets are met, pick the grounding team below and assign the questions: each C and I question gets two checkers from
+              the team at random, never its own setter. Check and change them on the{" "}
+              <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page, then start verification. Starting
+              verification locks writing.
             </p>
             <div className="flex flex-wrap gap-2">
               <ActionForm action={sprintOpAction}>
                 {hidden}{op("draw")}
-                <SubmitButton className={buttonSecondary} pending="Drawing…">{drawn ? "Redraw checkers" : "Draw checkers"}</SubmitButton>
+                <SubmitButton
+                  className={drawn ? buttonSecondary : button}
+                  pending="Assigning…"
+                  confirm={drawn ? "Reassign every question at random? The checkers picked so far, including your changes, are replaced." : undefined}
+                >
+                  {drawn ? "Reassign all at random" : "Assign questions at random"}
+                </SubmitButton>
               </ActionForm>
-              {drawn && (
+              {drawn && counts.missing > 0 && (
+                <ActionForm action={sprintOpAction}>
+                  {hidden}{op("draw_missing")}
+                  <SubmitButton className={button} pending="Assigning…">Fill in missing ({counts.missing})</SubmitButton>
+                </ActionForm>
+              )}
+              {drawn && <Link href={`/admin/sprints/${id}/grounding`} className={buttonSecondary}>Review and edit checkers</Link>}
+              {readyToVerify && (
                 <ActionForm action={sprintOpAction}>
                   {hidden}{op("start_verification")}
                   <SubmitButton
@@ -260,10 +289,12 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <h2 className="font-medium">Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
             <Progress value={counts.checks_done} max={counts.checks_total} />
             <p className="text-sm text-muted">
-              To bring in someone new, add them as a grounder under People below, then swap them in as a topic&apos;s checker. The checks the
-              old checker hasn&apos;t answered yet move to them.
+              To bring in someone new, add them to the grounding team below, then give them questions on the{" "}
+              <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page. A check the old checker hasn&apos;t
+              answered yet moves to them.
             </p>
             <div className="flex flex-wrap gap-2">
+              <Link href={`/admin/sprints/${id}/grounding`} className={buttonSecondary}>Checkers</Link>
               <ActionForm action={sprintOpAction}>
                 {hidden}{op("sample")}
                 <SubmitButton className={buttonSecondary} pending="Drawing…">{counts.sample ? `Redraw model sample (${counts.sample})` : "Draw model-check sample"}</SubmitButton>
@@ -331,12 +362,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                 <th className={th}>Annotator</th>
                 <th className={th}>Written</th>
                 <th className={th}>Outcome</th>
-                <th className={th}>Checkers</th>
                 <th className={th}></th>
               </tr>
             </thead>
             <tbody>
-              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={6}>No topics assigned yet.</td></tr>}
+              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={5}>No topics assigned yet.</td></tr>}
               {groups.map((g) => {
                 const written = g.rows.reduce((n, a) => n + a.written, 0);
                 const target = g.rows.reduce((n, a) => n + a.target, 0);
@@ -345,7 +375,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                     <td className="border-t border-line px-3 py-2" colSpan={2}>
                       <span className="font-medium">{g.code}. {g.name}</span>
                     </td>
-                    <td className="border-t border-line px-3 py-2" colSpan={4}>
+                    <td className="border-t border-line px-3 py-2" colSpan={3}>
                       <div className="flex max-w-56 items-center gap-2">
                         <TargetBar value={written} max={target} />
                         <span className="shrink-0 text-xs text-muted tabular-nums">{written}/{target}</span>
@@ -388,33 +418,6 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                       </td>
                       <td className={td}>
                         {verificationStarted ? <Outcome a={a} /> : <span className="text-xs text-muted">Not checked yet</span>}
-                      </td>
-                      <td className={td}>
-                        {swappable && a.checkers.length > 0 ? (
-                          <div className="space-y-1">
-                            {[1, 2].map((slot) => (
-                              <ActionForm key={slot} action={sprintOpAction} className="flex items-center gap-1">
-                                {hidden}{op("set_checker")}
-                                <input type="hidden" name="assignment_id" value={a.id} />
-                                <input type="hidden" name="slot" value={slot} />
-                                <select name="checker_id" defaultValue={a.checkers.find((c) => c.slot === slot)?.id} className="rounded border border-line bg-background px-1 py-0.5 text-xs">
-                                  {annotators.filter((p) => p.id !== a.annotator_id).map((p) => (
-                                    <option key={p.id} value={p.id}>{p.display_name}{grounderIds.has(p.id) ? " (grounder)" : ""}</option>
-                                  ))}
-                                </select>
-                                <SubmitButton
-                                  className="text-xs text-accent"
-                                  pending="…"
-                                  confirm={sprint.status === "verifying" ? "Swap this checker? The checks they haven't answered yet on this topic move to the new person." : undefined}
-                                >
-                                  Swap
-                                </SubmitButton>
-                              </ActionForm>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-xs">{a.checkers.map((c) => c.name).join(", ") || <span className="text-muted">—</span>}</span>
-                        )}
                       </td>
                       <td className={td}>
                         {editableTopics && a.written === 0 && (
@@ -468,10 +471,42 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
 
       <section className="space-y-3">
         <div>
+          <h2 className="font-medium">Grounding team</h2>
+          <p className="text-sm text-muted">
+            The people who check this sprint&apos;s C and I questions. Anyone can be on it, writers included: nobody is ever given their own
+            questions to check. {sprint.status === "writing" && "Taking someone off the team before verification takes them off the questions they had."}
+            {(sprint.status === "verifying" || sprint.paused_from === "verifying") && "Someone with checks still to answer can't be taken off: give those questions to someone else first."}
+          </p>
+        </div>
+        <ActionForm action={sprintOpAction} className={`${card} space-y-3 p-5`}>
+          {hidden}{op("set_team")}
+          {annotators.length === 0 ? (
+            <p className="text-sm text-muted">No active annotators yet.</p>
+          ) : (
+            <TeamPicker
+              disabled={!teamEditable}
+              people={annotators.map((p) => {
+                const who = people.get(p.id);
+                const note = grounderIds.has(p.id) ? "grounder" : who?.topics ? `writes ${who.topics} topic${who.topics === 1 ? "" : "s"}` : undefined;
+                return { id: p.id, name: p.display_name, checked: teamIds.has(p.id), note };
+              })}
+            />
+          )}
+          {teamEditable && (
+            <div className="flex items-center gap-3">
+              <SubmitButton pending="Saving…">Save team</SubmitButton>
+              <span className="text-xs text-muted">{team.length} on the team</span>
+            </div>
+          )}
+        </ActionForm>
+      </section>
+
+      <section className="space-y-3">
+        <div>
           <h2 className="font-medium">People</h2>
           <p className="text-sm text-muted">
             Everyone writing or checking in this sprint. Grounders only check: they can&apos;t be given a topic here and don&apos;t see the
-            Write page while this sprint is live. Add one at any stage, even during verification, then swap them in as a topic&apos;s checker above.
+            Write page while this sprint is live. Add one at any stage, even during verification: they join the grounding team.
           </p>
         </div>
         <div className={`${card} overflow-x-auto`}>
@@ -485,14 +520,15 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               </tr>
             </thead>
             <tbody>
-              {team.length === 0 && <tr><td className={`${td} text-muted`} colSpan={4}>No one in this sprint yet.</td></tr>}
-              {team.map((p) => {
+              {everyone.length === 0 && <tr><td className={`${td} text-muted`} colSpan={4}>No one in this sprint yet.</td></tr>}
+              {everyone.map((p) => {
                 const load = loadOf.get(p.id);
                 return (
                   <tr key={p.id}>
                     <td className={`${td} whitespace-nowrap`}>
                       <Link href={`/admin/annotators/${p.id}?sprint=${id}`} className="font-medium hover:underline">{p.name}</Link>
                       {p.grounder && <span className="ml-1.5 rounded border border-line px-1.5 text-xs text-muted">grounder</span>}
+                      {p.onTeam && !p.grounder && <span className="ml-1.5 rounded border border-line px-1.5 text-xs text-muted">team</span>}
                     </td>
                     <td className={`${td} w-64`}>
                       {p.topics > 0 ? (
@@ -514,11 +550,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                             <Progress value={load.done} max={load.total} />
                             <span className="shrink-0 text-xs tabular-nums">{load.done}/{load.total}</span>
                           </div>
-                          <div className="text-xs text-muted">checks on {p.checkerOn} topic{p.checkerOn === 1 ? "" : "s"}</div>
+                          <div className="text-xs text-muted">checker on {p.checkerOn} question{p.checkerOn === 1 ? "" : "s"}</div>
                         </div>
                       ) : (
                         <span className="text-xs text-muted">
-                          {p.checkerOn > 0 ? `checker on ${p.checkerOn} topic${p.checkerOn === 1 ? "" : "s"}` : p.grounder ? "not checking a topic yet" : "—"}
+                          {p.checkerOn > 0 ? `checker on ${p.checkerOn} question${p.checkerOn === 1 ? "" : "s"}` : p.onTeam ? "on the team, no questions yet" : "—"}
                         </span>
                       )}
                     </td>

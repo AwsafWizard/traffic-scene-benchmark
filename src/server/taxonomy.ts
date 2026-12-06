@@ -219,8 +219,8 @@ export type MovedQuestion = {
  * verifiability it was checked under.
  *
  * The question also moves to the setter's topic in that sprint that covers the new
- * subtype, so it counts toward that topic and that topic's checkers check it from
- * now on. Its current topic is kept if it still covers the subtype; otherwise a topic
+ * subtype, so it counts toward that topic. Its checkers stay the same (they're
+ * the question's, not the topic's). Its current topic is kept if it still covers the subtype; otherwise a topic
  * on exactly that subtype is preferred to a whole-type one.
  */
 export async function moveQuestionToSubtype(questionId: string, subtypeId: number): Promise<MovedQuestion | { ok: false; error: string }> {

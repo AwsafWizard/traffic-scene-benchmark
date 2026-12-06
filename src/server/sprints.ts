@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { audit } from "./audit";
 import { sql } from "./db";
-import { drawCheckers, type DrawTopic } from "./draw";
+import { drawCheckers } from "./draw";
 import { optionOrder, shuffled, type QuestionType, type Verifiability } from "./engine";
 import type { Option } from "./questions";
 
@@ -62,7 +62,6 @@ export interface Assignment {
   checking: number;
   /** Questions filed under this topic whose subtype it doesn't cover (moved there by the admin, with no topic of the setter's to go to). */
   off_topic: number;
-  checkers: { slot: number; id: string; name: string }[];
 }
 
 export type Result = { ok: true } | { ok: false; error: string };
@@ -87,7 +86,7 @@ export async function getSprint(id: number): Promise<Sprint | null> {
 }
 
 export async function sprintAssignments(sprintId: number, annotatorId?: string): Promise<Assignment[]> {
-  const rows = await sql<Omit<Assignment, "checkers">[]>`
+  return sql<Assignment[]>`
     select a.id, a.sprint_id, a.annotator_id, u.display_name as annotator_name,
       a.category_id, c.code as category_code, c.name as category_name,
       a.subtype_id, st.code as subtype_code, st.name as subtype_name, a.target,
@@ -106,15 +105,6 @@ export async function sprintAssignments(sprintId: number, annotatorId?: string):
     where a.sprint_id = ${sprintId} and ${annotatorId ? sql`a.annotator_id = ${annotatorId}` : sql`true`}
     group by a.id, u.display_name, c.code, c.name, c.sort, st.code, st.name, st.sort
     order by c.sort, c.code, st.sort nulls first, u.display_name`;
-  const slots = await sql<{ assignment_id: number; slot: number; id: string; name: string }[]>`
-    select cs.assignment_id, cs.slot, u.id, u.display_name as name
-    from checker_slots cs join users u on u.id = cs.checker_id
-    join assignments a on a.id = cs.assignment_id
-    where a.sprint_id = ${sprintId} order by cs.slot`;
-  return rows.map((r) => ({
-    ...r,
-    checkers: slots.filter((s) => s.assignment_id === r.id).map(({ slot, id, name }) => ({ slot, id, name })),
-  }));
 }
 
 export async function createSprint(adminId: string, name: string, samplePct: number): Promise<Result & { id?: number }> {
@@ -215,21 +205,17 @@ export async function startWriting(adminId: string, sprintId: number): Promise<R
 /**
  * A grounder only checks in the sprint they were added to: they can't be given a
  * topic there, and don't see the Write page while it's live. The same person can
- * write in another sprint. Like every active annotator, they can be drawn or
- * swapped in as a checker.
+ * write in another sprint. Adding a grounder also puts them on the sprint's
+ * grounding team.
  */
 export interface SprintGrounder {
   id: string;
   display_name: string;
-  /** Topics they're a checker on in this sprint. */
-  slots: number;
 }
 
 export async function sprintGrounders(sprintId: number): Promise<SprintGrounder[]> {
   return sql<SprintGrounder[]>`
-    select u.id, u.display_name,
-      (select count(*)::int from checker_slots cs join assignments a on a.id = cs.assignment_id
-        where a.sprint_id = ${sprintId} and cs.checker_id = u.id) as slots
+    select u.id, u.display_name
     from sprint_grounders g join users u on u.id = g.user_id
     where g.sprint_id = ${sprintId} order by u.display_name`;
 }
@@ -255,142 +241,225 @@ export async function addSprintGrounder(adminId: string, sprintId: number, userI
   if (!person) return fail("Pick an active annotator.");
   const [topic] = await sql`select 1 from assignments where sprint_id = ${sprintId} and annotator_id = ${userId}`;
   if (topic) return fail("That person has a topic in this sprint. Remove it first to make them a grounder here.");
-  await sql`insert into sprint_grounders (sprint_id, user_id) values (${sprintId}, ${userId}) on conflict do nothing`;
+  await sql.begin(async (tx) => {
+    await tx`insert into sprint_grounders (sprint_id, user_id) values (${sprintId}, ${userId}) on conflict do nothing`;
+    await tx`insert into sprint_team (sprint_id, user_id) values (${sprintId}, ${userId}) on conflict do nothing`;
+  });
   await audit(adminId, "sprint.add_grounder", sprintId, { userId });
   return { ok: true };
 }
 
 export async function removeSprintGrounder(adminId: string, sprintId: number, userId: string): Promise<Result> {
   const [slot] = await sql`
-    select 1 from checker_slots cs join assignments a on a.id = cs.assignment_id
-    where a.sprint_id = ${sprintId} and cs.checker_id = ${userId}`;
-  if (slot) return fail("They're a checker on a topic in this sprint. Swap them out first.");
+    select 1 from question_checkers qc join questions q on q.id = qc.question_id
+    where q.sprint_id = ${sprintId} and qc.checker_id = ${userId}`;
+  if (slot) return fail("They're a checker on questions in this sprint. Give those to someone else first.");
   const [check] = await sql`
     select 1 from checks c join questions q on q.id = c.question_id
     where q.sprint_id = ${sprintId} and c.checker_id = ${userId}`;
   if (check) return fail("They've already been given checks in this sprint, so they stay.");
-  await sql`delete from sprint_grounders where sprint_id = ${sprintId} and user_id = ${userId}`;
+  await sql.begin(async (tx) => {
+    await tx`delete from sprint_grounders where sprint_id = ${sprintId} and user_id = ${userId}`;
+    await tx`delete from sprint_team where sprint_id = ${sprintId} and user_id = ${userId}`;
+  });
   await audit(adminId, "sprint.remove_grounder", sprintId, { userId });
   return { ok: true };
 }
 
-interface TopicFacts {
-  assignment_id: number;
-  annotator_id: string;
-  category_id: number;
-  subtype_id: number | null;
-  /** Written C and I questions; V questions aren't checked. */
-  ci: number;
+// The grounding team and question checkers -----------------------------------------
+
+/** The stage a sprint is in, looking through a pause. */
+const stageOf = (s: Pick<Sprint, "status" | "paused_from">) => (s.status === "paused" ? s.paused_from : s.status);
+
+export interface TeamMember {
+  id: string;
+  display_name: string;
+  grounder: boolean;
+  /** Questions they're a checker on in this sprint. */
+  questions: number;
 }
 
-async function sprintTopics(sprintId: number): Promise<{ facts: TopicFacts[]; topics: DrawTopic[] }> {
-  const facts = await sql<TopicFacts[]>`
-    select a.id as assignment_id, a.annotator_id, a.category_id, a.subtype_id,
-      count(q.id) filter (where q.status = 'written' and q.verifiability <> 'V')::int as ci
-    from assignments a left join questions q on q.assignment_id = a.id
-    where a.sprint_id = ${sprintId} group by a.id`;
-  // Whole-type topics need their category's subtypes: fetched once, not per topic.
-  const categories = [...new Set(facts.filter((f) => !f.subtype_id).map((f) => f.category_id))];
-  const subtypes = categories.length
-    ? await sql<{ id: number; category_id: number }[]>`select id, category_id from subtypes where category_id in ${sql(categories)}`
-    : [];
-  const topics: DrawTopic[] = facts.map((f) => ({
-    assignmentId: f.assignment_id,
-    authorId: f.annotator_id,
-    subtypeIds: f.subtype_id ? [f.subtype_id] : subtypes.filter((s) => s.category_id === f.category_id).map((s) => s.id),
-    // V questions aren't checked, so only C and I questions count.
-    loadPerChecker: f.ci,
-  }));
-  return { facts, topics };
-}
-
-/** Draws two checkers for every topic that has C or I questions, replacing any earlier draw. */
-export async function drawSprintCheckers(adminId: string, sprintId: number): Promise<Result> {
-  const sprint = await getSprint(sprintId);
-  if (sprint?.status !== "writing") return fail("Checkers are drawn while the sprint is in its writing stage.");
-  const { facts, topics } = await sprintTopics(sprintId);
-  const annotators = (await sql<{ id: string }[]>`select id from users where role = 'annotator' and active`).map((r) => r.id);
-  const result = drawCheckers(topics, annotators);
-  if (!result.ok) {
-    const f = facts.find((t) => t.assignment_id === result.assignmentId);
-    const [who] = await sql<{ display_name: string }[]>`select display_name from users where id = ${f?.annotator_id ?? null}`;
-    return fail(`${who?.display_name ?? "A"}'s topic: ${result.error}`);
-  }
-  const withQuestions = new Set(facts.filter((f) => f.ci > 0).map((f) => f.assignment_id));
-  const rows = result.slots
-    .filter((s) => withQuestions.has(s.assignmentId))
-    .flatMap((s) => s.checkerIds.map((checker_id, i) => ({ assignment_id: s.assignmentId, slot: i + 1, checker_id })));
-
-  await sql.begin(async (tx) => {
-    await tx`delete from checker_slots where assignment_id in (select id from assignments where sprint_id = ${sprintId})`;
-    if (rows.length) {
-      await tx`insert into checker_slots (assignment_id, slot, checker_id)
-               select assignment_id, slot, checker_id
-               from jsonb_to_recordset(${tx.json(rows)}) as r(assignment_id int, slot int, checker_id uuid)`;
-    }
-    await audit(adminId, "sprint.draw_checkers", sprintId, { topics: rows.length / 2 }, tx);
-  });
-  return { ok: true };
+/** The people who check in this sprint, chosen by the admin. */
+export async function sprintTeam(sprintId: number): Promise<TeamMember[]> {
+  return sql<TeamMember[]>`
+    select u.id, u.display_name,
+      exists (select 1 from sprint_grounders g where g.sprint_id = t.sprint_id and g.user_id = u.id) as grounder,
+      (select count(*)::int from question_checkers qc join questions q on q.id = qc.question_id
+        where q.sprint_id = t.sprint_id and qc.checker_id = u.id) as questions
+    from sprint_team t join users u on u.id = t.user_id
+    where t.sprint_id = ${sprintId} order by u.display_name`;
 }
 
 /**
- * The admin swapping a topic's checker by hand. The same eligibility rule applies.
- *
- * During verification the swap also hands over work: every check the old checker
- * hasn't answered yet on this topic's questions moves to the new one. Checks
- * they've already answered stay theirs.
+ * Sets the grounding team to exactly these people. Taking someone off it before
+ * verification also takes them off the questions they were drawn for (draw
+ * again, or pick someone for those). During verification, someone with checks
+ * still to answer can't be taken off: give those questions to someone else first.
  */
-export async function setCheckerSlot(adminId: string, assignmentId: number, slot: number, checkerId: string): Promise<Result> {
-  const [a] = await sql<{ sprint_id: number; status: SprintStatus }[]>`
-    select a.sprint_id, s.status from assignments a join sprints s on s.id = a.sprint_id where a.id = ${assignmentId}`;
-  if (!a || (a.status !== "writing" && a.status !== "verifying")) {
-    return fail("Checkers can only be changed while the sprint is being written or verified.");
-  }
-  if (slot !== 1 && slot !== 2) return fail("Bad slot.");
-  const [person] = await sql`select 1 from users where id = ${checkerId} and role = 'annotator' and active`;
-  if (!person) return fail("Pick an active annotator.");
-  const { facts, topics } = await sprintTopics(a.sprint_id);
-  const topic = topics.find((t) => t.assignmentId === assignmentId)!;
-  const conflicts = facts.filter(
-    (f) => f.annotator_id === checkerId && topics.find((t) => t.assignmentId === f.assignment_id)!.subtypeIds.some((s) => topic.subtypeIds.includes(s)),
-  );
-  if (conflicts.length) return fail("That person writes in this topic (or one that overlaps it), so they can't check it.");
-  const [other] = await sql`select 1 from checker_slots where assignment_id = ${assignmentId} and slot <> ${slot} and checker_id = ${checkerId}`;
-  if (other) return fail("That person is already this topic's other checker.");
-
-  if (a.status === "writing") {
-    await sql`insert into checker_slots (assignment_id, slot, checker_id) values (${assignmentId}, ${slot}, ${checkerId})
-              on conflict (assignment_id, slot) do update set checker_id = excluded.checker_id`;
-    await audit(adminId, "assignment.set_checker", assignmentId, { slot, checkerId });
-    return { ok: true };
-  }
+export async function setSprintTeam(adminId: string, sprintId: number, userIds: string[]): Promise<Result> {
+  const sprint = await getSprint(sprintId);
+  if (!sprint || sprint.status === "closed") return fail("The team can only be changed before the sprint closes.");
+  const ids = [...new Set(userIds.filter(Boolean))];
+  const people = ids.length
+    ? await sql<{ id: string }[]>`select id from users where id = any(${ids}::uuid[]) and role = 'annotator' and active`
+    : [];
+  if (people.length !== ids.length) return fail("Pick active annotators only.");
+  const current = (await sql<{ user_id: string }[]>`select user_id from sprint_team where sprint_id = ${sprintId}`).map((r) => r.user_id);
+  const leaving = current.filter((id) => !ids.includes(id));
+  const joining = ids.filter((id) => !current.includes(id));
 
   return sql.begin(async (tx) => {
-    const [current] = await tx<{ checker_id: string }[]>`
-      select checker_id from checker_slots where assignment_id = ${assignmentId} and slot = ${slot} for update`;
-    if (!current) return fail("This topic had no checkers when verification started.");
-    if (current.checker_id === checkerId) return { ok: true } as Result;
-    const open = await tx<{ id: string; question_id: string }[]>`
-      select c.id, c.question_id from checks c join questions q on q.id = c.question_id
-      where q.assignment_id = ${assignmentId} and c.checker_id = ${current.checker_id} and c.blind_choice is null
-      for update of c`;
-    // Someone can check a question only once: an earlier swap may have left the
-    // new person with an answered check on one of these questions.
-    const [clash] = await tx`
-      select 1 from checks where checker_id = ${checkerId}
-        and question_id = any(${open.map((c) => c.question_id)}::uuid[])`;
-    if (clash) return fail("That person has already checked some of this topic's questions, so they can't take over these.");
-
-    await tx`update checker_slots set checker_id = ${checkerId} where assignment_id = ${assignmentId} and slot = ${slot}`;
-    await tx`update checks set checker_id = ${checkerId}, opened_at = null where id = any(${open.map((c) => c.id)}::uuid[])`;
-    await audit(adminId, "assignment.set_checker", assignmentId, { slot, checkerId, from: current.checker_id, moved: open.length }, tx);
+    if (leaving.length && stageOf(sprint) === "verifying") {
+      const busy = await tx<{ display_name: string; n: number }[]>`
+        select u.display_name, count(*)::int as n from checks c
+        join questions q on q.id = c.question_id join users u on u.id = c.checker_id
+        where q.sprint_id = ${sprintId} and c.checker_id = any(${leaving}::uuid[]) and c.blind_choice is null
+        group by u.display_name order by u.display_name`;
+      if (busy.length) {
+        return fail(`${busy.map((b) => `${b.display_name} (${b.n})`).join(", ")} still ${busy.length === 1 ? "has" : "have"} checks to answer. Give those questions to someone else first.`);
+      }
+    }
+    let unassigned = 0;
+    if (leaving.length) {
+      if (stageOf(sprint) !== "verifying") {
+        const dropped = await tx`
+          delete from question_checkers qc using questions q
+          where q.id = qc.question_id and q.sprint_id = ${sprintId} and qc.checker_id = any(${leaving}::uuid[])
+          returning qc.question_id`;
+        unassigned = dropped.length;
+      }
+      await tx`delete from sprint_team where sprint_id = ${sprintId} and user_id = any(${leaving}::uuid[])`;
+    }
+    if (joining.length) {
+      await tx`insert into sprint_team (sprint_id, user_id) select ${sprintId}, unnest(${joining}::uuid[]) on conflict do nothing`;
+    }
+    await audit(adminId, "sprint.set_team", sprintId, { joining, leaving, unassigned }, tx);
     return { ok: true } as Result;
   });
 }
 
 /**
- * Locks writing and hands every written C and I question to its topic's two
- * checkers, each check with its own shuffled option order. V questions aren't
+ * Gives every written C and I question two checkers from the team, at random but
+ * balanced, never its own setter. V questions aren't checked. With `onlyMissing`,
+ * questions keep the checkers they have and only empty slots are filled (for
+ * questions written, or people taken off the team, since the last draw).
+ */
+export async function drawSprintCheckers(adminId: string, sprintId: number, { onlyMissing = false } = {}): Promise<Result & { drawn?: number }> {
+  const sprint = await getSprint(sprintId);
+  if (sprint?.status !== "writing") return fail("Checkers are drawn while the sprint is in its writing stage.");
+  const team = (await sql<{ id: string }[]>`
+    select t.user_id as id from sprint_team t join users u on u.id = t.user_id
+    where t.sprint_id = ${sprintId} and u.active`).map((r) => r.id);
+  if (team.length < 2) return fail("Pick the grounding team first: at least two people.");
+
+  const questions = await sql<{ id: string; author_id: string; code: string; checkers: string[] }[]>`
+    select q.id, q.author_id, q.code,
+      coalesce((select array_agg(qc.checker_id order by qc.slot) from question_checkers qc where qc.question_id = q.id), '{}') as checkers
+    from questions q
+    where q.sprint_id = ${sprintId} and q.status = 'written' and q.verifiability <> 'V'`;
+  if (questions.length === 0) return fail("No C or I questions have been written yet.");
+  const todo = onlyMissing ? questions.filter((q) => q.checkers.length < 2) : questions;
+  if (todo.length === 0) return { ok: true, drawn: 0 };
+
+  const result = drawCheckers(
+    todo.map((q) => ({ id: q.id, authorId: q.author_id, keep: onlyMissing ? q.checkers.filter((c) => team.includes(c)) : [] })),
+    team,
+    {
+      // Balance against the checks people keep on the questions not being drawn.
+      load: onlyMissing
+        ? questions.filter((q) => q.checkers.length >= 2).flatMap((q) => q.checkers).reduce((m, id) => m.set(id, (m.get(id) ?? 0) + 1), new Map<string, number>())
+        : undefined,
+    },
+  );
+  if (!result.ok) return fail(`Question ${questions.find((q) => q.id === result.questionId)?.code ?? ""}: ${result.error}`);
+  const rows = result.slots.flatMap((s) => s.checkerIds.map((checker_id, i) => ({ question_id: s.questionId, slot: i + 1, checker_id })));
+
+  await sql.begin(async (tx) => {
+    await tx`delete from question_checkers where question_id = any(${todo.map((q) => q.id)}::uuid[])`;
+    await tx`insert into question_checkers (question_id, slot, checker_id)
+             select question_id, slot, checker_id
+             from jsonb_to_recordset(${tx.json(rows)}) as r(question_id uuid, slot int, checker_id uuid)`;
+    await audit(adminId, "sprint.draw_checkers", sprintId, { questions: todo.length, onlyMissing, team: team.length }, tx);
+  });
+  return { ok: true, drawn: todo.length };
+}
+
+export interface GroundingRow {
+  id: string;
+  code: string;
+  author_id: string;
+  author_name: string;
+  subtype_code: string;
+  verifiability: Verifiability;
+  status: string;
+  checkers: { slot: number; id: string; name: string; answered: boolean }[];
+}
+
+/** Every C and I question in the sprint with its checkers, for the admin to review and change. */
+export async function sprintGroundingRows(sprintId: number): Promise<GroundingRow[]> {
+  return sql<GroundingRow[]>`
+    select q.id, q.code, q.author_id, a.display_name as author_name, st.code as subtype_code, q.verifiability, q.status,
+      coalesce((
+        select json_agg(json_build_object('slot', qc.slot, 'id', u.id, 'name', u.display_name,
+          'answered', exists (select 1 from checks c where c.question_id = q.id and c.checker_id = qc.checker_id and c.blind_choice is not null))
+          order by qc.slot)
+        from question_checkers qc join users u on u.id = qc.checker_id where qc.question_id = q.id
+      ), '[]') as checkers
+    from questions q
+    join users a on a.id = q.author_id
+    join subtypes st on st.id = q.subtype_id
+    where q.sprint_id = ${sprintId} and q.verifiability <> 'V' and q.status <> 'dropped'
+    order by q.code`;
+}
+
+/**
+ * The admin picking a question's checker by hand: someone on the team who didn't
+ * write it. During verification the question's check moves with the slot, as
+ * long as the old checker hasn't answered it yet.
+ */
+export async function setQuestionChecker(adminId: string, questionId: string, slot: number, checkerId: string): Promise<Result> {
+  if (slot !== 1 && slot !== 2) return fail("Bad slot.");
+  return sql.begin(async (tx) => {
+    const [q] = await tx<{ sprint_id: number; author_id: string; status: SprintStatus; paused_from: PausableStage | null; verifiability: Verifiability; q_status: string }[]>`
+      select q.sprint_id, q.author_id, s.status, s.paused_from, q.verifiability, q.status as q_status
+      from questions q join sprints s on s.id = q.sprint_id where q.id = ${questionId} for update of q`;
+    if (!q) return fail("No such question.");
+    const stage = stageOf(q);
+    if (stage !== "writing" && stage !== "verifying") return fail("Checkers can only be changed while the sprint is being written or verified.");
+    if (q.verifiability === "V") return fail("V questions aren't checked.");
+    if (checkerId === q.author_id) return fail("That person wrote this question, so they can't check it.");
+    const [current] = await tx<{ checker_id: string }[]>`
+      select checker_id from question_checkers where question_id = ${questionId} and slot = ${slot}`;
+    if (current?.checker_id === checkerId) return { ok: true } as Result;
+    const [member] = await tx`select 1 from sprint_team where sprint_id = ${q.sprint_id} and user_id = ${checkerId}`;
+    if (!member) return fail("Pick someone on this sprint's grounding team.");
+    const [active] = await tx`select 1 from users where id = ${checkerId} and active`;
+    if (!active) return fail("That account is revoked.");
+    const [other] = await tx`select 1 from question_checkers where question_id = ${questionId} and slot <> ${slot} and checker_id = ${checkerId}`;
+    if (other) return fail("That person is already this question's other checker.");
+
+    const [check] = current
+      ? await tx<{ id: string; blind_choice: string | null }[]>`
+          select id, blind_choice from checks where question_id = ${questionId} and checker_id = ${current.checker_id} for update`
+      : [];
+    if (check) {
+      if (check.blind_choice !== null) return fail("This checker has already answered it, so the check stays theirs.");
+      const [clash] = await tx`select 1 from checks where question_id = ${questionId} and checker_id = ${checkerId}`;
+      if (clash) return fail("That person has already checked this question.");
+      await tx`update checks set checker_id = ${checkerId}, opened_at = null where id = ${check.id}`;
+    } else if (stage === "verifying" && q.q_status === "checking") {
+      return fail("This question had no check in that slot when verification started.");
+    }
+    await tx`insert into question_checkers (question_id, slot, checker_id) values (${questionId}, ${slot}, ${checkerId})
+             on conflict (question_id, slot) do update set checker_id = excluded.checker_id`;
+    await audit(adminId, "question.set_checker", questionId, { slot, checkerId, from: current?.checker_id ?? null, movedCheck: Boolean(check) }, tx);
+    return { ok: true } as Result;
+  });
+}
+
+/**
+ * Locks writing and hands every written C and I question to the two checkers
+ * drawn for it, each check with its own shuffled option order. V questions aren't
  * checked: they're accepted on the setter's answer (resolution `unchecked`).
  */
 export async function startVerification(adminId: string, sprintId: number): Promise<Result> {
@@ -398,24 +467,24 @@ export async function startVerification(adminId: string, sprintId: number): Prom
     const [sprint] = await tx<Sprint[]>`select * from sprints where id = ${sprintId} for update`;
     if (sprint?.status !== "writing") return fail("Only a sprint in its writing stage can start verification.");
 
-    const questions = await tx<{ id: string; assignment_id: number; verifiability: Verifiability; question_type: QuestionType; options: Option[] }[]>`
-      select id, assignment_id, verifiability, question_type, options from questions
-      where sprint_id = ${sprintId} and status = 'written' order by assignment_id, created_at, id`;
+    const questions = await tx<{ id: string; code: string; verifiability: Verifiability; question_type: QuestionType; options: Option[]; checkers: string[] }[]>`
+      select q.id, q.code, q.verifiability, q.question_type, q.options,
+        coalesce((select array_agg(qc.checker_id order by qc.slot) from question_checkers qc where qc.question_id = q.id), '{}') as checkers
+      from questions q
+      where q.sprint_id = ${sprintId} and q.status = 'written' order by q.assignment_id, q.created_at, q.id`;
     if (questions.length === 0) return fail("No questions have been written yet.");
 
-    const slots = await tx<{ assignment_id: number; slot: number; checker_id: string }[]>`
-      select cs.assignment_id, cs.slot, cs.checker_id from checker_slots cs
-      join assignments a on a.id = cs.assignment_id where a.sprint_id = ${sprintId}`;
-    const byTopic = new Map<number, string[]>();
-    for (const s of slots.sort((x, y) => x.slot - y.slot)) {
-      byTopic.set(s.assignment_id, [...(byTopic.get(s.assignment_id) ?? []), s.checker_id]);
+    const short = questions.filter((q) => q.verifiability !== "V" && q.checkers.length < 2);
+    if (short.length) {
+      return fail(
+        `${short.length} C or I question${short.length === 1 ? " doesn't" : "s don't"} have two checkers yet (${short.slice(0, 3).map((q) => q.code).join(", ")}${short.length > 3 ? ", …" : ""}). Draw checkers for them first.`,
+      );
     }
 
     const rows: { question_id: string; checker_id: string; role: string | null; option_order: string[] }[] = [];
     for (const q of questions) {
       if (q.verifiability === "V") continue;
-      const checkers = byTopic.get(q.assignment_id);
-      if (!checkers || checkers.length < 2) return fail("Every topic with C or I questions needs two checkers. Draw them first.");
+      const checkers = q.checkers;
       const role = q.verifiability === "C" ? "c" : null;
       for (const checker of checkers) {
         rows.push({ question_id: q.id, checker_id: checker, role, option_order: optionOrder(q.question_type, q.options) });

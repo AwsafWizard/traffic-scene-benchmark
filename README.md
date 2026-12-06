@@ -16,7 +16,7 @@ It runs as one Next.js app on Vercel, with Postgres on Supabase and images on Cl
 | --- | --- |
 | **Admin** (one fixed account) | Creates and revokes annotator accounts and resets their passwords; edits the taxonomy and scene tags; runs sprints; settles flagged questions; runs the model check; sees all statistics; exports. |
 | **Annotator** | Signs in with the username and password the admin issued. Writes questions on assigned topics; checks other people's questions during verification. |
-| **Grounder** (an annotator who only checks, in one sprint) | Added from the sprint's page, at any stage before it closes. In that sprint they can't be given a topic and don't see the Write page; in other sprints they can write as usual. Drawn as a checker like anyone else. |
+| **Grounder** (an annotator who only checks, in one sprint) | Added from the sprint's page, at any stage before it closes. In that sprint they can't be given a topic and don't see the Write page; in other sprints they can write as usual. Joins the sprint's grounding team. |
 
 There is no sign-up and annotators can't change their own password. A new password is shown to the admin once, with a copy button, and stored only as a hash.
 
@@ -28,7 +28,7 @@ There is no sign-up and annotators can't change their own password. A new passwo
 2. **Write** — annotators upload images (tagged with view, time of day, weather, density, location) and write questions with 2–5 options and the correct one marked.
 
    **Marks** — while writing, the setter can draw on the image to point at what the question is about: drag a **box** around an object, or draw freehand with the **pen** (four colours, undo, clear). Marks belong to the question, not the image, so each question on the same image has its own. Everyone answering the question sees them: checkers and the admin get them drawn over the image (and in full screen), models get them drawn into the image they're sent, and "Copy image and question" includes them. The export keeps them as shapes, in fractions of the image's width and height (`marks` in JSON and CSV). The question should name the mark it means ("the car in the red box").
-3. **Start verification** — the admin draws two checkers per topic with C or I questions (people who didn't write in it, balanced by workload, swappable), then starts verification. Writing locks. Checkers can still be swapped during verification, for example to bring in a grounder added late: the checks the old checker hadn't answered move to the new one, and what they'd already answered stays theirs.
+3. **Start verification** — the admin picks the sprint's **grounding team** on its page: any annotators, writers included. *Assign questions at random* then gives every C and I question two checkers from the team, never the question's own setter, balanced by workload. On the sprint's **Checkers** page the admin can see who checks what (filtered by person, or by questions still missing a checker) and change any question's checkers. Questions written after the draw, or left short when someone is taken off the team, are filled in with *Fill in missing*; *Reassign all at random* starts over. Then the admin starts verification, and writing locks. Checkers can still be changed during verification, for example to bring in someone added to the team late: a check the old checker hadn't answered moves to the new one, and what they'd already answered stays theirs.
 4. **Check** — every checker answers **blind** first. What happens next depends on the subtype's verifiability:
 
    | | Checkers | After the blind answer | Accepted when |
@@ -43,7 +43,7 @@ There is no sign-up and annotators can't change their own password. A new passwo
 
 Only one sprint is live (writing or verifying) at a time. To run another sprint while one is still going, the admin **pauses** it from *Sprint settings* on its page. A paused sprint isn't live: annotators don't see it on their home page and can't write, edit or check in it, so the admin can start a new sprint meanwhile. *Resume sprint* puts it back in the stage it was paused in, and is refused while another sprint is live (pause or close that one first). A sprint paused during verification can also be closed without resuming it. Pausing and resuming are recorded in the audit log, and deadlines keep counting down while a sprint is paused.
 
-Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the topic's checkers answer it again on fresh tasks (if one was swapped out, their replacement does). After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
+Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the question's checkers answer it again on fresh tasks (if one was swapped out, their replacement does). After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
 
 ### Question codes
 
@@ -107,7 +107,7 @@ Or, to try verification straight away, a sprint whose questions are all written 
 npm run db:seed-dev -- --ready-to-check
 ```
 
-Tests (`npm test`) cover the checking rules, the checker draw, the agreement statistics, and an end-to-end sprint against a throwaway database (start `npm run db:dev` first; without it that file is skipped).
+Tests (`npm test`) cover the checking rules, the random question assignment, the agreement statistics, and an end-to-end sprint against a throwaway database (start `npm run db:dev` first; without it that file is skipped).
 
 ---
 

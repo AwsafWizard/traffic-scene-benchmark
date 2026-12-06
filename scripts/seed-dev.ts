@@ -135,7 +135,7 @@ async function main() {
   }
   console.log(
     `Seeded sprint ${sprint.id} with ${people.map((p) => p[0]).join(", ")}` +
-      (readyToCheck ? `: ${written} questions written, every target met. Draw checkers and start verification from the sprint page.` : "."),
+      (readyToCheck ? `: ${written} questions written, every target met. Pick the grounding team, assign the questions and start verification from the sprint page.` : "."),
   );
 }
 

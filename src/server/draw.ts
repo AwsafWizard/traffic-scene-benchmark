@@ -1,87 +1,70 @@
 /**
- * Choosing the two checkers for each topic.
+ * Choosing the two checkers for each question.
  *
- * A topic is one assignment: a whole category or one subtype, given to one
- * annotator. Its checkers must not have written in it, which means nobody whose
- * own topics in this sprint share a subtype with it. Within that rule the draw is
- * random but balanced: each topic goes to the two eligible people with the least
- * checking work so far, ties broken at random, biggest topics first.
+ * Checkers come from the sprint's grounding team, which the admin picks. A
+ * question's own setter never checks it. Within that rule the draw is random but
+ * balanced: each question goes to the eligible team members with the fewest
+ * checks so far, ties broken at random.
  */
 
-export interface DrawTopic {
-  assignmentId: number;
+export interface DrawQuestion {
+  id: string;
   authorId: string;
-  /** Every subtype the topic covers (all of a category's, for a whole-category topic). */
-  subtypeIds: number[];
-  /** Checks each of its two checkers will do: every C and I question (V questions aren't checked). */
-  loadPerChecker: number;
+  /** Checkers it already has and keeps (0–2). The draw fills the rest. */
+  keep: string[];
 }
 
 export type DrawOutcome =
-  | { ok: true; slots: { assignmentId: number; checkerIds: [string, string] }[] }
-  | { ok: false; assignmentId: number; error: string };
+  | { ok: true; slots: { questionId: string; checkerIds: [string, string] }[] }
+  | { ok: false; questionId: string; error: string };
 
 /**
- * Runs the greedy draw many times and keeps the most even result (smallest
- * heaviest load, then smallest spread), since a single greedy pass can leave the
- * last topic with only overloaded candidates.
+ * Runs the greedy draw several times and keeps the most even result (smallest
+ * heaviest load, then smallest spread). `load` is work people already have that
+ * the draw should balance against, such as checks on questions it isn't drawing.
  */
 export function drawCheckers(
-  topics: DrawTopic[],
-  annotatorIds: string[],
-  random: () => number = Math.random,
-  attempts = 200,
+  questions: DrawQuestion[],
+  teamIds: string[],
+  { random = Math.random, attempts = 30, load = new Map<string, number>() }: { random?: () => number; attempts?: number; load?: Map<string, number> } = {},
 ): DrawOutcome {
   let best: { outcome: DrawOutcome; score: [number, number] } | null = null;
   for (let i = 0; i < attempts; i++) {
-    const outcome = drawOnce(topics, annotatorIds, random);
+    const tally = new Map(teamIds.map((id) => [id, load.get(id) ?? 0]));
+    const outcome = drawOnce(questions, teamIds, tally, random);
     if (!outcome.ok) return outcome;
-    const load = new Map(annotatorIds.map((id) => [id, 0]));
-    for (const slot of outcome.slots) {
-      const per = topics.find((t) => t.assignmentId === slot.assignmentId)!.loadPerChecker;
-      for (const c of slot.checkerIds) load.set(c, load.get(c)! + per);
-    }
-    const values = [...load.values()];
-    const score: [number, number] = [Math.max(...values), values.reduce((s, v) => s + v * v, 0)];
+    const values = [...tally.values()];
+    const score: [number, number] = [Math.max(0, ...values), values.reduce((s, v) => s + v * v, 0)];
     if (!best || score[0] < best.score[0] || (score[0] === best.score[0] && score[1] < best.score[1])) {
       best = { outcome, score };
     }
   }
-  return best!.outcome;
+  return best?.outcome ?? { ok: true, slots: [] };
 }
 
-function drawOnce(topics: DrawTopic[], annotatorIds: string[], random: () => number): DrawOutcome {
-  const written = new Map<string, Set<number>>();
-  for (const topic of topics) {
-    const set = written.get(topic.authorId) ?? new Set<number>();
-    topic.subtypeIds.forEach((id) => set.add(id));
-    written.set(topic.authorId, set);
-  }
+function drawOnce(questions: DrawQuestion[], teamIds: string[], load: Map<string, number>, random: () => number): DrawOutcome {
+  for (const q of questions) for (const id of q.keep) load.set(id, (load.get(id) ?? 0) + 1);
+  // Questions with the fewest eligible people go first, so they aren't left with only overloaded ones.
+  const jitter = new Map(questions.map((q) => [q.id, random()]));
+  const eligibleCount = (q: DrawQuestion) => teamIds.filter((id) => id !== q.authorId).length;
+  const order = [...questions].sort((a, b) => eligibleCount(a) - eligibleCount(b) || jitter.get(a.id)! - jitter.get(b.id)!);
 
-  const load = new Map(annotatorIds.map((id) => [id, 0]));
-  const jitter = new Map<number, number>(topics.map((t) => [t.assignmentId, random()]));
-  const order = [...topics].sort(
-    (a, b) => b.loadPerChecker - a.loadPerChecker || jitter.get(a.assignmentId)! - jitter.get(b.assignmentId)!,
-  );
-
-  const slots: { assignmentId: number; checkerIds: [string, string] }[] = [];
-  for (const topic of order) {
-    const eligible = annotatorIds.filter((id) => {
-      const mine = written.get(id);
-      return !mine || !topic.subtypeIds.some((s) => mine.has(s));
-    });
-    if (eligible.length < 2) {
+  const slots: { questionId: string; checkerIds: [string, string] }[] = [];
+  for (const q of order) {
+    const picked = q.keep.slice(0, 2);
+    const eligible = teamIds.filter((id) => id !== q.authorId && !picked.includes(id));
+    const need = 2 - picked.length;
+    if (eligible.length < need) {
       return {
         ok: false,
-        assignmentId: topic.assignmentId,
-        error: `Only ${eligible.length} annotator${eligible.length === 1 ? "" : "s"} didn't write in this topic; it needs two checkers.`,
+        questionId: q.id,
+        error: `Only ${eligible.length + picked.length} team member${eligible.length + picked.length === 1 ? "" : "s"} besides its setter can check it; it needs two. Add more people to the team.`,
       };
     }
     const tie = new Map(eligible.map((id) => [id, random()]));
-    const [first, second] = eligible.sort((a, b) => load.get(a)! - load.get(b)! || tie.get(a)! - tie.get(b)!);
-    load.set(first, load.get(first)! + topic.loadPerChecker);
-    load.set(second, load.get(second)! + topic.loadPerChecker);
-    slots.push({ assignmentId: topic.assignmentId, checkerIds: [first, second] });
+    const chosen = eligible.sort((a, b) => load.get(a)! - load.get(b)! || tie.get(a)! - tie.get(b)!).slice(0, need);
+    for (const id of chosen) load.set(id, load.get(id)! + 1);
+    slots.push({ questionId: q.id, checkerIds: [...picked, ...chosen] as [string, string] });
   }
   return { ok: true, slots };
 }

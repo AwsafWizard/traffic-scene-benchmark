@@ -19,8 +19,9 @@ import {
   removeAssignment,
   removeSprintGrounder,
   resumeSprint,
-  setCheckerSlot,
+  setQuestionChecker,
   setSprintDeadlines,
+  setSprintTeam,
   startVerification,
   startWriting,
   updateAssignmentTarget,
@@ -346,7 +347,7 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     const me = await admin();
     const sprintId = num(form, "sprint_id");
     const op = text(form, "op");
-    let result: { ok: boolean; error?: string; size?: number };
+    let result: { ok: boolean; error?: string; size?: number; drawn?: number };
     switch (op) {
       case "target":
         result = await updateAssignmentTarget(me.id, num(form, "assignment_id"), num(form, "target"));
@@ -358,10 +359,14 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
         result = await startWriting(me.id, sprintId);
         break;
       case "draw":
-        result = await drawSprintCheckers(me.id, sprintId);
+      case "draw_missing":
+        result = await drawSprintCheckers(me.id, sprintId, { onlyMissing: op === "draw_missing" });
         break;
       case "set_checker":
-        result = await setCheckerSlot(me.id, num(form, "assignment_id"), num(form, "slot"), text(form, "checker_id"));
+        result = await setQuestionChecker(me.id, text(form, "question_id"), num(form, "slot"), text(form, "checker_id"));
+        break;
+      case "set_team":
+        result = await setSprintTeam(me.id, sprintId, form.getAll("team").map(String));
         break;
       case "start_verification":
         result = await startVerification(me.id, sprintId);
@@ -388,6 +393,7 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
         return { error: "Unknown action." };
     }
     revalidatePath(`/admin/sprints/${sprintId}`);
+    revalidatePath(`/admin/sprints/${sprintId}/grounding`);
     if (!result.ok) return { error: result.error };
     if (op === "pause" || op === "resume") {
       // Which sprint is live changed: the overview and every annotator's home follow it.
@@ -396,7 +402,12 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     }
     if (op === "pause") return { ok: "Paused. Annotators can't see this sprint until you resume it." };
     if (op === "resume") return { ok: "Resumed." };
-    return { ok: op === "sample" ? `Sample drawn: ${result.size} questions.` : "Done." };
+    if (op === "sample") return { ok: `Sample drawn: ${result.size} questions.` };
+    if (op === "draw" || op === "draw_missing") {
+      return { ok: result.drawn ? `Checkers drawn for ${result.drawn} question${result.drawn === 1 ? "" : "s"}.` : "Every question already has two checkers." };
+    }
+    if (op === "set_team") return { ok: "Team saved." };
+    return { ok: "Done." };
   });
 }
 
