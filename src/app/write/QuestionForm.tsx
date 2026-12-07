@@ -329,7 +329,10 @@ export default function QuestionForm({
       .catch(() => {}) // an earlier failure was already reported by its own click
       .then(async () => {
         const result = await api<Result>(`/api/write/images/${imageId}/tags`, { method: "PUT", body: { tagIds } });
-        if (!result.ok) throw new Error(result.error);
+        // "Still needed: …" means the tags were saved and other required groups are
+        // still empty, which is normal mid-tagging. Treating it as a failure rolled
+        // back the first required tag picked, so View and Time of day undid each other.
+        if (!result.ok && !result.error.startsWith("Still needed")) throw new Error(result.error);
       });
     tagSaves.current.set(imageId, run);
     return run;
