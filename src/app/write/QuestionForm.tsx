@@ -363,6 +363,8 @@ export default function QuestionForm({
     const before = image.tagIds;
     const setTags = (ids: number[]) => setImages((list) => list.map((i) => (i.id === image.id ? { ...i, tagIds: ids } : i)));
     setTags(tagIds);
+    // A "Tag the image first" from an earlier save is out of date once a tag is picked.
+    setError((e) => (e?.startsWith("Tag the image first") ? null : e));
     // Not saved yet: the upload saves these once the image has an id.
     if (image.status) return void pendingTags.current.set(image.id, tagIds);
     try {
@@ -749,26 +751,32 @@ export default function QuestionForm({
                     {g.name}
                     {g.required && <span className="text-red-500"> *</span>}
                   </div>
+                  {/* Buttons, not radio inputs inside labels: on iPad Safari a tapped tag
+                      flipped back off a moment later. A button has no native checked state
+                      to disagree with React's, and type="button" can't submit the form. */}
                   <div role="radiogroup" aria-label={g.name} className="mt-1 flex flex-wrap gap-1.5">
                     {[...(g.required ? [] : [{ id: null, name: "None" }]), ...g.tags].map((t) => {
                       const groupIds = g.tags.filter((x) => image.tagIds.includes(x.id)).map((x) => x.id);
                       const on = t.id === null ? groupIds.length === 0 : groupIds.includes(t.id);
                       return (
-                        <label
+                        <button
                           key={t.id ?? "none"}
-                          className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition ${
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => !on && chooseTag(g, t.id)}
+                          className={`flex touch-manipulation items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition ${
                             on ? "border-accent bg-accent/5 text-accent" : "border-line hover:bg-background"
                           }`}
                         >
-                          <input
-                            type="radio"
-                            name={`tag-group-${g.id}`}
-                            checked={on}
-                            onChange={() => chooseTag(g, t.id)}
-                            className="h-3 w-3 accent-[var(--accent)]"
+                          <span
+                            aria-hidden
+                            className={`h-3 w-3 shrink-0 rounded-full border ${
+                              on ? "border-accent bg-accent shadow-[inset_0_0_0_2px_var(--background)]" : "border-muted"
+                            }`}
                           />
                           {t.name}
-                        </label>
+                        </button>
                       );
                     })}
                   </div>
