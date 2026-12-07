@@ -6,7 +6,7 @@ import type { CheckView } from "@/server/checks";
 import { Spinner, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { ArrowRight, Send } from "lucide-react";
-import { button, buttonSecondary, card, icon, input, label } from "../../ui/styles";
+import { button, card, icon, input, label } from "../../ui/styles";
 
 type View = CheckView;
 
@@ -265,7 +265,11 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
                   key={o.id}
                   type="button"
                   onClick={() => setOddOne(o.id)}
-                  className={`${buttonSecondary} ${oddOne === o.id ? "border-accent bg-accent/5" : ""}`}
+                  aria-pressed={oddOne === o.id}
+                  // Own classes rather than buttonSecondary: its border-line/bg-surface would outrank the selected colours.
+                  className={`rounded-lg border px-3 py-1.5 text-sm transition ${
+                    oddOne === o.id ? "border-accent bg-accent/5 font-medium" : "border-line bg-surface hover:bg-background"
+                  }`}
                 >
                   {o.text}
                 </button>

@@ -363,6 +363,9 @@ export interface QuestionDetail {
   admin_choice: string | null;
   /** The admin's typed answer on a description question. */
   admin_note_answer: string | null;
+  /** The admin's private star and note (see question_stars). */
+  starred: boolean;
+  star_note: string | null;
   checks: {
     id: string;
     checker_name: string;
@@ -394,7 +397,9 @@ export function questionDetailParts(id: string) {
         i.storage, i.storage_key, i.version,
         exists (select 1 from model_samples ms where ms.question_id = q.id) as in_sample,
         (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice,
-        (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer
+        (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer,
+        coalesce((select qs.starred from question_stars qs where qs.question_id = q.id), false) as starred,
+        (select qs.note from question_stars qs where qs.question_id = q.id) as star_note
       from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
       join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
       join images i on i.id = q.image_id where q.id = ${id}`,

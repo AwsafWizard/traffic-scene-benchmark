@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Star } from "lucide-react";
 import { adminStatement, scopeRef } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { ADMIN_PAGE_SIZE, adminListQuestionsFrom, adminListQuestionsParts } from "@/server/questions";
@@ -12,6 +13,7 @@ import SubmitButton from "../../ui/SubmitButton";
 import { buttonSecondary, card, input, select } from "../../ui/styles";
 import ActionForm from "../ActionForm";
 import SelectPage from "./SelectPage";
+import StarButton from "./StarButton";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
@@ -22,6 +24,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
   const v = one(params.v);
   const author = one(params.author);
   const search = one(params.q);
+  const starred = one(params.starred) === "1" ? "1" : "";
   const page = Math.max(1, Number(one(params.page)) || 1);
 
   // One statement: the admin check, the sprint scope and every read (see server/adminPages).
@@ -35,6 +38,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
       verifiability: v || undefined,
       authorId: /^[0-9a-f-]{36}$/.test(author) ? author : undefined,
       search: search || undefined,
+      starred: Boolean(starred),
       page,
     }),
       taxonomy: taxonomySql(),
@@ -51,7 +55,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
   // Questions can be moved into a sprint that's being set up or written, where they're checked afresh.
   const targets = sprints.filter((s) => s.status === "setup" || s.status === "writing" || (s.status === "paused" && s.paused_from === "writing"));
   const restart = "They start over there: their checks are cleared (kept in each question's history) and they're checked again with that sprint's team.";
-  const pageHref = (p: number) => `/admin/questions?${new URLSearchParams({ sprint: value, status, subtype, v, author, q: search, page: String(p) })}`;
+  const pageHref = (p: number) => `/admin/questions?${new URLSearchParams({ sprint: value, status, subtype, v, author, q: search, starred, page: String(p) })}`;
 
   return (
     <div className="space-y-5">
@@ -88,6 +92,14 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
         </select>
         <div className="flex gap-2">
           <input name="q" defaultValue={search} placeholder="Code or text" className={input} />
+          <label
+            title="Starred only"
+            className="grid shrink-0 cursor-pointer place-items-center rounded-md border border-line px-2 text-muted has-[:checked]:border-amber-500/60 has-[:checked]:bg-amber-400/10 has-[:checked]:text-amber-500"
+          >
+            <input type="checkbox" name="starred" value="1" defaultChecked={Boolean(starred)} className="peer sr-only" />
+            <Star className="h-4 w-4 peer-checked:fill-amber-400" aria-hidden="true" />
+            <span className="sr-only">Starred only</span>
+          </label>
           <button type="submit" className={buttonSecondary}>Filter</button>
         </div>
       </form>
@@ -100,6 +112,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
           <input type="hidden" name="f_v" value={v} />
           <input type="hidden" name="f_author" value={author} />
           <input type="hidden" name="f_q" value={search} />
+          <input type="hidden" name="f_starred" value={starred} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">Move to another sprint</span>
             {targets.length === 0 ? (
@@ -138,11 +151,11 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
       <ul className="space-y-2">
         {rows.length === 0 && <li className={`${card} p-6 text-center text-sm text-muted`}>No questions match.</li>}
         {rows.map((q) => (
-          <li key={q.id} className="flex items-center gap-2">
+          <li key={q.id} className="relative flex items-center gap-2">
             {targets.length > 0 && (
               <input type="checkbox" name="question" value={q.id} form="transfer" aria-label={`Select ${q.code}`} className="size-4 shrink-0" />
             )}
-            <Link href={`/admin/questions/${q.id}`} className={`${card} flex min-w-0 flex-1 gap-4 p-3 transition hover:border-accent`}>
+            <Link href={`/admin/questions/${q.id}`} className={`${card} flex min-w-0 flex-1 gap-4 p-3 pr-10 transition hover:border-accent`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img loading="lazy" decoding="async" src={imageSrc(q.image, 240)} alt="" className="h-16 w-24 shrink-0 rounded object-cover" />
               <div className="min-w-0 flex-1">
@@ -163,6 +176,7 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
                 )}
               </div>
             </Link>
+            <StarButton questionId={q.id} starred={q.starred} note={q.star_note} className="absolute right-1.5 top-1.5" />
           </li>
         ))}
       </ul>
