@@ -5,11 +5,16 @@ import { editQuestionData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
-import { Notice, PageHeader } from "../../ui/components";
+import { Notice, PageHeader, StatusBadge, TypeBadge, VBadge } from "../../ui/components";
+import CopyQuestion from "../../ui/CopyQuestion";
+import { questionText } from "../../ui/questionText";
+import ZoomImage from "../../ui/ZoomImage";
 import SubmitButton from "../../ui/SubmitButton";
 import { Send, Trash2 } from "lucide-react";
-import { buttonDanger, buttonSecondary, icon } from "../../ui/styles";
+import { buttonDanger, buttonSecondary, card, icon } from "../../ui/styles";
 import QuestionForm from "../../write/QuestionForm";
+
+const LETTERS = "ABCDE";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
   const { id } = await params;
@@ -22,15 +27,67 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
   const verifying = question.sprint_status === "verifying";
   const flagReason = question.status === "flagged" ? FLAG_LABEL[question.resolution as FlagReason] : undefined;
   if (!setterCanEdit(question.status, question.sprint_status)) {
+    // Locked, but the setter can still look at it and copy the image and question.
+    const image = myImages.find((i) => i.id === question.image_id);
+    const src = image && imageSrc(image);
+    const open = question.question_type === "description";
     return (
-      <>
-        <PageHeader title="Question" />
-        <Notice>
-          {question.sprint_status === "paused"
-            ? "This question's sprint is paused. You can edit it again once the admin resumes the sprint."
-            : <>This question has been accepted, so it can&apos;t be edited any more.</>}
-        </Notice>
-      </>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
+          {src && (
+            <>
+              <ZoomImage src={src} alt="Traffic scene" marks={question.marks} />
+              <CopyQuestion
+                src={src}
+                text={questionText(question.question_type, question.prompt, question.options.map((o) => o.text))}
+                marks={question.marks}
+              />
+            </>
+          )}
+        </div>
+        <div className="space-y-5">
+          <PageHeader
+            title={`Question ${question.code}`}
+            sub={
+              <span className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={question.status} /> <VBadge v={question.verifiability} long />{" "}
+                <TypeBadge type={question.question_type} long /> {question.label}
+              </span>
+            }
+          />
+          <Notice>
+            {question.sprint_status === "paused"
+              ? "This question's sprint is paused. You can edit it again once the admin resumes the sprint."
+              : question.status === "accepted"
+                ? <>This question has been accepted, so it can&apos;t be edited any more.</>
+                : <>This question can&apos;t be edited any more.</>}
+          </Notice>
+          <section className={`${card} space-y-3 p-5`}>
+            <p className="whitespace-pre-wrap text-base">{question.prompt}</p>
+            {open ? (
+              <div className="rounded-md border border-emerald-500/50 bg-emerald-500/10 px-3 py-1.5 text-sm">
+                <div className="text-xs text-emerald-700 dark:text-emerald-400">Your answer</div>
+                <span className="whitespace-pre-wrap">{question.options[0]?.text}</span>
+              </div>
+            ) : (
+              <ol className="space-y-1.5">
+                {question.options.map((o, i) => (
+                  <li
+                    key={o.id}
+                    className={`rounded-md border px-3 py-1.5 text-sm ${o.id === question.correct_option ? "border-emerald-500/50 bg-emerald-500/10" : "border-line"}`}
+                  >
+                    {question.question_type !== "true_false" && <span className="mr-2 text-muted">{LETTERS[i]}</span>}
+                    {o.text}
+                    {o.id === question.correct_option && (
+                      <span className="ml-2 text-xs text-emerald-700 dark:text-emerald-400">your answer</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
+      </div>
     );
   }
 

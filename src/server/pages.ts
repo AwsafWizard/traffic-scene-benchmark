@@ -185,6 +185,7 @@ export interface EditQuestion {
   question_type: QuestionType;
   options: Option[];
   correct_option: string;
+  verifiability: Verifiability;
   marks: Mark[];
   image_id: string;
   sprint_status: string;
@@ -200,7 +201,7 @@ export async function editQuestionData(questionId: string) {
     select (select row_to_json(me) from me) as me,
       (select row_to_json(t) from (
         select q.id, q.code, q.author_id, q.assignment_id, q.subtype_id, q.status, q.resolution, q.admin_note,
-          q.prompt, q.question_type, q.options, q.correct_option, q.marks, q.image_id, s.status as sprint_status,
+          q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, s.status as sprint_status,
           coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label,
           coalesce((
             select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,

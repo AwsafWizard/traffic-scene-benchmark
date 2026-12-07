@@ -3,7 +3,7 @@ import { myQuestionsData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc } from "@/server/storage";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../ui/components";
-import { Pencil, Wrench, X } from "lucide-react";
+import { Eye, Pencil, Wrench, X } from "lucide-react";
 import { buttonSecondary, card, icon } from "../ui/styles";
 
 export default async function MyQuestionsPage({ searchParams }: PageProps<"/questions">) {
@@ -51,12 +51,10 @@ export default async function MyQuestionsPage({ searchParams }: PageProps<"/ques
                     </p>
                   )}
                 </div>
-                {editable && (
-                  <Link href={`/questions/${q.id}`} className={`${buttonSecondary} self-start`}>
-                    {toFix ? <Wrench className={icon} aria-hidden="true" /> : <Pencil className={icon} aria-hidden="true" />}
-                    {toFix ? "Fix" : editRestartsChecking(q.status) ? "Edit and resubmit" : "Edit"}
-                  </Link>
-                )}
+                <Link href={`/questions/${q.id}`} className={`${buttonSecondary} self-start`}>
+                  {!editable ? <Eye className={icon} aria-hidden="true" /> : toFix ? <Wrench className={icon} aria-hidden="true" /> : <Pencil className={icon} aria-hidden="true" />}
+                  {!editable ? "View" : toFix ? "Fix" : editRestartsChecking(q.status) ? "Edit and resubmit" : "Edit"}
+                </Link>
               </li>
             );
           })}
