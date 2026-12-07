@@ -390,6 +390,29 @@ export async function getQuestion(id: string): Promise<QuestionRecord | null> {
   return { ...(r as unknown as QuestionRecord), image: { id: r.image_id, storage: r.storage, storage_key: r.storage_key, version: r.version } };
 }
 
+// The admin's stars ------------------------------------------------------------------
+
+const MAX_STAR_NOTE = 2000;
+
+/**
+ * Stars or unstars a question and sets the admin's private note on it. Neither is
+ * ever shown to annotators. Clearing both removes the row.
+ */
+export async function saveQuestionStar(questionId: string, starred: boolean, note: string): Promise<Result> {
+  if (!/^[0-9a-f-]{36}$/.test(questionId)) return { ok: false, error: "No such question." };
+  const text = note.trim().slice(0, MAX_STAR_NOTE) || null;
+  if (!starred && !text) {
+    await sql`delete from question_stars where question_id = ${questionId}`;
+    return { ok: true };
+  }
+  const saved = await sql`
+    insert into question_stars (question_id, starred, note)
+    select id, ${starred}, ${text} from questions where id = ${questionId}
+    on conflict (question_id) do update set starred = excluded.starred, note = excluded.note, updated_at = now()
+    returning question_id`;
+  return saved.length ? { ok: true } : { ok: false, error: "That question no longer exists." };
+}
+
 // Images --------------------------------------------------------------------------------
 
 export interface MyImage extends StoredImage {
@@ -553,6 +576,8 @@ export interface AdminQuestionRow {
   created_at: Date;
   checks_done: number;
   checks_total: number;
+  starred: boolean;
+  star_note: string | null;
   image: StoredImage;
 }
 
@@ -564,6 +589,8 @@ export interface AdminQuestionFilters {
   verifiability?: string;
   authorId?: string;
   search?: string;
+  /** Only the questions the admin starred. */
+  starred?: boolean;
   page?: number;
 }
 
@@ -585,7 +612,8 @@ function filterWhere(f: AdminQuestionFilters) {
     and ${f.subtypeId ? sql`q.subtype_id = ${f.subtypeId}` : sql`true`}
     and ${f.verifiability ? sql`q.verifiability = ${f.verifiability}` : sql`true`}
     and ${f.authorId ? sql`q.author_id = ${f.authorId}` : sql`true`}
-    and ${f.search ? searchMatch(f.search) : sql`true`}`;
+    and ${f.search ? searchMatch(f.search) : sql`true`}
+    and ${f.starred ? sql`exists (select 1 from question_stars qs where qs.question_id = q.id and qs.starred)` : sql`true`}`;
 }
 
 /** Every question matching the admin's filters, on any page. */
@@ -607,9 +635,11 @@ export function adminListQuestionsParts(f: AdminQuestionFilters) {
         u.display_name as author_name, s.name as sprint_name, q.created_at,
         i.id as image_id, i.storage, i.storage_key, i.version,
         (select count(*)::int from checks c where c.question_id = q.id and c.blind_choice is not null) as checks_done,
-        (select count(*)::int from checks c where c.question_id = q.id) as checks_total
+        (select count(*)::int from checks c where c.question_id = q.id) as checks_total,
+        coalesce(qs.starred, false) as starred, qs.note as star_note
       from questions q join subtypes st on st.id = q.subtype_id join users u on u.id = q.author_id
       join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
+      left join question_stars qs on qs.question_id = q.id
       where ${filterWhere(f)}
       order by case q.status when 'flagged' then 0 when 'returned' then 1 else 2 end, q.updated_at desc
       limit ${ADMIN_PAGE_SIZE} offset ${(page - 1) * ADMIN_PAGE_SIZE}`,

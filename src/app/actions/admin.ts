@@ -7,7 +7,7 @@ import { actionUser, AuthError } from "@/server/auth";
 import { sql } from "@/server/db";
 import { deleteConnection, listRemoteModels, saveConnection } from "@/server/connections";
 import { deleteModel, recordManualAnswer, runModelApi, saveModel } from "@/server/models";
-import { adminDeleteQuestion, adminQuestionIds, recordAdminAnswer, reviewQuestion, type ReviewAction } from "@/server/questions";
+import { adminDeleteQuestion, adminQuestionIds, recordAdminAnswer, reviewQuestion, saveQuestionStar, type ReviewAction } from "@/server/questions";
 import { transferQuestions } from "@/server/transfer";
 import {
   addAssignment,
@@ -486,6 +486,7 @@ export async function transferQuestionsAction(_prev: AdminState, form: FormData)
             verifiability: text(form, "f_v") || undefined,
             authorId: /^[0-9a-f-]{36}$/.test(author) ? author : undefined,
             search: text(form, "f_q") || undefined,
+            starred: text(form, "f_starred") === "1",
           })
         : form.getAll("question").map(String);
     const result = await transferQuestions(me.id, ids, target);
@@ -601,4 +602,19 @@ export async function runOneAction(questionId: string, modelId: number): Promise
   } catch (error) {
     return { ok: false, error: error instanceof AuthError ? error.message : "Request failed" };
   }
+}
+
+// Stars ----------------------------------------------------------------------------------
+
+/** The admin's private star and note on a question. Called from the star button, not a form. */
+export async function starQuestionAction(questionId: string, starred: boolean, note: string): Promise<AdminState> {
+  return guarded(async () => {
+    await admin();
+    // Reachable by direct POST with anything in it, so don't trust the types.
+    const result = await saveQuestionStar(String(questionId), starred === true, typeof note === "string" ? note : "");
+    if (!result.ok) return { error: result.error };
+    revalidatePath("/admin/questions");
+    revalidatePath(`/admin/questions/${questionId}`);
+    return { ok: "Saved." };
+  });
 }
