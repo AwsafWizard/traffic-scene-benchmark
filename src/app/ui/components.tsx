@@ -94,10 +94,14 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "good" | "
   );
 }
 
-export function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+/** A headline number. `icon` and `tone` (its chip's tint and colour classes) add a small coloured icon beside the label. */
+export function Stat({ label, value, sub, icon, tone = "bg-accent/10 text-accent" }: { label: string; value: ReactNode; sub?: ReactNode; icon?: ReactNode; tone?: string }) {
   return (
     <div className="rounded-xl border border-line bg-surface p-4">
-      <div className="text-xs uppercase tracking-wide text-muted">{label}</div>
+      <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted">
+        {icon && <span className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${tone}`}>{icon}</span>}
+        {label}
+      </div>
       <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
       {sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}
     </div>

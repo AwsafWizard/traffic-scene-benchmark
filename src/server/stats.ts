@@ -53,6 +53,10 @@ export interface SubtypeStat extends StatusCounts {
   code: string;
   name: string;
   verifiability: Verifiability;
+  /** Annotators can still write in it. */
+  active: boolean;
+  /** The built-in Uncategorised subtype. */
+  system: boolean;
 }
 
 export interface AgreementStats {
@@ -82,6 +86,7 @@ export function overviewParts(sprintId: SprintRef) {
 
     ov_subtypes: sql`
       select c.code as category_code, c.name as category_name, st.id as subtype_id, st.code, st.name, st.verifiability,
+        st.active, st.system,
         count(q.id) filter (where q.status = 'written')::int as written,
         count(q.id) filter (where q.status = 'checking')::int as checking,
         count(q.id) filter (where q.status = 'accepted')::int as accepted,
@@ -91,7 +96,7 @@ export function overviewParts(sprintId: SprintRef) {
         count(q.id) filter (where q.status <> 'dropped')::int as total
       from subtypes st join categories c on c.id = st.category_id
       left join questions q on q.subtype_id = st.id and ${where}
-      group by c.code, c.name, c.sort, st.id, st.code, st.name, st.verifiability, st.sort
+      group by c.code, c.name, c.sort, st.id
       order by c.sort, st.sort, st.code`,
 
     ov_tags: sql`
