@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { SubtypeStat } from "@/server/stats";
 import { pct, VBadge } from "../ui/components";
 import { card, th, td } from "../ui/styles";
-import { LIVE_STATUSES, type LiveStatus, Meter, StackedBar, StatusLegend } from "./charts";
+import { LIVE_STATUSES, type LiveStatus, Meter, StackedBar, StatusLegend } from "../ui/charts";
 
 interface CategoryGroup {
   code: string;

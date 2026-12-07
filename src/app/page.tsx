@@ -2,7 +2,7 @@ import Link from "next/link";
 import { homeData } from "@/server/pages";
 import Countdown from "./ui/Countdown";
 import { Notice, PageHeader, Progress, StatusBadge } from "./ui/components";
-import { CircleCheckBig, CircleX, ListChecks, PenLine, Play, Target, Wrench } from "lucide-react";
+import { ChartColumnIncreasing, CircleCheckBig, CircleX, ListChecks, PenLine, Play, Target, Wrench } from "lucide-react";
 import { button, buttonSecondary, card, icon } from "./ui/styles";
 
 export default async function Home() {
@@ -125,13 +125,16 @@ export default async function Home() {
         </section>
       )}
 
-      {!grounder && (
-        <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        {!grounder && (
           <Link href="/questions" className={buttonSecondary}>
             <ListChecks className={icon} aria-hidden="true" /> My questions
           </Link>
-        </div>
-      )}
+        )}
+        <Link href="/progress" className={buttonSecondary}>
+          <ChartColumnIncreasing className={icon} aria-hidden="true" /> My progress
+        </Link>
+      </div>
     </div>
   );
 }

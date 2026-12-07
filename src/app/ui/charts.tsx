@@ -1,4 +1,4 @@
-/** Small bar charts for the admin overview. Plain markup, so server and client pages can both use them. */
+/** Small bar charts for the overview and progress pages. Plain markup, so server and client pages can both use them. */
 
 export type StatusKey = "accepted" | "flagged" | "returned" | "checking" | "written" | "dropped";
 
@@ -72,10 +72,16 @@ export function StatusLegend({ keys }: { keys: StatusKey[] }) {
 }
 
 /** One bar on a track, `value` out of `max`. */
-export function Meter({ value, max, color = "bg-accent", className = "h-2" }: { value: number; max: number; color?: string; className?: string }) {
+export function Meter({
+  value,
+  max,
+  color = "bg-accent",
+  track = "bg-background",
+  className = "h-2",
+}: { value: number; max: number; color?: string; track?: string; className?: string }) {
   const width = max > 0 ? Math.min(100, (value / max) * 100) : 0;
   return (
-    <div className={`w-full overflow-hidden rounded-full bg-background ${className}`} aria-hidden="true">
+    <div className={`w-full overflow-hidden rounded-full ${track} ${className}`} aria-hidden="true">
       <div className={`h-full rounded-full ${color}`} style={{ width: `${width}%` }} />
     </div>
   );

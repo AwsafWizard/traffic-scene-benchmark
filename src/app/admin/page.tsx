@@ -7,7 +7,7 @@ import { overviewFrom, overviewParts } from "@/server/stats";
 import Countdown from "../ui/Countdown";
 import { Notice, PageHeader, pct, Stat, VBadge } from "../ui/components";
 import { card, icon, link } from "../ui/styles";
-import { Meter, STATUS_COLOR, STATUS_NAME, StackedBar, type StatusKey } from "./charts";
+import { Meter, STATUS_COLOR, STATUS_NAME, StackedBar, type StatusKey } from "../ui/charts";
 import Coverage from "./Coverage";
 import DeadlineForm from "./DeadlineForm";
 import { ScopePicker } from "./scope";

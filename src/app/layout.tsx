@@ -18,6 +18,7 @@ const ANNOTATOR_NAV = [
   { href: "/write", label: "Write" },
   { href: "/questions", label: "My questions" },
   { href: "/check", label: "Check" },
+  { href: "/progress", label: "My progress" },
 ];
 
 // A grounder in the live sprint only checks, so has nothing to write.

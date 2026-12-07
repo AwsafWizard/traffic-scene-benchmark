@@ -216,3 +216,73 @@ export async function editQuestionData(questionId: string) {
       ${imagesSql()} as images, ${videosSql()} as videos, ${tagGroupsSql()} as "tagGroups"`;
   return { ...row, user: annotatorOr(row.me), videos: withNames(row.videos) };
 }
+
+export interface ProgressCategory {
+  code: string;
+  name: string;
+  accepted: number;
+  flagged: number;
+  returned: number;
+  checking: number;
+  written: number;
+  /** Questions not dropped. */
+  total: number;
+  /** How many of the category's subtypes they've written in. */
+  subtypes: number;
+}
+
+export interface ProgressDay {
+  /** YYYY-MM-DD, in Dhaka time. */
+  day: string;
+  written: number;
+  checked: number;
+}
+
+/** Days count in Dhaka time, where the team works, not the database's UTC. */
+const DAY_ZONE = "Asia/Dhaka";
+
+/**
+ * The signed-in annotator's own work across every sprint: their questions by
+ * status and category, the checks they've answered, and what they did each day.
+ */
+export async function progressData() {
+  const [row] = await sql<{
+    me: SessionUser | null;
+    status: Record<string, number>;
+    categories: ProgressCategory[];
+    checks: number;
+    activity: ProgressDay[];
+    best: { day: string; n: number } | null;
+  }[]>`
+    with me as (${meSql(await meQuery())}),
+    mine as (select q.* from questions q where q.author_id = (select id from me)),
+    w as (select (created_at at time zone ${DAY_ZONE})::date as day, count(*)::int as n
+          from mine where status <> 'dropped' group by 1),
+    k as (select (c.blind_at at time zone ${DAY_ZONE})::date as day, count(*)::int as n
+          from checks c where c.checker_id = (select id from me) and c.blind_at is not null group by 1),
+    days as (select generate_series((now() at time zone ${DAY_ZONE})::date - 29, (now() at time zone ${DAY_ZONE})::date,
+                                    interval '1 day')::date as day)
+    select (select row_to_json(me) from me) as me,
+      coalesce((select json_object_agg(status, n) from (select status, count(*)::int as n from mine group by status) s), '{}') as status,
+      coalesce((
+        select json_agg(c order by c.sort, c.code) from (
+          select cat.code, cat.name, cat.sort,
+            count(*) filter (where q.status = 'accepted')::int as accepted,
+            count(*) filter (where q.status = 'flagged')::int as flagged,
+            count(*) filter (where q.status = 'returned')::int as returned,
+            count(*) filter (where q.status = 'checking')::int as checking,
+            count(*) filter (where q.status = 'written')::int as written,
+            count(*)::int as total,
+            count(distinct q.subtype_id)::int as subtypes
+          from mine q join subtypes st on st.id = q.subtype_id join categories cat on cat.id = st.category_id
+          where q.status <> 'dropped'
+          group by cat.id) c), '[]') as categories,
+      (select count(*)::int from checks c where c.checker_id = (select id from me) and c.blind_choice is not null) as checks,
+      (select json_agg(json_build_object('day', to_char(d.day, 'YYYY-MM-DD'),
+                'written', coalesce(w.n, 0), 'checked', coalesce(k.n, 0)) order by d.day)
+       from days d left join w on w.day = d.day left join k on k.day = d.day) as activity,
+      (select json_build_object('day', to_char(coalesce(w.day, k.day), 'YYYY-MM-DD'), 'n', coalesce(w.n, 0) + coalesce(k.n, 0))
+       from w full join k on k.day = w.day order by coalesce(w.n, 0) + coalesce(k.n, 0) desc, coalesce(w.day, k.day) desc
+       limit 1) as best`;
+  return { ...row, user: annotatorOr(row.me) };
+}
