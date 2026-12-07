@@ -3,6 +3,8 @@
 Description=DhakaDrive-VQA (Next.js)
 After=network-online.target
 Wants=network-online.target
+# Waits for the secrets file instead of crash-looping; dhakadrive-vqa-env.path starts it then.
+ConditionPathExists=/etc/dhakadrive-vqa.env
 
 [Service]
 User=dhakadrive

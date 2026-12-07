@@ -1,0 +1,8 @@
+# Starts (or restarts) the app whenever its secrets file is created or changed.
+[Unit]
+Description=Restart DhakaDrive-VQA when /etc/dhakadrive-vqa.env changes
+[Path]
+PathChanged=/etc/dhakadrive-vqa.env
+Unit=dhakadrive-vqa-env-restart.service
+[Install]
+WantedBy=multi-user.target

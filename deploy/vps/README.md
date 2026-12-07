@@ -22,7 +22,7 @@ ENCRYPTION_KEY=...                 # the same value as on Vercel, or saved API k
 From a checkout of `main`, with SSH access to the server:
 
 ```
-./deploy/vps/deploy.sh daftar-vps <domain>
+./deploy/vps/deploy.sh daftar-vps vqa.factorite.com
 ```
 
 It builds here, uploads a new release to `/opt/dhakadrive-vqa/releases/`, switches `current` to it and
