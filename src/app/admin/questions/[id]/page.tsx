@@ -15,6 +15,7 @@ import ZoomImage from "../../../ui/ZoomImage";
 import { buttonDanger, buttonSecondary, card, input, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
 import ReviewPanel from "./ReviewPanel";
+import StarButton from "../StarButton";
 
 // Server actions started from this page may wait on a slow model.
 export const maxDuration = 300;
@@ -98,16 +99,19 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
       </div>
 
       <div className="space-y-5">
-        <PageHeader
-          title={`Question ${q.code}`}
-          sub={
-            <span className="flex flex-wrap items-center gap-2">
-              <StatusBadge status={q.status} /> <VBadge v={q.verifiability} long /> <TypeBadge type={q.question_type} long /> {q.subtype} · by{" "}
-              <Link href={`/admin/annotators/${q.author_id}`} className="hover:underline">{q.author_name}</Link> ·{" "}
-              <Link href={`/admin/sprints/${q.sprint_id}`} className="hover:underline">{q.sprint_name}</Link>
-            </span>
-          }
-        />
+        <div className="relative pr-9">
+          <StarButton questionId={q.id} starred={q.starred} note={q.star_note} className="absolute right-0 top-0" />
+          <PageHeader
+            title={`Question ${q.code}`}
+            sub={
+              <span className="flex flex-wrap items-center gap-2">
+                <StatusBadge status={q.status} /> <VBadge v={q.verifiability} long /> <TypeBadge type={q.question_type} long /> {q.subtype} · by{" "}
+                <Link href={`/admin/annotators/${q.author_id}`} className="hover:underline">{q.author_name}</Link> ·{" "}
+                <Link href={`/admin/sprints/${q.sprint_id}`} className="hover:underline">{q.sprint_name}</Link>
+              </span>
+            }
+          />
+        </div>
 
         <section className={`${card} p-5`}>
           <ReviewPanel
