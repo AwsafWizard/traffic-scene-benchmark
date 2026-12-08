@@ -19,6 +19,7 @@ const ANNOTATOR_NAV = [
   { href: "/questions", label: "My questions" },
   { href: "/check", label: "Check" },
   { href: "/progress", label: "My progress" },
+  { href: "/standings", label: "Standings" },
 ];
 
 // A grounder in the live sprint only checks, so has nothing to write.
@@ -29,6 +30,8 @@ const ADMIN_NAV = [
   { href: "/admin/sprints", label: "Sprints" },
   { href: "/admin/questions", label: "Questions" },
   { href: "/admin/export", label: "Export" },
+  // Open to everyone; only the admin can switch on real names there.
+  { href: "/standings", label: "Standings" },
   // Annotators, videos, models, taxonomy and the admin account, as tabs.
   { href: "/admin/settings", label: "Settings" },
 ];

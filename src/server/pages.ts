@@ -3,6 +3,8 @@ import type { Fragment } from "postgres";
 import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
 import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
+import { oneStatement } from "./one";
+import { annotatorTableSql, type AnnotatorRow } from "./stats";
 import type { QuestionType, Verifiability } from "./engine";
 import type { Mark } from "./marks";
 import type { Option } from "./questions";
@@ -285,4 +287,41 @@ export async function progressData() {
        from w full join k on k.day = w.day order by coalesce(w.n, 0) + coalesce(k.n, 0) desc, coalesce(w.day, k.day) desc
        limit 1) as best`;
   return { ...row, user: annotatorOr(row.me) };
+}
+
+// Standings --------------------------------------------------------------------------------
+
+export interface StandingsSprint {
+  id: number;
+  name: string;
+  status: string;
+}
+
+/**
+ * Everyone's numbers for the standings page, for anyone signed in: the live sprint
+ * (else the latest), each annotator's stats in it and all time, and their writing
+ * targets. One statement. Names are the caller's to hide (see app/standings).
+ */
+export async function standingsData() {
+  const sprint = sql`(select id from sprint)`;
+  const r = await oneStatement(
+    {
+      me: sql`select * from me`,
+      sprint: sql`select id, name, status from sprint`,
+      sprintRows: annotatorTableSql(sprint),
+      allTime: annotatorTableSql(null),
+      targets: sql`select annotator_id, sum(target)::int as target from assignments
+                   where sprint_id = (select id from sprint) group by annotator_id`,
+    },
+    sql`with me as (${meSql(await meQuery())}),
+      sprint as (select * from sprints where status <> 'setup'
+                 order by status in ('writing', 'verifying') desc, id desc limit 1)`,
+  );
+  return {
+    me: (r.me[0] as SessionUser | undefined) ?? null,
+    sprint: (r.sprint[0] as StandingsSprint | undefined) ?? null,
+    sprintRows: r.sprintRows as AnnotatorRow[],
+    allTime: r.allTime as AnnotatorRow[],
+    targets: new Map((r.targets as { annotator_id: string; target: number }[]).map((t) => [t.annotator_id, t.target])),
+  };
 }
