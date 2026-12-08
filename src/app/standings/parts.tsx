@@ -84,7 +84,8 @@ export function Rules() {
         </li>
         <li>
           A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking (or just the one you did). The overall
-          score is the average of your sprints, so a sprint you weren&apos;t in doesn&apos;t pull it down.
+          score is the average of the closed sprints where you both wrote and checked; a sprint where you did only one of them, or weren&apos;t in,
+          doesn&apos;t count either way.
         </li>
       </ul>
     </details>

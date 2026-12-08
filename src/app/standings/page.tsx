@@ -40,7 +40,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                 {board.sprint.name} <StatusBadge status={board.sprint.status} />
               </>
             ) : (
-              "Every closed sprint, averaged"
+              "Closed sprints where each person both wrote and checked, averaged"
             )}
             <span>· Everyone plays under a random name that changes every sprint.</span>
           </span>
@@ -65,7 +65,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
       {isAdmin && <RankedPicker users={facts.users.filter((u) => u.active)} />}
 
       {ranked.length === 0 ? (
-        <Notice>{overall ? "No sprint has closed yet. The overall board fills in once one does." : "No one has anything to do in this sprint yet."}</Notice>
+        <Notice>{overall ? "No one has both written and checked in a closed sprint yet. The overall board fills in once someone has." : "No one has anything to do in this sprint yet."}</Notice>
       ) : (
         <>
           {/* Podium: on wide screens 2nd, 1st, 3rd, with the winner raised in the middle. */}

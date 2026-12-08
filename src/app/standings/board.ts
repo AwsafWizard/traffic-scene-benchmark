@@ -101,7 +101,7 @@ function rank(round: string, rows: { id: string; realName: string; score: number
   return sorted;
 }
 
-/** The board for one sprint, or overall: the average over every closed sprint each person took part in. */
+/** The board for one sprint, or overall: the average over every closed sprint each person both wrote and checked in. */
 export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
   const realName = new Map(facts.users.map((u) => [u.id, u.display_name]));
   // The people the admin has on the rankings.
@@ -109,7 +109,11 @@ export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
   if (id === "overall") {
     const per = new Map<string, SprintEntry[]>();
     for (const sprint of facts.sprints.filter((s) => s.status === "closed")) {
-      for (const [userId, entry] of sprintEntries(facts, sprint)) per.set(userId, [...(per.get(userId) ?? []), entry]);
+      for (const [userId, entry] of sprintEntries(facts, sprint)) {
+        // A sprint counts toward someone's overall only if they both wrote and checked in it.
+        if (!entry.result.writing || !entry.result.checking) continue;
+        per.set(userId, [...(per.get(userId) ?? []), entry]);
+      }
     }
     const rows = [...per].map(([userId, entries]) => ({
       id: userId,
