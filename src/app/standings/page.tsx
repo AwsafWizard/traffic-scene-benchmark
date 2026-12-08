@@ -65,7 +65,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
       {isAdmin && <RankedPicker users={facts.users.filter((u) => u.active)} />}
 
       {ranked.length === 0 ? (
-        <Notice>{overall ? "No one has both written and checked in a closed sprint yet. The overall board fills in once someone has." : "No one has anything to do in this sprint yet."}</Notice>
+        <Notice>{overall ? "No one has both written and checked in a closed sprint yet. The overall board fills in once someone has." : "No one is ranked in this sprint yet: you need to both write and check in it."}</Notice>
       ) : (
         <>
           {/* Podium: on wide screens 2nd, 1st, 3rd, with the winner raised in the middle. */}

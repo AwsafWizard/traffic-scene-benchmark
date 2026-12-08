@@ -248,7 +248,7 @@ function MyRanking({ facts, userId }: { facts: StandingsFacts; userId: string })
                 </>
               ) : (
                 <p className="mt-1 text-sm text-muted">
-                  {board.id === "overall" ? "You'll be ranked here once a sprint where you both wrote and checked closes." : "You have nothing to do in this sprint."}
+                  {board.id === "overall" ? "You'll be ranked here once a sprint where you both wrote and checked closes." : "You're ranked in a sprint only if you both write and check in it."}
                 </p>
               )}
             </div>
