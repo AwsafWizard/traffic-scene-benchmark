@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { standingsData } from "@/server/pages";
 import { Notice, PageHeader, StatusBadge } from "../ui/components";
 import { buttonSecondary, card, icon } from "../ui/styles";
-import { buildBoard, pickBoard, type Board, type Player } from "./board";
+import { buildBoard, pickBoard, playerSummary, type Board } from "./board";
 import { boardQuery, fmt, Penalty, PercentBar, Rules, tone, YouBadge } from "./parts";
 
 /** Gold, silver and bronze for the podium. */
@@ -13,25 +13,6 @@ const PLACES = [
   { Icon: Medal, color: "text-slate-400", ring: "border-slate-400/60 bg-slate-400/10", label: "2nd" },
   { Icon: Award, color: "text-orange-700 dark:text-orange-400", ring: "border-orange-600/50 bg-orange-600/10", label: "3rd" },
 ];
-
-const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-
-/** A player's writing and checking percentages, and their penalties, on this board. */
-function summary(p: Player, overall: boolean) {
-  const w = p.entries.map((e) => e.result.writing).filter((x) => x !== null);
-  const c = p.entries.map((e) => e.result.checking).filter((x) => x !== null);
-  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-  return {
-    writing: avg(w.map((x) => x.percent)),
-    checking: avg(c.map((x) => x.percent)),
-    // On a sprint board, the counts behind the percentages.
-    w: overall ? undefined : w[0],
-    c: overall ? undefined : c[0],
-    late: sum(w.map((x) => x.latePenalty)) + sum(c.map((x) => x.latePenalty)),
-    rejected: sum(w.map((x) => x.rejectedPenalty)),
-    sentBack: sum(w.map((x) => x.sentBackPenalty)),
-  };
-}
 
 export default async function Standings({ searchParams }: PageProps<"/standings">) {
   const [{ me, facts }, params] = await Promise.all([standingsData(), searchParams]);
@@ -42,7 +23,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
   const boardId = pickBoard(facts, params.board);
   const board = buildBoard(facts, boardId)!;
   const overall = board.id === "overall";
-  const ranked = board.players.map((p) => ({ ...p, shown: showNames ? p.realName : p.name, isMe: p.id === me.id, ...summary(p, overall) }));
+  const ranked = board.players.map((p) => ({ ...p, shown: showNames ? p.realName : p.name, isMe: p.id === me.id, ...playerSummary(p, overall) }));
   const tabs: { id: Board["id"]; label: string }[] = [{ id: "overall", label: "Overall" }, ...facts.sprints.map((s) => ({ id: s.id, label: s.name }))];
 
   return (

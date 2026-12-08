@@ -1,9 +1,12 @@
-import { CircleCheck, CircleCheckBig, Flame, PenLine, Sparkles } from "lucide-react";
+import { Award, CircleCheck, CircleCheckBig, Flame, Medal, PenLine, Sparkles, Trophy } from "lucide-react";
 import Link from "next/link";
 import { progressData, type ProgressDay } from "@/server/pages";
 import { LIVE_STATUSES, Meter, STATUS_COLOR, STATUS_NAME, StackedBar, StatusLegend, type StatusKey } from "../ui/charts";
 import { PageHeader, pct, Stat } from "../ui/components";
 import { card, icon, link } from "../ui/styles";
+import { buildBoard, type Board } from "../standings/board";
+import { boardQuery, fmt, tone } from "../standings/parts";
+import type { StandingsFacts } from "@/server/pages";
 
 /** Round numbers worth reaching; past the last, every next hundred. */
 const MILESTONES = [10, 25, 50, 100, 150, 200, 300, 400, 500];
@@ -30,7 +33,7 @@ const STATUS_ORDER: StatusKey[] = [...LIVE_STATUSES, "dropped"];
 
 export default async function MyProgress() {
   // The whole page in one database round trip (see server/pages).
-  const { status, categories, checks, activity, best } = await progressData();
+  const { user, status, categories, checks, activity, best, standings } = await progressData();
   const count = (k: StatusKey) => status[k] ?? 0;
   const total = LIVE_STATUSES.reduce((n, k) => n + count(k), 0);
   const everything = total + count("dropped");
@@ -63,6 +66,8 @@ export default async function MyProgress() {
           </p>
         </div>
       </section>
+
+      <MyRanking facts={standings} userId={user.id} />
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
@@ -193,5 +198,61 @@ function Activity({ days }: { days: ProgressDay[] }) {
         <span>Today</span>
       </div>
     </div>
+  );
+}
+
+const MEDALS = [
+  { Icon: Trophy, color: "text-amber-500" },
+  { Icon: Medal, color: "text-slate-400" },
+  { Icon: Award, color: "text-orange-700 dark:text-orange-400" },
+];
+
+/**
+ * Where this person stands: on the current sprint's board (the live one, else the
+ * latest) and overall, under the stand-in name others see them by.
+ */
+function MyRanking({ facts, userId }: { facts: StandingsFacts; userId: string }) {
+  const current = facts.sprints.find((s) => s.status === "writing" || s.status === "verifying") ?? facts.sprints[0];
+  const boards = [current && buildBoard(facts, current.id), buildBoard(facts, "overall")].filter((b): b is Board => !!b);
+  if (boards.length === 0) return null;
+  return (
+    <section className={`${card} p-5`}>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-medium">
+          <Trophy className="h-4 w-4 text-amber-500" aria-hidden="true" /> Your ranking
+        </h2>
+        <Link href="/standings" className={`${link} text-sm`}>Standings</Link>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {boards.map((board) => {
+          const me = board.players.find((p) => p.id === userId);
+          const medal = me && me.rank <= 3 ? MEDALS[me.rank - 1] : null;
+          return (
+            <div key={board.id} className="rounded-lg border border-line bg-background p-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted">{board.title}</div>
+              {me ? (
+                <>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    {medal && <medal.Icon className={`h-5 w-5 self-center ${medal.color}`} aria-hidden="true" />}
+                    <span className="text-3xl font-bold tabular-nums">#{me.rank}</span>
+                    <span className="text-sm text-muted">of {board.players.length}</span>
+                    <span className={`ml-auto text-2xl font-bold tabular-nums ${tone(me.score)}`}>{fmt(me.score)}</span>
+                  </div>
+                  <p className="mt-1 text-sm text-muted">
+                    Playing as <b className="text-foreground">{me.name}</b>
+                    {board.id === "overall" && ` · ${me.entries.length} sprint${me.entries.length === 1 ? "" : "s"}`} ·{" "}
+                    <Link href={`/standings/${me.key}${boardQuery(board.id, false)}`} className={link}>See how</Link>
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-sm text-muted">
+                  {board.id === "overall" ? "You'll be ranked here once a sprint you took part in closes." : "You have nothing to do in this sprint."}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

@@ -1,0 +1,55 @@
+import { CircleCheckBig, PenLine, Trophy } from "lucide-react";
+import Link from "next/link";
+import { card, link } from "../ui/styles";
+import { playerSummary, type Board } from "./board";
+import { boardQuery, fmt, Penalty, PercentBar, tone } from "./parts";
+
+/**
+ * A board as a compact ranked list, for pages other than the standings (the
+ * admin's overview). Names are real only when `showNames`; the caller decides.
+ */
+export default function Leaderboard({ board, showNames, limit }: { board: Board; showNames: boolean; limit?: number }) {
+  const overall = board.id === "overall";
+  const shown = limit ? board.players.slice(0, limit) : board.players;
+  const query = boardQuery(board.id, showNames);
+  return (
+    <section className={`${card} p-5`}>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-medium">
+          <Trophy className="h-4 w-4 text-amber-500" aria-hidden="true" /> Leaderboard · {board.title}
+        </h2>
+        <Link href={`/standings${query}`} className={`${link} text-sm`}>
+          Full standings{limit && board.players.length > limit ? ` (all ${board.players.length})` : ""}
+        </Link>
+      </div>
+      {shown.length === 0 ? (
+        <p className="text-sm text-muted">
+          {overall ? "No sprint has closed yet, so there's no overall board." : "No one has anything to do in this sprint yet."}
+        </p>
+      ) : (
+        <ol className="divide-y divide-line">
+          {shown.map((p) => {
+            const s = playerSummary(p, overall);
+            return (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+                <span className="w-6 shrink-0 text-center font-bold tabular-nums text-muted">{p.rank}</span>
+                <Link href={`/standings/${p.key}${query}`} className="min-w-[8rem] flex-1 font-medium hover:text-accent hover:underline">
+                  {showNames ? p.realName : p.name}
+                  {overall && <span className="ml-2 text-xs font-normal text-muted">{p.entries.length} sprint{p.entries.length === 1 ? "" : "s"}</span>}
+                </Link>
+                <PercentBar label="Writing" Icon={PenLine} percent={s.writing} value={s.w?.onTime} max={s.w?.target} />
+                <PercentBar label="Checking" Icon={CircleCheckBig} percent={s.checking} value={s.c?.onTime} max={s.c?.target} />
+                <span className="flex flex-wrap gap-1 sm:w-36">
+                  <Penalty points={s.late}>late</Penalty>
+                  <Penalty points={s.rejected}>rejected</Penalty>
+                  <Penalty points={s.sentBack}>sent back</Penalty>
+                </span>
+                <span className={`ml-auto w-12 text-right font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
