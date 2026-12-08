@@ -317,7 +317,8 @@ export interface StandingsSprint {
 /** One annotator's facts in one sprint; every list is per (sprint, user). */
 export interface StandingsFacts {
   sprints: StandingsSprint[];
-  users: { id: string; display_name: string; active: boolean }[];
+  /** in_standings: the admin has them on the rankings. */
+  users: { id: string; display_name: string; active: boolean; in_standings: boolean }[];
   targets: { sprint_id: number; user_id: string; target: number }[];
   /** written_at: the questions that count (not rejected); handed_in_at: all of them. */
   written: { sprint_id: number; user_id: string; written_at: Date[]; handed_in_at: Date[]; accepted: number; flagged: number }[];
@@ -357,7 +358,7 @@ export function standingsParts() {
              when status = 'paused' and paused_from = 'verifying' then paused_at
              else now() end as checking_end
       from sprints where id in ${SCORED} order by id desc`,
-    st_users: sql`select id, display_name, active from users where role = 'annotator'`,
+    st_users: sql`select id, display_name, active, in_standings from users where role = 'annotator' order by display_name`,
     st_targets: sql`select sprint_id, annotator_id as user_id, sum(target)::int as target
                     from assignments where sprint_id in ${SCORED} group by 1, 2`,
     st_written: sql`

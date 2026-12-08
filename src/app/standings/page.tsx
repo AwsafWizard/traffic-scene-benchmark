@@ -5,6 +5,7 @@ import { standingsData } from "@/server/pages";
 import { Notice, PageHeader, StatusBadge } from "../ui/components";
 import { card } from "../ui/styles";
 import { buildBoard, pickBoard, playerSummary, type Board } from "./board";
+import RankedPicker from "./RankedPicker";
 import RealNamesToggle from "./RealNamesToggle";
 import { showRealNames } from "./realNames";
 import { boardQuery, fmt, Penalty, PercentBar, Rules, tone, YouBadge } from "./parts";
@@ -61,6 +62,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
       </nav>
 
       <Rules />
+      {isAdmin && <RankedPicker users={facts.users.filter((u) => u.active)} />}
 
       {ranked.length === 0 ? (
         <Notice>{overall ? "No sprint has closed yet. The overall board fills in once one does." : "No one has anything to do in this sprint yet."}</Notice>
