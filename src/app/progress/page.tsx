@@ -215,6 +215,8 @@ function MyRanking({ facts, userId }: { facts: StandingsFacts; userId: string })
   const current = facts.sprints.find((s) => s.status === "writing" || s.status === "verifying") ?? facts.sprints[0];
   const boards = [current && buildBoard(facts, current.id), buildBoard(facts, "overall")].filter((b): b is Board => !!b);
   if (boards.length === 0) return null;
+  // The admin has left them off the rankings.
+  if (facts.users.some((u) => u.id === userId && !u.in_standings)) return null;
   return (
     <section className={`${card} p-5`}>
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

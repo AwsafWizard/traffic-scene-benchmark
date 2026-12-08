@@ -88,9 +88,12 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
 
 const playerKey = (round: string, id: string) => createHash("sha256").update(`player:${round}:${id}`).digest("hex").slice(0, 12);
 
-function rank(round: string, rows: { id: string; realName: string; score: number; entries: SprintEntry[] }[]): Player[] {
+function rank(round: string, rows: { id: string; realName: string; score: number; entries: SprintEntry[] }[], ranked: Set<string>): Player[] {
+  // Names are drawn over everyone who'd be on the board, so taking someone off it
+  // doesn't change anyone else's name.
   const names = standInNames(rows.map((r) => r.id), round);
   const sorted = rows
+    .filter((r) => ranked.has(r.id))
     .map((r) => ({ ...r, name: names.get(r.id)!, key: playerKey(round, r.id), rank: 0 }))
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   // Equal scores share a rank.
@@ -101,6 +104,8 @@ function rank(round: string, rows: { id: string; realName: string; score: number
 /** The board for one sprint, or overall: the average over every closed sprint each person took part in. */
 export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
   const realName = new Map(facts.users.map((u) => [u.id, u.display_name]));
+  // The people the admin has on the rankings.
+  const ranked = new Set(facts.users.filter((u) => u.in_standings).map((u) => u.id));
   if (id === "overall") {
     const per = new Map<string, SprintEntry[]>();
     for (const sprint of facts.sprints.filter((s) => s.status === "closed")) {
@@ -112,7 +117,7 @@ export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
       score: overallScore(entries.map((e) => e.result.score)),
       entries,
     }));
-    return { id, title: "Overall", sprint: null, players: rank("overall", rows) };
+    return { id, title: "Overall", sprint: null, players: rank("overall", rows, ranked) };
   }
   const sprint = facts.sprints.find((s) => s.id === id);
   if (!sprint) return null;
@@ -122,7 +127,7 @@ export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
     score: entry.result.score,
     entries: [entry],
   }));
-  return { id, title: sprint.name, sprint, players: rank(`sprint-${sprint.id}`, rows) };
+  return { id, title: sprint.name, sprint, players: rank(`sprint-${sprint.id}`, rows, ranked) };
 }
 
 /** Which board a ?board= value names: a sprint id or "overall"; else the live sprint, else overall. */
