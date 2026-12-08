@@ -58,6 +58,8 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
           <Notice>
             {question.sprint_status === "paused"
               ? "This question's sprint is paused. You can edit it again once the admin resumes the sprint."
+              : question.sprint_status === "writing_stopped"
+                ? "The admin has stopped writing for this sprint, so written questions can't be changed now."
               : question.status === "accepted"
                 ? <>This question has been accepted, so it can&apos;t be edited any more.</>
                 : <>This question can&apos;t be edited any more.</>}

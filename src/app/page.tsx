@@ -18,7 +18,7 @@ export default async function Home() {
 
       {/* The deadline for the stage this person is in: writing, or checking. */}
       {sprint?.status === "writing" && !grounder && sprint.writing_deadline && (
-        <Countdown label="Writing deadline" deadline={sprint.writing_deadline} />
+        <Countdown label="Writing deadline" deadline={sprint.writing_deadline} endedAt={sprint.writing_ended_at} endedLabel="writing stopped" />
       )}
       {(sprint?.status === "verifying" || (sprint?.status === "writing" && grounder)) && sprint.checking_deadline && (
         <Countdown label="Checking deadline" deadline={sprint.checking_deadline} />
@@ -69,6 +69,10 @@ export default async function Home() {
         <Notice>Writing is under way. Your checks will appear here once verification starts.</Notice>
       )}
 
+      {sprint?.status === "writing" && !grounder && sprint.writing_stopped && (
+        <Notice>The admin has stopped writing for this sprint. Your checks will appear here once verification starts.</Notice>
+      )}
+
       {sprint?.status === "writing" && !grounder && (
         <section className="space-y-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted">
@@ -91,9 +95,11 @@ export default async function Home() {
                     <span className="text-muted">
                       {t.written} of {t.target} written
                     </span>
-                    <Link href={`/write?topic=${t.id}`} className={button}>
-                      <PenLine className={icon} aria-hidden="true" /> Write
-                    </Link>
+                    {!sprint.writing_stopped && (
+                      <Link href={`/write?topic=${t.id}`} className={button}>
+                        <PenLine className={icon} aria-hidden="true" /> Write
+                      </Link>
+                    )}
                   </div>
                 </div>
               ))}

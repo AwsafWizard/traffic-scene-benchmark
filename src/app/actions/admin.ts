@@ -25,6 +25,8 @@ import {
   setSprintTeam,
   startVerification,
   startWriting,
+  stopWriting,
+  reopenWriting,
   syncWrittenVerifiability,
   updateAssignmentTarget,
   updateSprint,
@@ -349,7 +351,7 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     const me = await admin();
     const sprintId = num(form, "sprint_id");
     const op = text(form, "op");
-    let result: { ok: boolean; error?: string; size?: number; drawn?: number; changed?: number };
+    let result: { ok: boolean; error?: string; size?: number; drawn?: number; changed?: number; count?: number };
     switch (op) {
       case "target":
         result = await updateAssignmentTarget(me.id, num(form, "assignment_id"), num(form, "target"));
@@ -359,6 +361,12 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
         break;
       case "start_writing":
         result = await startWriting(me.id, sprintId);
+        break;
+      case "stop_writing":
+        result = await stopWriting(me.id, sprintId);
+        break;
+      case "reopen_writing":
+        result = await reopenWriting(me.id, sprintId);
         break;
       case "draw":
       case "draw_missing":
@@ -400,13 +408,15 @@ export async function sprintOpAction(_prev: AdminState, form: FormData): Promise
     revalidatePath(`/admin/sprints/${sprintId}`);
     revalidatePath(`/admin/sprints/${sprintId}/grounding`);
     if (!result.ok) return { error: result.error };
-    if (op === "pause" || op === "resume") {
-      // Which sprint is live changed: the overview and every annotator's home follow it.
+    if (op === "pause" || op === "resume" || op === "stop_writing" || op === "reopen_writing") {
+      // Which sprint is live, or whether it can be written in, changed: the overview and every annotator's home follow it.
       revalidatePath("/admin");
       revalidatePath("/");
     }
     if (op === "pause") return { ok: "Paused. Annotators can't see this sprint until you resume it." };
     if (op === "resume") return { ok: "Resumed." };
+    if (op === "stop_writing") return { ok: `Writing stopped with ${result.count} question${result.count === 1 ? "" : "s"} written.` };
+    if (op === "reopen_writing") return { ok: "Writing reopened." };
     if (op === "sample") return { ok: `Sample drawn: ${result.size} questions.` };
     if (op === "draw" || op === "draw_missing") {
       return { ok: result.drawn ? `Checkers drawn for ${result.drawn} question${result.drawn === 1 ? "" : "s"}.` : "Every question already has two checkers." };

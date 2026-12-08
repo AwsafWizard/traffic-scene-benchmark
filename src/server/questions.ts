@@ -6,7 +6,7 @@ import { sql, type Tx } from "./db";
 import { optionOrder, type QuestionType, type Verifiability } from "./engine";
 import { parseMarks, type Mark } from "./marks";
 import { oneStatement, type Row } from "./one";
-import { liveSprint, sprintAssignments, type Assignment, type Result } from "./sprints";
+import { liveSprint, setterStageSql, sprintAssignments, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
 export type Option = {
@@ -115,7 +115,7 @@ export async function createQuestion(who: Who, assignmentId: number, input: Ques
   }[]>`
     with me as (${meSql(who)}),
     ctx as (
-      select (select id from me where role = 'annotator') as me_id, s.id as sprint_id, s.status as sprint_status, a.id is not null as assigned,
+      select (select id from me where role = 'annotator') as me_id, s.id as sprint_id, ${setterStageSql()} as sprint_status, a.id is not null as assigned,
         st.verifiability, st.question_type,
         exists (select 1 from images where id = ${input.imageId}
                 and uploader_id = (select id from me where role = 'annotator')) as own_image,
@@ -185,7 +185,7 @@ export async function updateQuestion(
     question_type: QuestionType | null; own_image: boolean;
   }[]>`
     with me as (${meSql(who)})
-    select me.id as me_id, q.status, s.status as sprint_status, st.verifiability, st.question_type,
+    select me.id as me_id, q.status, ${setterStageSql()} as sprint_status, st.verifiability, st.question_type,
       exists (select 1 from images where id = ${input.imageId} and uploader_id = me.id) as own_image
     from me
     left join questions q on q.id = ${questionId} and q.author_id = me.id
@@ -220,7 +220,7 @@ export async function updateQuestion(
           admin_reviewed_at = null,
           updated_at = now()
         where id = ${questionId} and author_id = ${userId} and status = ${q.status}
-          and exists (select 1 from sprints s where s.id = questions.sprint_id and s.status = ${q.sprint_status})
+          and exists (select 1 from sprints s where s.id = questions.sprint_id and ${setterStageSql()} = ${q.sprint_status})
         returning id
       ),
       cleared as (delete from admin_answers where question_id = ${questionId} and exists (select 1 from upd))
@@ -231,7 +231,7 @@ export async function updateQuestion(
   return sql.begin(async (tx) => {
     // Locked so a checker answering at this moment goes either before the edit or not at all.
     const [now] = await tx<{ status: string; sprint_status: string; prompt: string; options: Option[]; correct_option: string; marks: Mark[] }[]>`
-      select q.status, s.status as sprint_status, q.prompt, q.options, q.correct_option, q.marks
+      select q.status, ${setterStageSql()} as sprint_status, q.prompt, q.options, q.correct_option, q.marks
       from questions q join sprints s on s.id = q.sprint_id where q.id = ${questionId} for update of q`;
     if (!setterCanEdit(now.status, now.sprint_status)) return fail("This question can't be edited any more.");
 
@@ -296,7 +296,7 @@ async function restartChecking(tx: Tx, questionId: string, verifying: boolean) {
 
 export async function deleteQuestion(userId: string, questionId: string): Promise<Result> {
   const [q] = await sql<{ status: string; sprint_status: string }[]>`
-    select q.status, s.status as sprint_status from questions q join sprints s on s.id = q.sprint_id
+    select q.status, ${setterStageSql()} as sprint_status from questions q join sprints s on s.id = q.sprint_id
     where q.id = ${questionId} and q.author_id = ${userId}`;
   if (!q || q.status !== "written" || q.sprint_status !== "writing") return fail("Only questions not yet sent for checking can be deleted.");
   await sql`delete from questions where id = ${questionId}`;
@@ -348,7 +348,7 @@ export interface MyQuestion {
 export async function listMyQuestions(userId: string): Promise<MyQuestion[]> {
   const rows = await sql`
     select q.id, q.code, q.prompt, q.status, q.admin_note, st.code as subtype_code, st.name as subtype_name,
-      q.verifiability, s.name as sprint_name, s.status as sprint_status, q.created_at,
+      q.verifiability, s.name as sprint_name, ${setterStageSql()} as sprint_status, q.created_at,
       i.id as image_id, i.storage, i.storage_key, i.version
     from questions q join subtypes st on st.id = q.subtype_id join sprints s on s.id = q.sprint_id
     join images i on i.id = q.image_id

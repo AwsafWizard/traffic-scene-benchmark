@@ -63,7 +63,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
             <Countdown
               label="Writing questions"
               deadline={iso(sprint.writing_deadline)}
-              endedAt={iso(sprint.verification_started_at)}
+              endedAt={iso(sprint.writing_ended_at ?? sprint.verification_started_at)}
               endedLabel="writing ended"
             />
             <Countdown

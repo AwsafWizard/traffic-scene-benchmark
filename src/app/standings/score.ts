@@ -1,0 +1,138 @@
+/**
+ * How the standings score a sprint. Pure functions, so the rules can be tested
+ * and tuned in one place.
+ *
+ * Everyone is judged against their own target, as a percentage, because targets
+ * differ from person to person:
+ *
+ *  - Writing: the share of their target written by the writing deadline. Questions
+ *    written after it don't count, and someone short of their target at the deadline
+ *    loses points for every full 10 minutes until they reach it (or writing ends).
+ *    Each question the admin rejected (dropped) or sent back costs points too. A
+ *    rejected question doesn't count towards the target, but it was handed in, so
+ *    it doesn't keep the late clock running.
+ *  - Checking: the share of their checks finished by the checking deadline, with the
+ *    same late rule until they're all done (or the sprint closes).
+ *
+ * A sprint's score weighs the two parts they had; the overall score is the average
+ * of their sprint scores, so it doesn't matter how many sprints someone took part in.
+ */
+
+export const RULES = {
+  /** Weight of writing and of checking when someone did both. */
+  writingWeight: 0.7,
+  checkingWeight: 0.3,
+  /** Points off for each question the admin rejected (dropped), net of any restored. */
+  rejected: 1,
+  /** Points off each time the admin sent one of their questions back. */
+  sentBack: 0.5,
+  /** Points off for each full `lateBlockMinutes` past a deadline while still short. */
+  latePerBlock: 1,
+  lateBlockMinutes: 10,
+  /** At most this many points off for lateness, per part. */
+  lateCap: 20,
+} as const;
+
+export interface PartInput {
+  /** What they had to do: their writing target, or the checks given to them. */
+  target: number;
+  /** When each piece that counts was finished, null if it still isn't. Order doesn't matter. */
+  doneAt: (Date | null)[];
+  /**
+   * When each piece was handed in, including questions the admin later rejected:
+   * this drives the late clock, so a rejection costs its own penalty and not lateness
+   * as well. Defaults to doneAt.
+   */
+  handedInAt?: (Date | null)[];
+  /** The stage's deadline; without one everything counts as on time. */
+  deadline: Date | null;
+  /** When the stage ended, or now while it's still running: the late clock stops here. */
+  end: Date;
+}
+
+export interface PartScore {
+  target: number;
+  /** Finished by the deadline (no more than the target counts). */
+  onTime: number;
+  /** Finished after the deadline: done, but not counted. */
+  late: number;
+  /** Minutes past the deadline until they reached their target, or until the stage ended. */
+  lateMinutes: number;
+  /** When they had handed in their target, if they did. */
+  reachedAt: Date | null;
+  percent: number;
+  latePenalty: number;
+}
+
+const sorted = (times: (Date | null)[]) => times.filter((d): d is Date => d !== null).sort((a, b) => a.getTime() - b.getTime());
+
+export function scorePart({ target, doneAt, handedInAt, deadline, end }: PartInput): PartScore {
+  const done = sorted(doneAt);
+  const onTimeAll = deadline ? done.filter((d) => d <= deadline).length : done.length;
+  const onTime = Math.min(onTimeAll, target);
+  const handedIn = handedInAt ? sorted(handedInAt) : done;
+  const reachedAt = target > 0 && handedIn.length >= target ? handedIn[target - 1] : null;
+  const handedInOnTime = deadline ? handedIn.filter((d) => d <= deadline).length : handedIn.length;
+  let lateMinutes = 0;
+  if (deadline && target > 0 && handedInOnTime < target) {
+    const stop = reachedAt && reachedAt < end ? reachedAt : end;
+    lateMinutes = Math.max(0, (stop.getTime() - deadline.getTime()) / 60000);
+  }
+  const blocks = Math.floor(lateMinutes / RULES.lateBlockMinutes);
+  return {
+    target,
+    onTime,
+    late: done.length - onTimeAll,
+    lateMinutes: Math.floor(lateMinutes),
+    reachedAt,
+    percent: target > 0 ? (onTime / target) * 100 : 0,
+    latePenalty: Math.min(RULES.lateCap, blocks * RULES.latePerBlock),
+  };
+}
+
+export interface SprintInput {
+  writing: PartInput | null;
+  checking: PartInput | null;
+  /** Times the admin rejected (dropped) one of their questions, and restored one. */
+  drops: number;
+  restores: number;
+  /** Times the admin sent one of their questions back. */
+  sentBack: number;
+}
+
+export interface SprintScore {
+  writing: (PartScore & { rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number; score: number }) | null;
+  checking: (PartScore & { score: number }) | null;
+  /** 0–100, one decimal. */
+  score: number;
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+export function scoreSprint(input: SprintInput): SprintScore {
+  const w = input.writing && input.writing.target > 0 ? scorePart(input.writing) : null;
+  const c = input.checking && input.checking.target > 0 ? scorePart(input.checking) : null;
+  const rejected = Math.max(0, input.drops - input.restores);
+  const writing = w && {
+    ...w,
+    rejected,
+    rejectedPenalty: rejected * RULES.rejected,
+    sentBack: input.sentBack,
+    sentBackPenalty: input.sentBack * RULES.sentBack,
+    score: 0,
+  };
+  if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty));
+  const checking = c && { ...c, score: round1(Math.max(0, c.percent - c.latePenalty)) };
+  const parts = [
+    writing && { score: writing.score, weight: RULES.writingWeight },
+    checking && { score: checking.score, weight: RULES.checkingWeight },
+  ].filter((p) => p !== null);
+  const weight = parts.reduce((n, p) => n + p.weight, 0);
+  const score = weight > 0 ? round1(parts.reduce((n, p) => n + p.score * p.weight, 0) / weight) : 0;
+  return { writing, checking, score };
+}
+
+/** The overall score: the plain average of the sprint scores someone has. */
+export function overallScore(sprintScores: number[]): number {
+  return sprintScores.length ? round1(sprintScores.reduce((a, b) => a + b, 0) / sprintScores.length) : 0;
+}
