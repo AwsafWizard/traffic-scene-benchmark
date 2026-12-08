@@ -78,7 +78,6 @@ export function scorePart({ target, doneAt, handedInAt, deadline, end }: PartInp
     const stop = reachedAt && reachedAt < end ? reachedAt : end;
     lateMinutes = Math.max(0, (stop.getTime() - deadline.getTime()) / 60000);
   }
-  const blocks = Math.floor(lateMinutes / RULES.lateBlockMinutes);
   return {
     target,
     onTime,
@@ -86,8 +85,24 @@ export function scorePart({ target, doneAt, handedInAt, deadline, end }: PartInp
     lateMinutes: Math.floor(lateMinutes),
     reachedAt,
     percent: target > 0 ? (onTime / target) * 100 : 0,
-    latePenalty: Math.min(RULES.lateCap, blocks * RULES.latePerBlock),
+    latePenalty: latePenalty(lateMinutes),
   };
+}
+
+/** Points off for being this many minutes late: per full block, up to the cap. */
+export const latePenalty = (minutes: number) =>
+  Math.min(RULES.lateCap, Math.floor(minutes / RULES.lateBlockMinutes) * RULES.latePerBlock);
+
+/**
+ * What the admin set by hand for a person in a sprint, where the app's record is
+ * missing or wrong; each null is still worked out from the data.
+ */
+export interface Correction {
+  target: number | null;
+  writtenOnTime: number | null;
+  lateMinutes: number | null;
+  rejected: number | null;
+  note: string | null;
 }
 
 export interface SprintInput {
@@ -98,10 +113,16 @@ export interface SprintInput {
   restores: number;
   /** Times the admin sent one of their questions back. */
   sentBack: number;
+  correction?: Correction | null;
 }
 
 export interface SprintScore {
-  writing: (PartScore & { rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number; score: number }) | null;
+  writing: (PartScore & {
+    rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number; score: number;
+    /** Which of the numbers came from the admin's correction rather than the record. */
+    corrected: { target: boolean; onTime: boolean; lateMinutes: boolean; rejected: boolean };
+    note: string | null;
+  }) | null;
   checking: (PartScore & { score: number }) | null;
   /** 0–100, one decimal. */
   score: number;
@@ -110,9 +131,16 @@ export interface SprintScore {
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export function scoreSprint(input: SprintInput): SprintScore {
-  const w = input.writing && input.writing.target > 0 ? scorePart(input.writing) : null;
+  const fix = input.correction;
+  const writingIn = input.writing && fix?.target != null ? { ...input.writing, target: fix.target } : input.writing;
+  let w = writingIn && writingIn.target > 0 ? scorePart(writingIn) : null;
+  if (w && fix?.writtenOnTime != null) {
+    const onTime = Math.min(fix.writtenOnTime, w.target);
+    w = { ...w, onTime, percent: (onTime / w.target) * 100, late: Math.max(0, w.onTime + w.late - fix.writtenOnTime) };
+  }
+  if (w && fix?.lateMinutes != null) w = { ...w, lateMinutes: fix.lateMinutes, latePenalty: latePenalty(fix.lateMinutes) };
   const c = input.checking && input.checking.target > 0 ? scorePart(input.checking) : null;
-  const rejected = Math.max(0, input.drops - input.restores);
+  const rejected = fix?.rejected ?? Math.max(0, input.drops - input.restores);
   const writing = w && {
     ...w,
     rejected,
@@ -120,6 +148,8 @@ export function scoreSprint(input: SprintInput): SprintScore {
     sentBack: input.sentBack,
     sentBackPenalty: input.sentBack * RULES.sentBack,
     score: 0,
+    corrected: { target: fix?.target != null, onTime: fix?.writtenOnTime != null, lateMinutes: fix?.lateMinutes != null, rejected: fix?.rejected != null },
+    note: fix?.note ?? null,
   };
   if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty));
   const checking = c && { ...c, score: round1(Math.max(0, c.percent - c.latePenalty)) };

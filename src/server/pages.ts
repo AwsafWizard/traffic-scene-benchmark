@@ -326,6 +326,11 @@ export interface StandingsFacts {
     blind: number; matches: number; avg_seconds: number | null;
   }[];
   admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number }[];
+  /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
+  corrections: {
+    sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
+    late_minutes: number | null; rejected: number | null; note: string | null;
+  }[];
 }
 
 /** The sprints the standings cover: every one past setup. */
@@ -378,6 +383,9 @@ export function standingsParts() {
       from audit_log l join questions q on q.id::text = l.target
       where l.action in ('question.drop', 'question.restore', 'question.send_back') and q.sprint_id in ${SCORED}
       group by 1, 2`,
+    st_corrections: sql`
+      select sprint_id, user_id, target, written_on_time, late_minutes, rejected, note
+      from standings_corrections where sprint_id in ${SCORED}`,
   };
 }
 
@@ -390,6 +398,7 @@ export function standingsFrom(r: Record<keyof ReturnType<typeof standingsParts>,
     written: r.st_written,
     checks: r.st_checks,
     admin: r.st_admin,
+    corrections: r.st_corrections,
   } as StandingsFacts;
 }
 

@@ -42,12 +42,12 @@ export default async function PlayerStanding({ params, searchParams }: PageProps
         }
         actions={<div className={`text-4xl font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</div>}
       />
-      {board.id === "overall" ? <Overall entries={p.entries} score={p.score} openSprints={isAdmin || isMe} /> : <SprintDetail e={p.entries[0]} />}
+      {board.id === "overall" ? <Overall entries={p.entries} score={p.score} openSprints={isAdmin || isMe} /> : <SprintDetail e={p.entries[0]} showNote={isAdmin || isMe} />}
     </div>
   );
 }
 
-function SprintDetail({ e }: { e: SprintEntry }) {
+function SprintDetail({ e, showNote }: { e: SprintEntry; showNote: boolean }) {
   const { writing: w, checking: c } = e.result;
   const q = e.quality;
   const s = e.sprint;
@@ -67,21 +67,34 @@ function SprintDetail({ e }: { e: SprintEntry }) {
           {w ? (
             <>
               <PercentBar label="Done in time" Icon={PenLine} percent={w.percent} value={w.onTime} max={w.target} />
+              {Object.values(w.corrected).some(Boolean) && (
+                <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  The numbers marked “set by admin” were entered by hand because the app’s record doesn’t show what happened.
+                  {showNote && w.note && <span className="mt-1 block">Admin’s note: {w.note}</span>}
+                </p>
+              )}
               <dl className="space-y-1 text-sm">
-                <Line label="Target" value={w.target} />
-                <Line label="Written by the deadline" value={w.onTime} />
+                <Line label="Target" value={w.target} hint={w.corrected.target ? "set by admin" : undefined} />
+                <Line label="Written by the deadline" value={w.onTime} hint={w.corrected.onTime ? "set by admin" : undefined} />
                 <Line label="Written after it" value={w.late} hint="not counted" />
                 <Line label="Deadline" value={s.writing_deadline ? when(s.writing_deadline) : "None set"} />
+                {!w.corrected.lateMinutes && (
+                  <Line
+                    label="Reached the target"
+                    value={w.reachedAt ? when(w.reachedAt) : "Not reached"}
+                    bad={!w.reachedAt || (!!s.writing_deadline && w.reachedAt > s.writing_deadline)}
+                  />
+                )}
                 <Line
-                  label="Reached the target"
-                  value={w.reachedAt ? when(w.reachedAt) : "Not reached"}
-                  bad={!w.reachedAt || (!!s.writing_deadline && w.reachedAt > s.writing_deadline)}
+                  label="Late by"
+                  value={w.lateMinutes ? span(w.lateMinutes) : "—"}
+                  bad={w.lateMinutes > 0}
+                  hint={w.corrected.lateMinutes ? "set by admin" : undefined}
                 />
-                <Line label="Late by" value={w.lateMinutes ? span(w.lateMinutes) : "—"} bad={w.lateMinutes > 0} />
                 <div className="border-t border-line pt-1" />
                 <Line label="Completion" value={`${fmt(Math.round(w.percent * 10) / 10)}`} />
                 <Line label="Late" value={w.latePenalty ? `−${fmt(w.latePenalty)}` : "0"} bad={w.latePenalty > 0} />
-                <Line label={`Rejected × ${w.rejected}`} value={w.rejectedPenalty ? `−${fmt(w.rejectedPenalty)}` : "0"} bad={w.rejectedPenalty > 0} />
+                <Line label={`Rejected × ${w.rejected}`} hint={w.corrected.rejected ? "set by admin" : undefined} value={w.rejectedPenalty ? `−${fmt(w.rejectedPenalty)}` : "0"} bad={w.rejectedPenalty > 0} />
                 <Line label={`Sent back × ${w.sentBack}`} value={w.sentBackPenalty ? `−${fmt(w.sentBackPenalty)}` : "0"} bad={w.sentBackPenalty > 0} />
                 <Line label="Writing score" value={<b className={tone(w.score)}>{fmt(w.score)}</b>} />
               </dl>

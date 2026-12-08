@@ -78,6 +78,51 @@ describe("scoreSprint", () => {
   });
 });
 
+describe("corrections", () => {
+  const fix = (c: Partial<{ target: number; writtenOnTime: number; lateMinutes: number; rejected: number }>) => ({
+    target: null, writtenOnTime: null, lateMinutes: null, rejected: null, note: null, ...c,
+  });
+
+  it("score Sabbir's sprint from what really happened when the record doesn't show it", () => {
+    // No deadline was set, so the data alone says all 75 were on time.
+    const s = scoreSprint({
+      writing: { target: 75, doneAt: times(75), deadline: null, end: at(0) },
+      checking: null, drops: 0, restores: 0, sentBack: 0,
+      correction: fix({ writtenOnTime: 65, lateMinutes: 120 }),
+    });
+    expect(s.writing?.onTime).toBe(65);
+    expect(s.writing?.latePenalty).toBe(12);
+    expect(s.writing?.score).toBeCloseTo(86.7 - 12, 1);
+    expect(s.writing?.corrected).toEqual({ target: false, onTime: true, lateMinutes: true, rejected: false });
+  });
+
+  it("take the rejected count as given, and keep what isn't corrected", () => {
+    const s = scoreSprint({
+      writing: { target: 80, doneAt: times(80), deadline, end: at(0) },
+      checking: null, drops: 3, restores: 0, sentBack: 1,
+      correction: fix({ writtenOnTime: 64, lateMinutes: 0, rejected: 16 }),
+    });
+    expect(s.writing?.score).toBe(80 - 16 * RULES.rejected - RULES.sentBack);
+  });
+
+  it("score against a corrected target", () => {
+    const s = scoreSprint({
+      writing: { target: 50, doneAt: [], deadline, end: at(0) }, checking: null, drops: 0, restores: 0, sentBack: 0,
+      correction: fix({ target: 55, writtenOnTime: 47, lateMinutes: 0 }),
+    });
+    expect(s.writing?.target).toBe(55);
+    expect(s.writing?.percent).toBeCloseTo(85.45, 1);
+  });
+
+  it("never count more than the target", () => {
+    const s = scoreSprint({
+      writing: { target: 10, doneAt: [], deadline, end: at(0) }, checking: null, drops: 0, restores: 0, sentBack: 0,
+      correction: fix({ writtenOnTime: 12 }),
+    });
+    expect(s.writing?.percent).toBe(100);
+  });
+});
+
 describe("overallScore", () => {
   it("averages sprints, so the number of sprints taken part in doesn't matter", () => {
     expect(overallScore([80])).toBe(80);
