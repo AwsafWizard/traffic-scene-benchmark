@@ -16,7 +16,7 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
   // A topic whose subtypes were all hidden or deleted has nothing left to write in.
   const topics = all.filter((t) => t.subtypes.length > 0);
 
-  if (sprint?.status !== "writing") {
+  if (sprint?.status !== "writing" || sprint.writing_stopped) {
     return (
       <>
         <PageHeader title="Write a question" />

@@ -12,7 +12,7 @@ import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../.
 import { Notice, PageHeader, pct, Progress, Stat, StatusBadge } from "../../../ui/components";
 import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
-import { PenLine, Play, Save, Shuffle, UserPlus, Users } from "lucide-react";
+import { PenLine, Play, RotateCcw, Save, Shuffle, Square, UserPlus, Users } from "lucide-react";
 import { button, buttonDanger, buttonSecondary, card, icon, input, label, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
 import TeamPicker from "./TeamPicker";
@@ -182,7 +182,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
 
   const deadlineCard =
     sprint.status === "setup" || sprint.status === "writing" || sprint.paused_from === "writing" ? (
-      <Countdown label="Writing deadline" deadline={iso(sprint.writing_deadline)} endedAt={iso(sprint.verification_started_at)} endedLabel="writing ended" />
+      <Countdown label="Writing deadline" deadline={iso(sprint.writing_deadline)} endedAt={iso(sprint.writing_ended_at ?? sprint.verification_started_at)} endedLabel="writing ended" />
     ) : (
       <Countdown label="Checking deadline" deadline={iso(sprint.checking_deadline)} endedAt={iso(sprint.closed_at)} endedLabel="sprint closed" />
     );
@@ -261,11 +261,44 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           <>
             <h2 className="font-medium">Writing — {totalWritten} of {totalTarget} questions</h2>
             <Progress value={totalWritten} max={totalTarget} />
+            {sprint.writing_ended_at ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-background p-3 text-sm">
+                <p className="min-w-48 flex-1">
+                  <Square className={`${icon} mr-1 inline text-red-500`} aria-hidden="true" />
+                  Writing stopped {sprint.writing_ended_at.toLocaleString("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{" "}
+                  with <b>{sprint.writing_ended_count}</b> question{sprint.writing_ended_count === 1 ? "" : "s"} written. Setters can&apos;t write
+                  or change written questions now.
+                </p>
+                <ActionForm action={sprintOpAction}>
+                  {hidden}{op("reopen_writing")}
+                  <SubmitButton className={buttonSecondary} pending="Reopening…" confirm="Reopen writing? Setters can write and edit again until you stop it or start verification.">
+                    <RotateCcw className={icon} aria-hidden="true" /> Reopen writing
+                  </SubmitButton>
+                </ActionForm>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-background p-3 text-sm">
+                <p className="min-w-48 flex-1 text-muted">
+                  Stop writing at any time, however many questions are in. The count at that moment is kept, setters can&apos;t write any more,
+                  and you can still set up checking before starting verification.
+                </p>
+                <ActionForm action={sprintOpAction}>
+                  {hidden}{op("stop_writing")}
+                  <SubmitButton
+                    className={buttonSecondary}
+                    pending="Stopping…"
+                    confirm={`Stop writing now with ${totalWritten} of ${totalTarget} questions written? Setters can't write or edit until you reopen it.`}
+                  >
+                    <Square className={icon} aria-hidden="true" /> Stop writing
+                  </SubmitButton>
+                </ActionForm>
+              </div>
+            )}
             <p className="text-sm text-muted">
-              When the targets are met, pick the grounding team below and assign the questions: each C and I question gets two checkers from
+              When writing is done, pick the grounding team below and assign the questions: each C and I question gets two checkers from
               the team at random, never its own setter. Check and change them on the{" "}
               <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page, then start verification. Starting
-              verification locks writing.
+              verification stops writing too, if it hasn&apos;t been already.
             </p>
             {counts.stale > 0 && (
               <ActionForm action={sprintOpAction} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
@@ -315,7 +348,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                   <SubmitButton
                     className={button}
                     pending="Starting…"
-                    confirm={`Start verification? Writing locks and ${counts.written} questions go to their checkers.${topicsMet < assignments.length ? " Targets aren't all met yet." : ""}`}
+                    confirm={`Start verification? ${sprint.writing_ended_at ? "" : "Writing locks and "}${counts.written} questions go to their checkers.${!sprint.writing_ended_at && topicsMet < assignments.length ? " Targets aren't all met yet." : ""}`}
                   >
                     <Play className={icon} aria-hidden="true" /> Start verification
                   </SubmitButton>

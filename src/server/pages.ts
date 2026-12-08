@@ -3,8 +3,9 @@ import type { Fragment } from "postgres";
 import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
 import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
+import { setterStageSql } from "./sprints";
 import { oneStatement } from "./one";
-import { annotatorTableSql, type AnnotatorRow } from "./stats";
+import { COMPLETE, MATCHED } from "./stats";
 import type { QuestionType, Verifiability } from "./engine";
 import type { Mark } from "./marks";
 import type { Option } from "./questions";
@@ -20,7 +21,8 @@ import { splitPath } from "./videos";
 
 /** The live sprint (at most one is in writing or verifying). */
 const liveSql = (): Fragment =>
-  sql`select id, name, status, writing_deadline, checking_deadline from sprints where status in ('writing', 'verifying')`;
+  sql`select id, name, status, writing_deadline, checking_deadline, writing_ended_at, writing_ended_at is not null as writing_stopped
+      from sprints where status in ('writing', 'verifying')`;
 
 /** Whether the signed-in user only checks (grounds) in the live sprint. Needs `live`. */
 const grounderSql = (): Fragment =>
@@ -91,6 +93,9 @@ type LiveSprint = {
   /** ISO timestamps: they arrive inside JSON. */
   writing_deadline: string | null;
   checking_deadline: string | null;
+  /** When writing stopped, if it has; setters can't write after it. */
+  writing_ended_at: string | null;
+  writing_stopped: boolean;
 };
 
 // Pages ---------------------------------------------------------------------------------
@@ -149,7 +154,7 @@ export async function myQuestionsData() {
     select (select row_to_json(me) from me) as me, coalesce((
       select json_agg(json_build_object('id', q.id, 'code', q.code, 'prompt', q.prompt, 'status', q.status,
                'admin_note', q.admin_note, 'subtype_name', st.name, 'verifiability', q.verifiability,
-               'sprint_name', s.name, 'sprint_status', s.status,
+               'sprint_name', s.name, 'sprint_status', ${setterStageSql()},
                'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
              order by q.created_at desc)
       from questions q join subtypes st on st.id = q.subtype_id join sprints s on s.id = q.sprint_id
@@ -203,7 +208,7 @@ export async function editQuestionData(questionId: string) {
     select (select row_to_json(me) from me) as me,
       (select row_to_json(t) from (
         select q.id, q.code, q.author_id, q.assignment_id, q.subtype_id, q.status, q.resolution, q.admin_note,
-          q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, s.status as sprint_status,
+          q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, ${setterStageSql()} as sprint_status,
           coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label,
           coalesce((
             select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
@@ -295,33 +300,92 @@ export interface StandingsSprint {
   id: number;
   name: string;
   status: string;
+  writing_started_at: Date | null;
+  writing_deadline: Date | null;
+  /** When writing ended, or now while it's still going. */
+  writing_end: Date;
+  checking_deadline: Date | null;
+  /** When verification started, if it has. */
+  checking_start: Date | null;
+  /** When the sprint closed, or now while checking is still going. */
+  checking_end: Date;
+}
+
+/** One annotator's facts in one sprint; every list is per (sprint, user). */
+export interface StandingsFacts {
+  sprints: StandingsSprint[];
+  users: { id: string; display_name: string; active: boolean }[];
+  targets: { sprint_id: number; user_id: string; target: number }[];
+  /** written_at: the questions that count (not rejected); handed_in_at: all of them. */
+  written: { sprint_id: number; user_id: string; written_at: Date[]; handed_in_at: Date[]; accepted: number; flagged: number }[];
+  checks: {
+    sprint_id: number; user_id: string; assigned: number; done_at: (Date | null)[];
+    blind: number; matches: number; avg_seconds: number | null;
+  }[];
+  admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number }[];
 }
 
 /**
- * Everyone's numbers for the standings page, for anyone signed in: the live sprint
- * (else the latest), each annotator's stats in it and all time, and their writing
- * targets. One statement. Names are the caller's to hide (see app/standings).
+ * Everything the standings score, for anyone signed in, in one statement: every
+ * sprint past setup with its deadlines and when each stage ended, each annotator's
+ * targets, when each of their questions was written and each of their checks was
+ * finished, and what the admin rejected or sent back (from the audit log, so a
+ * question fixed and resubmitted still counts). Names are the caller's to hide
+ * (see app/standings).
  */
 export async function standingsData() {
-  const sprint = sql`(select id from sprint)`;
   const r = await oneStatement(
     {
       me: sql`select * from me`,
-      sprint: sql`select id, name, status from sprint`,
-      sprintRows: annotatorTableSql(sprint),
-      allTime: annotatorTableSql(null),
-      targets: sql`select annotator_id, sum(target)::int as target from assignments
-                   where sprint_id = (select id from sprint) group by annotator_id`,
+      sprints: sql`
+        select id, name, status, writing_started_at, writing_deadline, checking_deadline,
+          verification_started_at as checking_start,
+          case when writing_ended_at is not null then writing_ended_at
+               when status = 'writing' then now()
+               when status = 'paused' and paused_from = 'writing' then paused_at
+               else coalesce(verification_started_at, closed_at, now()) end as writing_end,
+          case when status = 'closed' then closed_at
+               when status = 'paused' and paused_from = 'verifying' then paused_at
+               else now() end as checking_end
+        from sp order by id desc`,
+      users: sql`select id, display_name, active from users where role = 'annotator'`,
+      targets: sql`select sprint_id, annotator_id as user_id, sum(target)::int as target
+                   from assignments where sprint_id in (select id from sp) group by 1, 2`,
+      written: sql`
+        select q.sprint_id, q.author_id as user_id,
+          coalesce(json_agg(q.created_at order by q.created_at) filter (where q.status <> 'dropped'), '[]') as written_at,
+          json_agg(q.created_at order by q.created_at) as handed_in_at,
+          count(*) filter (where q.status = 'accepted')::int as accepted,
+          count(*) filter (where q.status = 'flagged')::int as flagged
+        from questions q where q.sprint_id in (select id from sp) group by 1, 2`,
+      checks: sql`
+        select q.sprint_id, c.checker_id as user_id, count(*)::int as assigned,
+          json_agg(case when ${COMPLETE} then coalesce(c.judged_at, c.blind_at) end) as done_at,
+          count(*) filter (where c.blind_choice is not null)::int as blind,
+          count(*) filter (where ${MATCHED})::int as matches,
+          round(avg(extract(epoch from (c.blind_at - c.opened_at))) filter (where c.blind_at is not null)::numeric, 1)::float as avg_seconds
+        from checks c join questions q on q.id = c.question_id
+        where q.sprint_id in (select id from sp) and q.status <> 'dropped' group by 1, 2`,
+      admin: sql`
+        select q.sprint_id, q.author_id as user_id,
+          count(*) filter (where l.action = 'question.drop')::int as drops,
+          count(*) filter (where l.action = 'question.restore')::int as restores,
+          count(*) filter (where l.action = 'question.send_back')::int as sent_back
+        from audit_log l join questions q on q.id::text = l.target
+        where l.action in ('question.drop', 'question.restore', 'question.send_back') and q.sprint_id in (select id from sp)
+        group by 1, 2`,
     },
-    sql`with me as (${meSql(await meQuery())}),
-      sprint as (select * from sprints where status <> 'setup'
-                 order by status in ('writing', 'verifying') desc, id desc limit 1)`,
+    sql`with me as (${meSql(await meQuery())}), sp as (select * from sprints where status <> 'setup')`,
   );
   return {
     me: (r.me[0] as SessionUser | undefined) ?? null,
-    sprint: (r.sprint[0] as StandingsSprint | undefined) ?? null,
-    sprintRows: r.sprintRows as AnnotatorRow[],
-    allTime: r.allTime as AnnotatorRow[],
-    targets: new Map((r.targets as { annotator_id: string; target: number }[]).map((t) => [t.annotator_id, t.target])),
+    facts: {
+      sprints: r.sprints,
+      users: r.users,
+      targets: r.targets,
+      written: r.written,
+      checks: r.checks,
+      admin: r.admin,
+    } as StandingsFacts,
   };
 }
