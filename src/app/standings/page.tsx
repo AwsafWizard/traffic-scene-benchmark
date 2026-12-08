@@ -159,9 +159,9 @@ function YouBadge() {
 /** "Written 12 / 20" with a bar; without a target, just the count. */
 function Progress({ label, Icon, value, max }: { label: string; Icon: typeof PenLine; value: number; max: number }) {
   return (
-    <span className="flex items-center gap-2 text-xs text-muted sm:w-48">
+    <span className="flex items-center gap-2 text-xs text-muted sm:w-56">
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span className="w-20 shrink-0 tabular-nums">
+      <span className="shrink-0 whitespace-nowrap tabular-nums">
         {label} <b className="text-foreground">{value}</b>
         {max > 0 && ` / ${max}`}
       </span>
