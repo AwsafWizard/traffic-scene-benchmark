@@ -50,9 +50,11 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
   const written = mine(facts.written);
   const checks = mine(facts.checks);
   const admin = mine(facts.admin);
+  const corrections = mine(facts.corrections);
   const entries = new Map<string, SprintEntry>();
   for (const user of facts.users) {
-    const target = targets.get(user.id)?.target ?? 0;
+    const fix = corrections.get(user.id);
+    const target = fix?.target ?? targets.get(user.id)?.target ?? 0;
     const w = written.get(user.id);
     const c = checks.get(user.id);
     if (!user.active || (target === 0 && !c?.assigned)) continue;
@@ -63,6 +65,10 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
       drops: a?.drops ?? 0,
       restores: a?.restores ?? 0,
       sentBack: a?.sent_back ?? 0,
+      fixed: a?.fixed ?? 0,
+      correction: fix && {
+        target: fix.target, writtenOnTime: fix.written_on_time, lateMinutes: fix.late_minutes, rejected: fix.rejected, note: fix.note,
+      },
     });
     entries.set(user.id, {
       sprint,
@@ -145,5 +151,6 @@ export function playerSummary(p: Player, overall: boolean) {
     late: sum(w.map((x) => x.latePenalty)) + sum(c.map((x) => x.latePenalty)),
     rejected: sum(w.map((x) => x.rejectedPenalty)),
     sentBack: sum(w.map((x) => x.sentBackPenalty)),
+    fixed: sum(w.map((x) => x.fixedPenalty)),
   };
 }

@@ -48,6 +48,7 @@ export default function Leaderboard({ board, showNames, toggle, limit }: { board
                   <Penalty points={s.late}>late</Penalty>
                   <Penalty points={s.rejected}>rejected</Penalty>
                   <Penalty points={s.sentBack}>sent back</Penalty>
+                  <Penalty points={s.fixed}>fixed by admin</Penalty>
                 </span>
                 <span className={`ml-auto w-12 text-right font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</span>
               </li>

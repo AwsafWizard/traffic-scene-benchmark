@@ -498,6 +498,8 @@ export async function reviewQuestion(
   // Before checking, Accept and Fix only mark the question as reviewed: it stays
   // written and still goes to grounding, where the checkers decide it.
   const unchecked = q.status === "written";
+  // Whether a fix changed the question, so the standings only count real ones.
+  let changed: boolean | undefined;
 
   switch (action) {
     case "accept":
@@ -522,6 +524,8 @@ export async function reviewQuestion(
         correctIndex: input.correctIndex ?? q.options.findIndex((o) => o.id === q.correct_option),
       }, q.question_type);
       if (!content.ok) return content;
+      changed = content.prompt !== q.prompt || content.correct !== q.correct_option
+        || JSON.stringify(content.options.map((o) => o.text)) !== JSON.stringify(q.options.map((o) => o.text));
       // Keep option ids stable for options whose position didn't change, so the
       // recorded checker and model choices still point at the same text.
       if (unchecked) {
@@ -556,6 +560,7 @@ export async function reviewQuestion(
   await audit(adminId, reviewed ? `question.review_${action}` : `question.${action}`, questionId, {
     before: { status: q.status, prompt: q.prompt, options: q.options, correct: q.correct_option },
     note,
+    ...(changed === undefined ? {} : { changed }),
   });
   return reviewed ? { ok: true, reviewed } : { ok: true };
 }

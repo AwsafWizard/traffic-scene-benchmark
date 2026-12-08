@@ -79,7 +79,8 @@ export function Rules() {
         </li>
         <li>
           <b className="text-foreground">Rejected</b>: {RULES.rejected} point for each question the admin rejects; <b className="text-foreground">sent back</b>:{" "}
-          {RULES.sentBack} each time.
+          {RULES.sentBack} each time; <b className="text-foreground">fixed by admin</b>: {RULES.fixedByAdmin} for each question the admin had to
+          correct themselves instead of sending it back.
         </li>
         <li>
           A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking (or just the one you did). The overall

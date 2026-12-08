@@ -120,6 +120,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                     <Penalty points={p.late}>late</Penalty>
                     <Penalty points={p.rejected}>rejected</Penalty>
                     <Penalty points={p.sentBack}>sent back</Penalty>
+                    <Penalty points={p.fixed}>fixed by admin</Penalty>
                   </span>
                   <span className={`ml-auto w-14 text-right text-lg font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</span>
                 </div>
