@@ -19,9 +19,22 @@ function facts(): StandingsFacts {
       { sprint_id: 1, user_id: "b", written_at: times(8), handed_in_at: times(8), accepted: 0, flagged: 0 },
       { sprint_id: 1, user_id: "c", written_at: times(5), handed_in_at: times(5), accepted: 0, flagged: 0 },
     ],
-    checks: [], admin: [], corrections: [],
+    checks: users.map((u) => ({ sprint_id: 1, user_id: u.id, assigned: 2, done_at: times(2), blind: 2, matches: 2, avg_seconds: 30 })),
+    admin: [], corrections: [],
   } as StandingsFacts;
 }
+
+describe("the overall board", () => {
+  it("count a sprint only for people who both wrote and checked in it", () => {
+    const f = facts();
+    f.checks = [{ sprint_id: 1, user_id: "b", assigned: 4, done_at: times(4), blind: 4, matches: 4, avg_seconds: 30 }];
+    f.targets = f.targets.filter((t) => t.user_id !== "c");
+    f.checks.push({ sprint_id: 1, user_id: "c", assigned: 4, done_at: times(4), blind: 4, matches: 4, avg_seconds: 30 });
+    // a only wrote, c only checked: both are on the sprint board, only b is on the overall one.
+    expect(buildBoard(f, 1)!.players.map((p) => p.id).sort()).toEqual(["a", "b", "c"]);
+    expect(buildBoard(f, "overall")!.players.map((p) => p.id)).toEqual(["b"]);
+  });
+});
 
 describe("who is on the rankings", () => {
   it("leave out anyone the admin took off, and rank the rest among themselves", () => {

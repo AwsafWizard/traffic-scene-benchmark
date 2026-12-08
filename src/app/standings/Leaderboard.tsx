@@ -29,7 +29,7 @@ export default function Leaderboard({ board, showNames, toggle, limit }: { board
       </div>
       {shown.length === 0 ? (
         <p className="text-sm text-muted">
-          {overall ? "No sprint has closed yet, so there's no overall board." : "No one has anything to do in this sprint yet."}
+          {overall ? "No one has both written and checked in a closed sprint yet, so there's no overall board." : "No one has anything to do in this sprint yet."}
         </p>
       ) : (
         <ol className="divide-y divide-line">
