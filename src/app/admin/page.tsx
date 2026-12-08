@@ -2,6 +2,7 @@ import { CircleCheck, Eye, FileText, Flag, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { adminStatement, scopeRef } from "@/server/adminPages";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
+import { standingsFrom, standingsParts } from "@/server/pages";
 import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { overviewFrom, overviewParts } from "@/server/stats";
 import Countdown from "../ui/Countdown";
@@ -11,6 +12,9 @@ import { Meter, STATUS_COLOR, STATUS_NAME, StackedBar, type StatusKey } from "..
 import Coverage from "./Coverage";
 import DeadlineForm from "./DeadlineForm";
 import { ScopePicker } from "./scope";
+import { buildBoard } from "../standings/board";
+import Leaderboard from "../standings/Leaderboard";
+import { showRealNames } from "../standings/realNames";
 
 const fmt = (x: number | null, digits = 2) => (x === null ? "—" : x.toFixed(digits));
 
@@ -21,7 +25,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
   // One statement: the admin check, the sprint scope and every read (see server/adminPages).
   const param = (await searchParams).sprint;
   const { rows, scopeId: sprintId, scopeValue: value } = await adminStatement(
-    { sprints: listSprintsSql(), ...overviewParts(scopeRef(param)) },
+    { sprints: listSprintsSql(), ...overviewParts(scopeRef(param)), ...standingsParts() },
     param,
   );
   const sprints = rows.sprints as SprintListRow[];
@@ -39,6 +43,8 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
   }
 
   const s = overviewFrom(rows);
+  // The scope's sprint board, or the overall one for all sprints; none for a sprint still being set up.
+  const board = buildBoard(standingsFrom(rows), sprintId ?? "overall");
   const a = s.agreement;
   const decided = s.status.accepted + s.status.flagged;
   const everything = s.status.total + s.status.dropped;
@@ -118,6 +124,8 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
           sub={pct(s.checks.complete, s.checks.total)}
         />
       </section>
+
+      {board && <Leaderboard board={board} showNames={await showRealNames("admin")} toggle />}
 
       <section className={`${card} p-5`}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

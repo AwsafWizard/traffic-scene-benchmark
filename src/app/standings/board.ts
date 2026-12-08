@@ -128,3 +128,22 @@ export function pickBoard(facts: StandingsFacts, param: string | string[] | unde
   const live = facts.sprints.find((s) => ["writing", "verifying"].includes(s.status));
   return live ? live.id : "overall";
 }
+
+const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+
+/** A player's writing and checking percentages, and their penalties, on a board (averaged and totalled on the overall one). */
+export function playerSummary(p: Player, overall: boolean) {
+  const w = p.entries.map((e) => e.result.writing).filter((x) => x !== null);
+  const c = p.entries.map((e) => e.result.checking).filter((x) => x !== null);
+  return {
+    writing: avg(w.map((x) => x.percent)),
+    checking: avg(c.map((x) => x.percent)),
+    // On a sprint board, the counts behind the percentages.
+    w: overall ? undefined : w[0],
+    c: overall ? undefined : c[0],
+    late: sum(w.map((x) => x.latePenalty)) + sum(c.map((x) => x.latePenalty)),
+    rejected: sum(w.map((x) => x.rejectedPenalty)),
+    sentBack: sum(w.map((x) => x.sentBackPenalty)),
+  };
+}

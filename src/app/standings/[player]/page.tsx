@@ -6,6 +6,7 @@ import { Notice, PageHeader, pct } from "../../ui/components";
 import { card, link, td, th } from "../../ui/styles";
 import { buildBoard, pickBoard, type SprintEntry } from "../board";
 import { boardQuery, fmt, Line, PercentBar, seconds, span, tone, when, WritingTimeline, YouBadge } from "../parts";
+import { showRealNames } from "../realNames";
 import { RULES } from "../score";
 
 /**
@@ -18,13 +19,13 @@ export default async function PlayerStanding({ params, searchParams }: PageProps
   const [{ me, facts }, { player }, query] = await Promise.all([standingsData(), params, searchParams]);
   if (!me) redirect("/login");
   const isAdmin = me.role === "admin";
-  const showNames = isAdmin && query.names === "1";
+  const showNames = await showRealNames(me.role);
   const board = buildBoard(facts, pickBoard(facts, query.board))!;
   const p = board.players.find((x) => x.key === player);
   if (!p) notFound();
   const isMe = p.id === me.id;
   const name = showNames ? p.realName : p.name;
-  const back = `/standings${boardQuery(board.id, showNames)}`;
+  const back = `/standings${boardQuery(board.id)}`;
 
   return (
     <div className="space-y-6">

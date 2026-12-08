@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { Meter } from "../ui/charts";
 import { RULES } from "./score";
 
-/** The query string for a board, keeping real names on for an admin who turned them on. */
-export const boardQuery = (board: "overall" | number, names: boolean) => `?board=${board}${names ? "&names=1" : ""}`;
+/** The query string for a board. */
+export const boardQuery = (board: "overall" | number) => `?board=${board}`;
 
 /** Times as the team reads them, in Dhaka, whatever the server's zone. */
 export const when = (d: Date) =>
