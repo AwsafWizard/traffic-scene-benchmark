@@ -96,6 +96,7 @@ function SprintDetail({ e, showNote }: { e: SprintEntry; showNote: boolean }) {
                 <Line label="Late" value={w.latePenalty ? `−${fmt(w.latePenalty)}` : "0"} bad={w.latePenalty > 0} />
                 <Line label={`Rejected × ${w.rejected}`} hint={w.corrected.rejected ? "set by admin" : undefined} value={w.rejectedPenalty ? `−${fmt(w.rejectedPenalty)}` : "0"} bad={w.rejectedPenalty > 0} />
                 <Line label={`Sent back × ${w.sentBack}`} value={w.sentBackPenalty ? `−${fmt(w.sentBackPenalty)}` : "0"} bad={w.sentBackPenalty > 0} />
+                <Line label={`Fixed by admin × ${w.fixed}`} value={w.fixedPenalty ? `−${fmt(w.fixedPenalty)}` : "0"} bad={w.fixedPenalty > 0} />
                 <Line label="Writing score" value={<b className={tone(w.score)}>{fmt(w.score)}</b>} />
               </dl>
             </>
@@ -171,6 +172,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
                 <th className={th}>Late</th>
                 <th className={th}>Rejected</th>
                 <th className={th}>Sent back</th>
+                <th className={th}>Fixed by admin</th>
                 <th className={`${th} text-right`}>Score</th>
               </tr>
             </thead>
@@ -187,6 +189,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
                     <td className={`${td} tabular-nums`}>{late ? `−${fmt(late)}` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.rejected ? `${w.rejected} (−${fmt(w.rejectedPenalty)})` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.sentBack ? `${w.sentBack} (−${fmt(w.sentBackPenalty)})` : "—"}</td>
+                    <td className={`${td} tabular-nums`}>{w?.fixed ? `${w.fixed} (−${fmt(w.fixedPenalty)})` : "—"}</td>
                     <td className={`${td} text-right font-semibold tabular-nums ${tone(e.result.score)}`}>{fmt(e.result.score)}</td>
                   </tr>
                 );
@@ -206,6 +209,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
           <Line label="Acceptance rate" value={pct(accepted, accepted + flagged)} />
           <Line label="Rejected by the admin" value={sum((e) => e.result.writing?.rejected ?? 0)} />
           <Line label="Sent back by the admin" value={sum((e) => e.result.writing?.sentBack ?? 0)} />
+          <Line label="Fixed by the admin" value={sum((e) => e.result.writing?.fixed ?? 0)} />
           <Line label="Agreed with the setter" value={pct(sum((e) => e.quality.matches), sum((e) => e.quality.blind))} />
           <Line label="Time late, in total" value={span(sum((e) => (e.result.writing?.lateMinutes ?? 0) + (e.result.checking?.lateMinutes ?? 0)))} />
         </dl>

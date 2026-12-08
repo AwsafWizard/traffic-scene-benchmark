@@ -325,7 +325,7 @@ export interface StandingsFacts {
     sprint_id: number; user_id: string; assigned: number; done_at: (Date | null)[];
     blind: number; matches: number; avg_seconds: number | null;
   }[];
-  admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number }[];
+  admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number; fixed: number }[];
   /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
   corrections: {
     sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
@@ -379,9 +379,17 @@ export function standingsParts() {
       select q.sprint_id, q.author_id as user_id,
         count(*) filter (where l.action = 'question.drop')::int as drops,
         count(*) filter (where l.action = 'question.restore')::int as restores,
-        count(*) filter (where l.action = 'question.send_back')::int as sent_back
+        count(*) filter (where l.action = 'question.send_back')::int as sent_back,
+        -- Questions the admin fixed in place, once each, and only where the fix changed
+        -- something (older fixes didn't record that: compare with the question as it is).
+        count(distinct q.id) filter (where l.action in ('question.fix', 'question.review_fix') and coalesce(
+          (l.details->>'changed')::boolean,
+          (l.details->'before'->>'prompt') is distinct from q.prompt
+            or (l.details->'before'->>'correct') is distinct from q.correct_option
+            or (l.details->'before'->'options') is distinct from to_jsonb(q.options)))::int as fixed
       from audit_log l join questions q on q.id::text = l.target
-      where l.action in ('question.drop', 'question.restore', 'question.send_back') and q.sprint_id in ${SCORED}
+      where l.action in ('question.drop', 'question.restore', 'question.send_back', 'question.fix', 'question.review_fix')
+        and q.sprint_id in ${SCORED}
       group by 1, 2`,
     st_corrections: sql`
       select sprint_id, user_id, target, written_on_time, late_minutes, rejected, note

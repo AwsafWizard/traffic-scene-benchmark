@@ -78,6 +78,17 @@ describe("scoreSprint", () => {
   });
 });
 
+describe("admin fixes", () => {
+  it("cost the setter for each question the admin fixed in place", () => {
+    const s = scoreSprint({
+      writing: { target: 10, doneAt: times(10), deadline, end: at(0) },
+      checking: null, drops: 0, restores: 0, sentBack: 1, fixed: 3,
+    });
+    expect(s.writing?.fixedPenalty).toBe(3 * RULES.fixedByAdmin);
+    expect(s.writing?.score).toBe(100 - RULES.sentBack - 3 * RULES.fixedByAdmin);
+  });
+});
+
 describe("corrections", () => {
   const fix = (c: Partial<{ target: number; writtenOnTime: number; lateMinutes: number; rejected: number }>) => ({
     target: null, writtenOnTime: null, lateMinutes: null, rejected: null, note: null, ...c,

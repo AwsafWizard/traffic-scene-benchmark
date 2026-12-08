@@ -26,6 +26,8 @@ export const RULES = {
   rejected: 1,
   /** Points off each time the admin sent one of their questions back. */
   sentBack: 0.5,
+  /** Points off for each question the admin had to fix themselves instead of sending it back. */
+  fixedByAdmin: 0.5,
   /** Points off for each full `lateBlockMinutes` past a deadline while still short. */
   latePerBlock: 1,
   lateBlockMinutes: 10,
@@ -113,12 +115,15 @@ export interface SprintInput {
   restores: number;
   /** Times the admin sent one of their questions back. */
   sentBack: number;
+  /** Their questions the admin fixed in place. */
+  fixed?: number;
   correction?: Correction | null;
 }
 
 export interface SprintScore {
   writing: (PartScore & {
-    rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number; score: number;
+    rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number;
+    fixed: number; fixedPenalty: number; score: number;
     /** Which of the numbers came from the admin's correction rather than the record. */
     corrected: { target: boolean; onTime: boolean; lateMinutes: boolean; rejected: boolean };
     note: string | null;
@@ -147,11 +152,13 @@ export function scoreSprint(input: SprintInput): SprintScore {
     rejectedPenalty: rejected * RULES.rejected,
     sentBack: input.sentBack,
     sentBackPenalty: input.sentBack * RULES.sentBack,
+    fixed: input.fixed ?? 0,
+    fixedPenalty: (input.fixed ?? 0) * RULES.fixedByAdmin,
     score: 0,
     corrected: { target: fix?.target != null, onTime: fix?.writtenOnTime != null, lateMinutes: fix?.lateMinutes != null, rejected: fix?.rejected != null },
     note: fix?.note ?? null,
   };
-  if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty));
+  if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty - writing.fixedPenalty));
   const checking = c && { ...c, score: round1(Math.max(0, c.percent - c.latePenalty)) };
   const parts = [
     writing && { score: writing.score, weight: RULES.writingWeight },
