@@ -14,6 +14,7 @@ import DeadlineForm from "./DeadlineForm";
 import { ScopePicker } from "./scope";
 import { buildBoard } from "../standings/board";
 import Leaderboard from "../standings/Leaderboard";
+import { showRealNames } from "../standings/realNames";
 
 const fmt = (x: number | null, digits = 2) => (x === null ? "—" : x.toFixed(digits));
 
@@ -124,7 +125,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
         />
       </section>
 
-      {board && <Leaderboard board={board} showNames />}
+      {board && <Leaderboard board={board} showNames={await showRealNames("admin")} toggle />}
 
       <section className={`${card} p-5`}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">

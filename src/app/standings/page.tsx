@@ -1,10 +1,12 @@
-import { Award, CircleCheckBig, Eye, EyeOff, Medal, PenLine, Trophy } from "lucide-react";
+import { Award, CircleCheckBig, Medal, PenLine, Trophy } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { standingsData } from "@/server/pages";
 import { Notice, PageHeader, StatusBadge } from "../ui/components";
-import { buttonSecondary, card, icon } from "../ui/styles";
+import { card } from "../ui/styles";
 import { buildBoard, pickBoard, playerSummary, type Board } from "./board";
+import RealNamesToggle from "./RealNamesToggle";
+import { showRealNames } from "./realNames";
 import { boardQuery, fmt, Penalty, PercentBar, Rules, tone, YouBadge } from "./parts";
 
 /** Gold, silver and bronze for the podium. */
@@ -19,7 +21,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
   if (!me) redirect("/login");
   // Real names leave the server only for an admin who asks for them.
   const isAdmin = me.role === "admin";
-  const showNames = isAdmin && params.names === "1";
+  const showNames = await showRealNames(me.role);
   const boardId = pickBoard(facts, params.board);
   const board = buildBoard(facts, boardId)!;
   const overall = board.id === "overall";
@@ -42,21 +44,14 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
             <span>· Everyone plays under a random name that changes every sprint.</span>
           </span>
         }
-        actions={
-          isAdmin ? (
-            <Link href={`/standings${boardQuery(board.id, !showNames)}`} className={buttonSecondary}>
-              {showNames ? <EyeOff className={icon} aria-hidden="true" /> : <Eye className={icon} aria-hidden="true" />}
-              {showNames ? "Hide real names" : "Show real names"}
-            </Link>
-          ) : undefined
-        }
+        actions={isAdmin ? <RealNamesToggle on={showNames} /> : undefined}
       />
 
       <nav aria-label="Boards" className="flex flex-wrap gap-2">
         {tabs.map((t) => (
           <Link
             key={t.id}
-            href={`/standings${boardQuery(t.id, showNames)}`}
+            href={`/standings${boardQuery(t.id)}`}
             aria-current={t.id === board.id ? "page" : undefined}
             className={`rounded-full border px-3 py-1 text-sm ${t.id === board.id ? "border-accent bg-accent text-white" : "border-line hover:border-accent"}`}
           >
@@ -83,7 +78,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                   <place.Icon className={`mx-auto h-8 w-8 ${place.color}`} aria-hidden="true" />
                   <div className="text-xs font-semibold uppercase tracking-wide text-muted">{place.label}</div>
                   <div className="text-lg font-semibold">
-                    <Link href={`/standings/${p.key}${boardQuery(board.id, showNames)}`} className="hover:underline">
+                    <Link href={`/standings/${p.key}${boardQuery(board.id)}`} className="hover:underline">
                       {p.shown}
                     </Link>
                     {p.isMe && <YouBadge />}
@@ -109,7 +104,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                     {p.rank}
                   </span>
                   <span className="min-w-[8rem] flex-1">
-                    <Link href={`/standings/${p.key}${boardQuery(board.id, showNames)}`} className="font-medium hover:text-accent hover:underline">
+                    <Link href={`/standings/${p.key}${boardQuery(board.id)}`} className="font-medium hover:text-accent hover:underline">
                       {p.shown}
                     </Link>
                     {p.isMe && <YouBadge />}

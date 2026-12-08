@@ -241,7 +241,7 @@ function MyRanking({ facts, userId }: { facts: StandingsFacts; userId: string })
                   <p className="mt-1 text-sm text-muted">
                     Playing as <b className="text-foreground">{me.name}</b>
                     {board.id === "overall" && ` · ${me.entries.length} sprint${me.entries.length === 1 ? "" : "s"}`} ·{" "}
-                    <Link href={`/standings/${me.key}${boardQuery(board.id, false)}`} className={link}>See how</Link>
+                    <Link href={`/standings/${me.key}${boardQuery(board.id)}`} className={link}>See how</Link>
                   </p>
                 </>
               ) : (
