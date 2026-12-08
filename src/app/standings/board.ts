@@ -86,6 +86,16 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
   return entries;
 }
 
+/**
+ * Whether someone's sprint goes on the boards: only if they both wrote and checked in it.
+ * While the sprint is still being written no one has checked yet, so writers are enough.
+ */
+function onBoard(entry: SprintEntry): boolean {
+  if (!entry.result.writing) return false;
+  const stillWriting = entry.sprint.checking_start === null && entry.sprint.status !== "closed";
+  return stillWriting || entry.result.checking !== null;
+}
+
 const playerKey = (round: string, id: string) => createHash("sha256").update(`player:${round}:${id}`).digest("hex").slice(0, 12);
 
 function rank(round: string, rows: { id: string; realName: string; score: number; entries: SprintEntry[] }[], ranked: Set<string>): Player[] {
@@ -101,7 +111,10 @@ function rank(round: string, rows: { id: string; realName: string; score: number
   return sorted;
 }
 
-/** The board for one sprint, or overall: the average over every closed sprint each person both wrote and checked in. */
+/**
+ * The board for one sprint, or overall: the average over every closed sprint each person
+ * both wrote and checked in. Someone who did only one of the two isn't on that sprint's board.
+ */
 export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
   const realName = new Map(facts.users.map((u) => [u.id, u.display_name]));
   // The people the admin has on the rankings.
@@ -110,8 +123,7 @@ export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
     const per = new Map<string, SprintEntry[]>();
     for (const sprint of facts.sprints.filter((s) => s.status === "closed")) {
       for (const [userId, entry] of sprintEntries(facts, sprint)) {
-        // A sprint counts toward someone's overall only if they both wrote and checked in it.
-        if (!entry.result.writing || !entry.result.checking) continue;
+        if (!onBoard(entry)) continue;
         per.set(userId, [...(per.get(userId) ?? []), entry]);
       }
     }
@@ -125,7 +137,7 @@ export function buildBoard(facts: StandingsFacts, id: BoardId): Board | null {
   }
   const sprint = facts.sprints.find((s) => s.id === id);
   if (!sprint) return null;
-  const rows = [...sprintEntries(facts, sprint)].map(([userId, entry]) => ({
+  const rows = [...sprintEntries(facts, sprint)].filter(([, entry]) => onBoard(entry)).map(([userId, entry]) => ({
     id: userId,
     realName: realName.get(userId) ?? "",
     score: entry.result.score,

@@ -83,9 +83,9 @@ export function Rules() {
           correct themselves instead of sending it back.
         </li>
         <li>
-          A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking (or just the one you did). The overall
-          score is the average of the closed sprints where you both wrote and checked; a sprint where you did only one of them, or weren&apos;t in,
-          doesn&apos;t count either way.
+          A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking. You&apos;re ranked in a sprint only if
+          you both wrote and checked in it; a sprint where you did only one of them, or weren&apos;t in, doesn&apos;t count. The overall score is the
+          average of the closed sprints you&apos;re ranked in.
         </li>
       </ul>
     </details>

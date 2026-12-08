@@ -10,7 +10,7 @@ function facts(): StandingsFacts {
   return {
     sprints: [{
       id: 1, name: "Sprint 1", status: "closed", writing_started_at: at(0), writing_deadline: at(2), checking_deadline: null,
-      checking_start: null, writing_end: at(3), checking_end: at(3),
+      checking_start: at(3), writing_end: at(3), checking_end: at(3),
     }],
     users,
     targets: users.map((u) => ({ sprint_id: 1, user_id: u.id, target: 10 })),
@@ -24,15 +24,26 @@ function facts(): StandingsFacts {
   } as StandingsFacts;
 }
 
-describe("the overall board", () => {
-  it("count a sprint only for people who both wrote and checked in it", () => {
+describe("people who did only one part", () => {
+  const onePart = () => {
     const f = facts();
+    // a only wrote, c only checked.
     f.checks = [{ sprint_id: 1, user_id: "b", assigned: 4, done_at: times(4), blind: 4, matches: 4, avg_seconds: 30 }];
     f.targets = f.targets.filter((t) => t.user_id !== "c");
     f.checks.push({ sprint_id: 1, user_id: "c", assigned: 4, done_at: times(4), blind: 4, matches: 4, avg_seconds: 30 });
-    // a only wrote, c only checked: both are on the sprint board, only b is on the overall one.
-    expect(buildBoard(f, 1)!.players.map((p) => p.id).sort()).toEqual(["a", "b", "c"]);
+    return f;
+  };
+
+  it("are left off the sprint's board and the overall one", () => {
+    const f = onePart();
+    expect(buildBoard(f, 1)!.players.map((p) => p.id)).toEqual(["b"]);
     expect(buildBoard(f, "overall")!.players.map((p) => p.id)).toEqual(["b"]);
+  });
+
+  it("still show while the sprint is being written, if they're writing", () => {
+    const f = onePart();
+    Object.assign(f.sprints[0], { status: "writing", checking_start: null });
+    expect(buildBoard(f, 1)!.players.map((p) => p.id).sort()).toEqual(["a", "b"]);
   });
 });
 
