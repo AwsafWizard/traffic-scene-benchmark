@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Mark } from "@/server/marks";
 import MarkLayer, { useNaturalSize } from "./MarkLayer";
@@ -9,7 +10,18 @@ import MarkLayer, { useNaturalSize } from "./MarkLayer";
  * A scene image that opens full screen, fitted to the display, for reading small
  * details. The setter's marks, if any, are drawn over it in both views.
  */
-export default function ZoomImage({ src, alt, marks = [] }: { src: string; alt: string; marks?: Mark[] }) {
+export default function ZoomImage({
+  src,
+  alt,
+  marks = [],
+  caption,
+}: {
+  src: string;
+  alt: string;
+  marks?: Mark[];
+  /** Shown under the image in full screen, e.g. the question and its answer. */
+  caption?: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const overlay = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
@@ -51,9 +63,12 @@ export default function ZoomImage({ src, alt, marks = [] }: { src: string; alt: 
         <img ref={img} src={src} alt={alt} onClick={() => setOpen(true)} className="block w-full cursor-zoom-in object-contain" />
         {layer}
       </div>
-      <p className="text-xs text-muted">
-        {marks.length > 0 && "The coloured marks were drawn by the question's setter. "}
-        Click the image to see it full screen.
+      <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+        {marks.length > 0 && <span>The coloured marks were drawn by the question&apos;s setter.</span>}
+        {/* A visible control too: tapping the image isn't obvious on an iPad. */}
+        <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-accent hover:underline">
+          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" /> Full screen
+        </button>
       </p>
       {open &&
         createPortal(
@@ -63,11 +78,22 @@ export default function ZoomImage({ src, alt, marks = [] }: { src: string; alt: 
             aria-modal="true"
             aria-label={alt}
             onClick={close}
-            className="fixed inset-0 z-[100] flex cursor-zoom-out items-center justify-center bg-black"
+            className="fixed inset-0 z-[100] flex cursor-zoom-out flex-col bg-black"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={src} alt={alt} className="h-full w-full object-contain" />
-            {layer}
+            {/* The marks fill their nearest positioned box, so the image and marks share this one. */}
+            <div className="relative min-h-0 w-full flex-1">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt={alt} className="h-full w-full object-contain" />
+              {layer}
+            </div>
+            {caption && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[35vh] shrink-0 cursor-auto overflow-y-auto border-t border-white/10 bg-neutral-950 px-4 py-3 text-sm text-white"
+              >
+                {caption}
+              </div>
+            )}
             <button
               type="button"
               onClick={close}

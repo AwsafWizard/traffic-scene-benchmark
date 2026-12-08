@@ -36,7 +36,21 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
         <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
           {src && (
             <>
-              <ZoomImage src={src} alt="Traffic scene" marks={question.marks} />
+              <ZoomImage
+                src={src}
+                alt="Traffic scene"
+                marks={question.marks}
+                caption={
+                  // The whole question in full screen, read-only: the prompt and its answer.
+                  <>
+                    <p className="whitespace-pre-wrap text-base">{question.prompt}</p>
+                    <p className="mt-1 text-emerald-400">
+                      Answer:{" "}
+                      {open ? question.options[0]?.text : question.options.find((o) => o.id === question.correct_option)?.text}
+                    </p>
+                  </>
+                }
+              />
               <CopyQuestion
                 src={src}
                 text={questionText(question.question_type, question.prompt, question.options.map((o) => o.text))}
