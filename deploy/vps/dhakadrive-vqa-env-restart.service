@@ -1,0 +1,5 @@
+[Unit]
+Description=Restart DhakaDrive-VQA after its secrets change
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart dhakadrive-vqa

@@ -1,0 +1,31 @@
+# systemd unit for the app on the VPS. Installed to /etc/systemd/system/ by deploy.sh.
+[Unit]
+Description=DhakaDrive-VQA (Next.js)
+After=network-online.target
+Wants=network-online.target
+# Waits for the secrets file instead of crash-looping; dhakadrive-vqa-env.path starts it then.
+ConditionPathExists=/etc/dhakadrive-vqa.env
+
+[Service]
+User=dhakadrive
+Group=dhakadrive
+WorkingDirectory=/opt/dhakadrive-vqa/current
+# DATABASE_URL, CLOUDINARY_*, HF_TOKEN, ENCRYPTION_KEY: root-only file, never in git.
+EnvironmentFile=/etc/dhakadrive-vqa.env
+Environment=NODE_ENV=production
+# Only nginx talks to it; it is not reachable from the internet.
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3020
+# The server is shared (1 core, ~4 GB), so the app is kept to a fixed slice of it.
+Environment=NODE_OPTIONS=--max-old-space-size=384
+MemoryMax=640M
+ExecStart=/usr/local/bin/node server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/dhakadrive-vqa/current/.next/cache
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
