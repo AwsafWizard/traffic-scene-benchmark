@@ -150,10 +150,10 @@ The keys stay on the server: a setter opening a video gets a signed link to that
 
 Videos used to live in a private Hugging Face dataset repo, read with `HF_TOKEN`. Ones still filed under a Hugging Face repo keep playing from there as long as `HF_TOKEN` is set, so the move can happen without downtime:
 
-1. Copy the files to the bucket **under the same paths**, e.g. `hf download owner/repo --repo-type dataset --local-dir videos`, then `rclone copy videos r2:dhakavqa-videos --progress`.
+1. Copy the files to the bucket, e.g. `rclone copy videos r2:dhakavqa-videos --progress`.
 2. Set the `R2_*` variables and deploy. New videos are now added from R2.
-3. `npm run videos:move-to-r2` (with production's `DATABASE_URL` and `R2_*` in the environment) checks every Hugging Face video is in the bucket with the same size. Add `-- --apply` to switch them; frames already captured follow their videos.
-4. Remove `HF_TOKEN`.
+3. On **Settings → Videos**, find the bucket's videos and add them, then turn off the Hugging Face groups. Questions already written keep their frames, which are saved images, not links into the video; only each setter's count of frames taken per video starts again on the new rows.
+4. Remove `HF_TOKEN` once no video setters can use is on Hugging Face.
 
 ### 4. Vercel (the app)
 

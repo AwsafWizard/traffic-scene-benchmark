@@ -112,14 +112,6 @@ export async function listR2Videos(repo: string, folder = ""): Promise<RepoVideo
   return found.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
 }
 
-/** The size of one object, or null if it isn't there. */
-export async function r2ObjectSize(repo: string, path: string): Promise<number | null> {
-  const response = await r2().fetch(`${bucketUrl(bucketOf(repo))}/${encodeKey(path)}`, { method: "HEAD", cache: "no-store" });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(r2Error(response.status));
-  return Number(response.headers.get("content-length"));
-}
-
 const links = new Map<string, { url: string; expiresAt: number }>();
 
 /**

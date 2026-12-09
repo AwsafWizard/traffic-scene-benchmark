@@ -11,8 +11,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:seed-dev": "tsx scripts/seed-dev.ts",
-    "videos:move-to-r2": "tsx --conditions=react-server scripts/move-videos-to-r2.ts"
+    "db:seed-dev": "tsx scripts/seed-dev.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.133.0",
