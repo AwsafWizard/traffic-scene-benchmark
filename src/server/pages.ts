@@ -3,6 +3,10 @@ import type { Fragment } from "postgres";
 import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
 import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
+import { setterStageSql } from "./sprints";
+import { jsonColumns, oneStatement } from "./one";
+import { revive } from "./revive";
+import { COMPLETE, MATCHED } from "./stats";
 import type { QuestionType, Verifiability } from "./engine";
 import type { Mark } from "./marks";
 import type { Option } from "./questions";
@@ -18,7 +22,8 @@ import { splitPath } from "./videos";
 
 /** The live sprint (at most one is in writing or verifying). */
 const liveSql = (): Fragment =>
-  sql`select id, name, status, writing_deadline, checking_deadline from sprints where status in ('writing', 'verifying')`;
+  sql`select id, name, status, writing_deadline, checking_deadline, writing_ended_at, writing_ended_at is not null as writing_stopped
+      from sprints where status in ('writing', 'verifying')`;
 
 /** Whether the signed-in user only checks (grounds) in the live sprint. Needs `live`. */
 const grounderSql = (): Fragment =>
@@ -89,6 +94,9 @@ type LiveSprint = {
   /** ISO timestamps: they arrive inside JSON. */
   writing_deadline: string | null;
   checking_deadline: string | null;
+  /** When writing stopped, if it has; setters can't write after it. */
+  writing_ended_at: string | null;
+  writing_stopped: boolean;
 };
 
 // Pages ---------------------------------------------------------------------------------
@@ -147,7 +155,7 @@ export async function myQuestionsData() {
     select (select row_to_json(me) from me) as me, coalesce((
       select json_agg(json_build_object('id', q.id, 'code', q.code, 'prompt', q.prompt, 'status', q.status,
                'admin_note', q.admin_note, 'subtype_name', st.name, 'verifiability', q.verifiability,
-               'sprint_name', s.name, 'sprint_status', s.status,
+               'sprint_name', s.name, 'sprint_status', ${setterStageSql()},
                'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
              order by q.created_at desc)
       from questions q join subtypes st on st.id = q.subtype_id join sprints s on s.id = q.sprint_id
@@ -201,7 +209,7 @@ export async function editQuestionData(questionId: string) {
     select (select row_to_json(me) from me) as me,
       (select row_to_json(t) from (
         select q.id, q.code, q.author_id, q.assignment_id, q.subtype_id, q.status, q.resolution, q.admin_note,
-          q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, s.status as sprint_status,
+          q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, ${setterStageSql()} as sprint_status,
           coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label,
           coalesce((
             select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
@@ -243,17 +251,18 @@ const DAY_ZONE = "Asia/Dhaka";
 
 /**
  * The signed-in annotator's own work across every sprint: their questions by
- * status and category, the checks they've answered, and what they did each day.
+ * status and category, the checks they've answered, what they did each day, and
+ * the standings' facts, for where they rank.
  */
 export async function progressData() {
-  const [row] = await sql<{
+  const [row] = await sql<({
     me: SessionUser | null;
     status: Record<string, number>;
     categories: ProgressCategory[];
     checks: number;
     activity: ProgressDay[];
     best: { day: string; n: number } | null;
-  }[]>`
+  } & Record<keyof ReturnType<typeof standingsParts>, unknown>)[]>`
     with me as (${meSql(await meQuery())}),
     mine as (select q.* from questions q where q.author_id = (select id from me)),
     w as (select (created_at at time zone ${DAY_ZONE})::date as day, count(*)::int as n
@@ -283,6 +292,127 @@ export async function progressData() {
        from days d left join w on w.day = d.day left join k on k.day = d.day) as activity,
       (select json_build_object('day', to_char(coalesce(w.day, k.day), 'YYYY-MM-DD'), 'n', coalesce(w.n, 0) + coalesce(k.n, 0))
        from w full join k on k.day = w.day order by coalesce(w.n, 0) + coalesce(k.n, 0) desc, coalesce(w.day, k.day) desc
-       limit 1) as best`;
-  return { ...row, user: annotatorOr(row.me) };
+       limit 1) as best,
+      ${jsonColumns(standingsParts())}`;
+  return { ...row, user: annotatorOr(row.me), standings: standingsFrom(revive(row) as typeof row) };
+}
+
+// Standings --------------------------------------------------------------------------------
+
+export interface StandingsSprint {
+  id: number;
+  name: string;
+  status: string;
+  writing_started_at: Date | null;
+  writing_deadline: Date | null;
+  /** When writing ended, or now while it's still going. */
+  writing_end: Date;
+  checking_deadline: Date | null;
+  /** When verification started, if it has. */
+  checking_start: Date | null;
+  /** When the sprint closed, or now while checking is still going. */
+  checking_end: Date;
+}
+
+/** One annotator's facts in one sprint; every list is per (sprint, user). */
+export interface StandingsFacts {
+  sprints: StandingsSprint[];
+  /** in_standings: the admin has them on the rankings. */
+  users: { id: string; display_name: string; active: boolean; in_standings: boolean }[];
+  targets: { sprint_id: number; user_id: string; target: number }[];
+  /** written_at: the questions that count (not rejected); handed_in_at: all of them. */
+  written: { sprint_id: number; user_id: string; written_at: Date[]; handed_in_at: Date[]; accepted: number; flagged: number }[];
+  checks: {
+    sprint_id: number; user_id: string; assigned: number; done_at: (Date | null)[];
+    blind: number; matches: number; avg_seconds: number | null;
+  }[];
+  admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number; fixed: number }[];
+  /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
+  corrections: {
+    sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
+    late_minutes: number | null; rejected: number | null; note: string | null;
+  }[];
+}
+
+/** The sprints the standings cover: every one past setup. */
+const SCORED = sql`(select id from sprints where status <> 'setup')`;
+
+/**
+ * Everything the standings score, as parts for one statement (see oneStatement):
+ * every sprint past setup with its deadlines and when each stage ended, each
+ * annotator's targets, when each of their questions was written and each of their
+ * checks was finished, and what the admin rejected or sent back (from the audit
+ * log, so a question fixed and resubmitted still counts). Prefixed, so a page can
+ * add them to its own parts. Read them back with standingsFrom.
+ */
+export function standingsParts() {
+  return {
+    st_sprints: sql`
+      select id, name, status, writing_started_at, writing_deadline, checking_deadline,
+        verification_started_at as checking_start,
+        case when writing_ended_at is not null then writing_ended_at
+             when status = 'writing' then now()
+             when status = 'paused' and paused_from = 'writing' then paused_at
+             else coalesce(verification_started_at, closed_at, now()) end as writing_end,
+        case when status = 'closed' then closed_at
+             when status = 'paused' and paused_from = 'verifying' then paused_at
+             else now() end as checking_end
+      from sprints where id in ${SCORED} order by id desc`,
+    st_users: sql`select id, display_name, active, in_standings from users where role = 'annotator' order by display_name`,
+    st_targets: sql`select sprint_id, annotator_id as user_id, sum(target)::int as target
+                    from assignments where sprint_id in ${SCORED} group by 1, 2`,
+    st_written: sql`
+      select q.sprint_id, q.author_id as user_id,
+        coalesce(json_agg(q.created_at order by q.created_at) filter (where q.status <> 'dropped'), '[]') as written_at,
+        json_agg(q.created_at order by q.created_at) as handed_in_at,
+        count(*) filter (where q.status = 'accepted')::int as accepted,
+        count(*) filter (where q.status = 'flagged')::int as flagged
+      from questions q where q.sprint_id in ${SCORED} group by 1, 2`,
+    st_checks: sql`
+      select q.sprint_id, c.checker_id as user_id, count(*)::int as assigned,
+        json_agg(case when ${COMPLETE} then coalesce(c.judged_at, c.blind_at) end) as done_at,
+        count(*) filter (where c.blind_choice is not null)::int as blind,
+        count(*) filter (where ${MATCHED})::int as matches,
+        round(avg(extract(epoch from (c.blind_at - c.opened_at))) filter (where c.blind_at is not null)::numeric, 1)::float as avg_seconds
+      from checks c join questions q on q.id = c.question_id
+      where q.sprint_id in ${SCORED} and q.status <> 'dropped' group by 1, 2`,
+    st_admin: sql`
+      select q.sprint_id, q.author_id as user_id,
+        count(*) filter (where l.action = 'question.drop')::int as drops,
+        count(*) filter (where l.action = 'question.restore')::int as restores,
+        count(*) filter (where l.action = 'question.send_back')::int as sent_back,
+        -- Questions the admin fixed in place, once each, and only where the fix changed
+        -- something (older fixes didn't record that: compare with the question as it is).
+        count(distinct q.id) filter (where l.action in ('question.fix', 'question.review_fix') and coalesce(
+          (l.details->>'changed')::boolean,
+          (l.details->'before'->>'prompt') is distinct from q.prompt
+            or (l.details->'before'->>'correct') is distinct from q.correct_option
+            or (l.details->'before'->'options') is distinct from to_jsonb(q.options)))::int as fixed
+      from audit_log l join questions q on q.id::text = l.target
+      where l.action in ('question.drop', 'question.restore', 'question.send_back', 'question.fix', 'question.review_fix')
+        and q.sprint_id in ${SCORED}
+      group by 1, 2`,
+    st_corrections: sql`
+      select sprint_id, user_id, target, written_on_time, late_minutes, rejected, note
+      from standings_corrections where sprint_id in ${SCORED}`,
+  };
+}
+
+/** The standings' facts from a result holding standingsParts' columns, timestamps already revived. */
+export function standingsFrom(r: Record<keyof ReturnType<typeof standingsParts>, unknown>): StandingsFacts {
+  return {
+    sprints: r.st_sprints,
+    users: r.st_users,
+    targets: r.st_targets,
+    written: r.st_written,
+    checks: r.st_checks,
+    admin: r.st_admin,
+    corrections: r.st_corrections,
+  } as StandingsFacts;
+}
+
+/** The standings page: who's signed in, and the standings' facts, in one statement. Names are the caller's to hide. */
+export async function standingsData() {
+  const r = await oneStatement({ me: sql`select * from me`, ...standingsParts() }, sql`with me as (${meSql(await meQuery())})`);
+  return { me: (r.me[0] as SessionUser | undefined) ?? null, facts: standingsFrom(r) };
 }

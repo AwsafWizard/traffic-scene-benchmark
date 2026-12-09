@@ -39,6 +39,10 @@ export interface Sprint {
   writing_deadline: Date | null;
   /** When checking should be done by. Closing the sprint ends checking. */
   checking_deadline: Date | null;
+  /** When the admin stopped writing (or verification started); setters can't write after it. */
+  writing_ended_at: Date | null;
+  /** How many questions were written (not rejected) when writing stopped. */
+  writing_ended_count: number | null;
   /** The stage a paused sprint goes back to when resumed; null unless paused. */
   paused_from: PausableStage | null;
   paused_at: Date | null;
@@ -67,6 +71,19 @@ export interface Assignment {
 
 export type Result = { ok: true } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
+
+/**
+ * A sprint's stage as the setters see it, for a query with the sprint as `s`: a
+ * sprint whose writing the admin stopped is 'writing_stopped', so nothing that
+ * lets setters write or change written questions (which all ask for 'writing')
+ * lets them in.
+ */
+export const setterStageSql = (): Fragment =>
+  sql`case when s.status = 'writing' and s.writing_ended_at is not null then 'writing_stopped' else s.status end`;
+
+/** Questions written and still in (not rejected) in a sprint, for the count kept when writing stops. */
+const writtenCountSql = (sprintId: number): Fragment =>
+  sql`(select count(*)::int from questions where sprint_id = ${sprintId} and status <> 'dropped')`;
 
 export const liveSprintSql = (): Fragment => sql`select * from sprints where status in ('writing', 'verifying')`;
 
@@ -208,6 +225,33 @@ export async function startWriting(adminId: string, sprintId: number): Promise<R
   if (n === 0) return fail("Assign at least one topic first.");
   await sql`update sprints set status = 'writing', writing_started_at = now() where id = ${sprintId}`;
   await audit(adminId, "sprint.start_writing", sprintId);
+  return { ok: true };
+}
+
+/**
+ * Stops writing now, however many questions are in: setters can no longer write or
+ * change written questions. The sprint stays in its writing stage, so the team and
+ * checkers can still be set up, and keeps how many questions were in at this moment.
+ */
+export async function stopWriting(adminId: string, sprintId: number): Promise<Result & { count?: number }> {
+  const [row] = await sql<{ count: number }[]>`
+    update sprints set writing_ended_at = now(), writing_ended_count = ${writtenCountSql(sprintId)}
+    where id = ${sprintId} and status = 'writing' and writing_ended_at is null
+    returning writing_ended_count as count`;
+  if (!row) return fail("Only a sprint that is being written can have writing stopped.");
+  await audit(adminId, "sprint.stop_writing", sprintId, { questions: row.count });
+  return { ok: true, count: row.count };
+}
+
+/** Undoes stopWriting, until verification starts. */
+export async function reopenWriting(adminId: string, sprintId: number): Promise<Result> {
+  const [row] = await sql<{ at: Date; count: number }[]>`
+    update sprints s set writing_ended_at = null, writing_ended_count = null
+    from (select writing_ended_at as at, writing_ended_count as count from sprints where id = ${sprintId}) old
+    where s.id = ${sprintId} and s.status = 'writing' and s.writing_ended_at is not null
+    returning old.at, old.count`;
+  if (!row) return fail("Writing can only be reopened while it is stopped and verification hasn't started.");
+  await audit(adminId, "sprint.reopen_writing", sprintId, { stoppedAt: row.at, questions: row.count });
   return { ok: true };
 }
 
@@ -555,7 +599,11 @@ export async function startVerification(adminId: string, sprintId: number): Prom
                resolution = case when admin_reviewed_at is not null then 'admin_accepted' else 'unchecked' end, updated_at = now()
              where sprint_id = ${sprintId} and status = 'written' and verifiability = 'V'`;
     await tx`update questions set status = 'checking', updated_at = now() where sprint_id = ${sprintId} and status = 'written'`;
-    await tx`update sprints set status = 'verifying', verification_started_at = now() where id = ${sprintId}`;
+    // Writing ends here if the admin didn't stop it earlier.
+    await tx`update sprints set status = 'verifying', verification_started_at = now(),
+               writing_ended_count = coalesce(writing_ended_count, ${writtenCountSql(sprintId)}),
+               writing_ended_at = coalesce(writing_ended_at, now())
+             where id = ${sprintId}`;
     await audit(adminId, "sprint.start_verification", sprintId, { questions: questions.length, checks: rows.length }, tx);
     return { ok: true } as Result;
   });

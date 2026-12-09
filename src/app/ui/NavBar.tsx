@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  ChartColumnIncreasing, CircleCheckBig, Download, FileQuestion, Flag, House, LayoutDashboard, ListChecks, LogOut, Menu, PenLine, Settings, X,
+  ChartColumnIncreasing,
+  Trophy, CircleCheckBig, Download, FileQuestion, Flag, House, LayoutDashboard, ListChecks, LogOut, Menu, PenLine, Settings, X,
   type LucideIcon,
 } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
@@ -20,6 +21,7 @@ const ICONS: Record<string, LucideIcon> = {
   "/questions": ListChecks,
   "/check": CircleCheckBig,
   "/progress": ChartColumnIncreasing,
+  "/standings": Trophy,
   "/admin": LayoutDashboard,
   "/admin/sprints": Flag,
   "/admin/questions": FileQuestion,

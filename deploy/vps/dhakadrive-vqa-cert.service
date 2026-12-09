@@ -1,0 +1,6 @@
+[Unit]
+Description=Get the HTTPS certificate for DhakaDrive-VQA once its domain points here
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/dhakadrive-vqa.domain
+ExecStart=/usr/local/bin/dhakadrive-vqa-cert ${DOMAIN}

@@ -25,11 +25,11 @@ const scope = (sprintId: SprintRef) => (sprintId ? sql`q.sprint_id = ${sprintId}
 type RowsOf<P> = Record<keyof P, Row[]>;
 
 /** SQL for "this check has nothing left to do", mirroring engine.checkComplete. */
-const COMPLETE = sql`(c.blind_choice is not null and (c.judgment is not null or not (
+export const COMPLETE = sql`(c.blind_choice is not null and (c.judgment is not null or not (
   q.verifiability = 'I' or q.question_type = 'description' or (q.verifiability = 'V' and c.blind_choice <> q.correct_option))))`;
 
 /** SQL for "this checker's blind answer matched the setter's"; on description questions, the checker said so. */
-const MATCHED = sql`(case when q.question_type = 'description' then c.judgment in ('same', 'agree')
+export const MATCHED = sql`(case when q.question_type = 'description' then c.judgment in ('same', 'agree')
   else c.blind_choice = q.correct_option end)`;
 
 export interface StatusCounts {

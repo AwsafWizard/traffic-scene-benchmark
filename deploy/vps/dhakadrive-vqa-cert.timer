@@ -1,0 +1,7 @@
+[Unit]
+Description=Retry the DhakaDrive-VQA HTTPS certificate every 5 minutes until it is in place
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
