@@ -5,6 +5,7 @@ import { standingsData } from "@/server/pages";
 import { Notice, PageHeader, StatusBadge } from "../ui/components";
 import { card } from "../ui/styles";
 import { buildBoard, pickBoard, playerSummary, type Board } from "./board";
+import { LiveRefresh, RankList } from "./Live";
 import RankedPicker from "./RankedPicker";
 import RealNamesToggle from "./RealNamesToggle";
 import { showRealNames } from "./realNames";
@@ -59,6 +60,9 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
             {t.label}
           </Link>
         ))}
+        <span className="ml-auto self-center">
+          <LiveRefresh />
+        </span>
       </nav>
 
       <Rules />
@@ -97,9 +101,9 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
             })}
           </ol>
 
-          <ol className={`${card} divide-y divide-line`}>
+          <RankList className={`${card} divide-y divide-line`}>
             {ranked.map((p) => (
-              <li key={p.id} className={`p-4 ${p.isMe ? "bg-accent/5" : ""}`}>
+              <li key={p.id} data-rank-key={p.id} className={`p-4 ${p.isMe ? "bg-accent/5" : ""}`}>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <span className="w-8 shrink-0 text-center text-lg font-bold tabular-nums text-muted">
                     <span className="sr-only">Rank </span>
@@ -128,7 +132,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                 </div>
               </li>
             ))}
-          </ol>
+          </RankList>
           <p className="text-xs text-muted">
             {overall ? "Overall penalties are the totals across sprints. " : ""}Click a name for the full breakdown.
           </p>
