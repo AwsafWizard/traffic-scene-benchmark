@@ -3,15 +3,17 @@ import type { NextConfig } from "next";
 const dev = process.env.NODE_ENV !== "production";
 
 // Images come from Cloudinary (signed URLs) and uploads go straight to its API.
-// Videos on the write page stream from Hugging Face's CDN through signed links.
+// Videos on the write page stream through signed links, from the R2 bucket's
+// account endpoint or from Hugging Face's CDN (videos not yet moved to R2).
 // Nothing else outside our own origin is allowed.
+const r2 = process.env.R2_ACCOUNT_ID ? ` https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com` : "";
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://res.cloudinary.com",
   "font-src 'self'",
-  "media-src 'self' https://*.hf.co https://*.huggingface.co",
+  `media-src 'self'${r2} https://*.hf.co https://*.huggingface.co`,
   "connect-src 'self' https://api.cloudinary.com",
   "frame-ancestors 'none'",
   "form-action 'self'",

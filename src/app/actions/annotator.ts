@@ -12,7 +12,7 @@ import {
   updateQuestion,
   type QuestionInput,
 } from "@/server/questions";
-import { videoLink } from "@/server/hf";
+import { videoLink } from "@/server/videoStore";
 import type { Result } from "@/server/sprints";
 import {
   cleanVideoSource,
