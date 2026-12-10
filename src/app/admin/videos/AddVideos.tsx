@@ -12,10 +12,14 @@ function size(bytes: number | null): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
-/** Lists the videos in a Hugging Face dataset repo and adds the ones the admin ticks. */
-export default function AddVideos({ lastRepo }: { lastRepo: string }) {
+/**
+ * Lists the videos in the R2 bucket (or one folder of it), or in a Hugging Face
+ * dataset repo, and adds the ones the admin ticks.
+ */
+export default function AddVideos({ store, bucket, lastRepo }: { store: "r2" | "hf"; bucket: string; lastRepo: string }) {
   const router = useRouter();
-  const [repo, setRepo] = useState(lastRepo);
+  const r2 = store === "r2";
+  const [repo, setRepo] = useState(r2 ? "" : lastRepo);
   const [listing, setListing] = useState<Listing | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -38,7 +42,7 @@ export default function AddVideos({ lastRepo }: { lastRepo: string }) {
     if (!listing) return;
     setBusy(true);
     setError(null);
-    const result = await addVideosAction(listing.repo, [...picked]);
+    const result = await addVideosAction(listing.repo, listing.folder, [...picked]);
     setBusy(false);
     if (!result.ok) return setError(result.error);
     setDone(`Added ${result.added} video${result.added === 1 ? "" : "s"}. Setters can use them now.`);
@@ -59,8 +63,17 @@ export default function AddVideos({ lastRepo }: { lastRepo: string }) {
     <section className={`${card} space-y-3 p-5`}>
       <h2 className="font-medium">Add videos</h2>
       <p className="text-sm text-muted">
-        Upload the videos to your private Hugging Face dataset repo (folders are kept as groups), then enter the repo here
-        and pick which ones setters may use.
+        {r2 ? (
+          <>
+            Upload the videos to the R2 bucket <code>{bucket}</code> (folders are kept as groups), then find them here, the
+            whole bucket or one folder, and pick which ones setters may use.
+          </>
+        ) : (
+          <>
+            Upload the videos to your private Hugging Face dataset repo (folders are kept as groups), then enter the repo
+            here and pick which ones setters may use.
+          </>
+        )}
       </p>
       <div className="flex gap-2">
         <input
@@ -73,10 +86,10 @@ export default function AddVideos({ lastRepo }: { lastRepo: string }) {
               find();
             }
           }}
-          placeholder="owner/dhakadrive-videos"
-          aria-label="Hugging Face dataset repo"
+          placeholder={r2 ? "Folder, e.g. mirpur/day (empty for the whole bucket)" : "owner/dhakadrive-videos"}
+          aria-label={r2 ? "Folder in the bucket" : "Hugging Face dataset repo"}
         />
-        <button type="button" className={`${buttonSecondary} shrink-0 whitespace-nowrap`} disabled={busy || !repo.trim()} onClick={find}>
+        <button type="button" className={`${buttonSecondary} shrink-0 whitespace-nowrap`} disabled={busy || (!r2 && !repo.trim())} onClick={find}>
           {busy && !listing ? "Looking…" : "Find videos"}
         </button>
       </div>
@@ -87,7 +100,7 @@ export default function AddVideos({ lastRepo }: { lastRepo: string }) {
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
-              {listing.files.length} video{listing.files.length === 1 ? "" : "s"} in {listing.repo}
+              {listing.files.length} video{listing.files.length === 1 ? "" : "s"} in {r2 ? [bucket, listing.folder].filter(Boolean).join("/") : listing.repo}
               {listing.files.length > fresh.length && <>, {listing.files.length - fresh.length} already in the library</>}.
             </span>
             {fresh.length > 1 && (

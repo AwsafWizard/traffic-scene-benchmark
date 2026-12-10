@@ -41,6 +41,8 @@ import {
   saveTagGroup,
 } from "@/server/taxonomy";
 import { listRepoVideos, parseRepo } from "@/server/hf";
+import { isR2Repo, listR2Videos, r2Repo } from "@/server/r2";
+import { addStore } from "@/server/videoStore";
 import { addVideos, deleteVideo, listVideos, setFolderActive, setVideoActive } from "@/server/videos";
 import {
   changeAdminPassword,
@@ -119,32 +121,59 @@ export async function changePasswordAction(_prev: AdminState, form: FormData): P
 // Videos -------------------------------------------------------------------------------------
 
 export type RepoListing =
-  | { ok: true; repo: string; files: { path: string; size: number | null; inLibrary: boolean }[] }
+  | { ok: true; repo: string; folder: string; files: { path: string; size: number | null; inLibrary: boolean }[] }
   | { ok: false; error: string };
 
-/** Lists the videos in a Hugging Face dataset repo, marking the ones already in the library. */
+/**
+ * Lists the videos the admin can add, marking the ones already in the library:
+ * from the R2 bucket (under the folder typed in, if any) when R2 is set up,
+ * else from the Hugging Face dataset repo typed in.
+ */
 export async function findRepoVideosAction(input: string): Promise<RepoListing> {
   try {
     await admin();
-    const repo = parseRepo(String(input));
-    if (!repo) return { ok: false, error: "Enter the repo as owner/name, or paste its link." };
-    const [files, library] = await Promise.all([listRepoVideos(repo), listVideos()]);
-    if (files.length === 0) return { ok: false, error: "There are no videos in that repo." };
+    let repo: string, folder = "", files;
+    if (addStore() === "r2") {
+      repo = r2Repo();
+      folder = String(input).trim().replace(/^\/+|\/+$/g, "");
+      files = await listR2Videos(repo, folder);
+      if (files.length === 0) return { ok: false, error: folder ? "There are no videos in that folder." : "There are no videos in the bucket." };
+    } else {
+      const parsed = parseRepo(String(input));
+      if (!parsed) return { ok: false, error: "Enter the repo as owner/name, or paste its link." };
+      repo = parsed;
+      files = await listRepoVideos(repo);
+      if (files.length === 0) return { ok: false, error: "There are no videos in that repo." };
+    }
+    const library = await listVideos();
     const known = new Set(library.filter((v) => v.repo === repo).map((v) => v.path));
-    return { ok: true, repo, files: files.map((f) => ({ ...f, inLibrary: known.has(f.path) })) };
+    return { ok: true, repo, folder, files: files.map((f) => ({ ...f, inLibrary: known.has(f.path) })) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "Couldn't read the repo." };
+    return { ok: false, error: error instanceof Error ? error.message : "Couldn't read the videos." };
   }
 }
 
-/** Adds videos from a repo. The paths are checked against the repo itself. */
-export async function addVideosAction(input: string, paths: string[]): Promise<{ ok: true; added: number } | { ok: false; error: string }> {
+/** Adds videos from the bucket or a repo. The paths are checked against the store itself. */
+export async function addVideosAction(
+  repoInput: string,
+  folder: string,
+  paths: string[],
+): Promise<{ ok: true; added: number } | { ok: false; error: string }> {
   try {
     const me = await admin();
-    const repo = parseRepo(String(input));
-    if (!repo) return { ok: false, error: "That isn't a repo name." };
     const wanted = new Set(Array.isArray(paths) ? paths.map(String) : []);
-    const files = (await listRepoVideos(repo)).filter((f) => wanted.has(f.path));
+    let repo: string, files;
+    if (isR2Repo(String(repoInput))) {
+      if (addStore() !== "r2" || repoInput !== r2Repo()) return { ok: false, error: "That isn't the app's R2 bucket." };
+      repo = repoInput;
+      files = await listR2Videos(repo, String(folder ?? ""));
+    } else {
+      const parsed = parseRepo(String(repoInput));
+      if (!parsed) return { ok: false, error: "That isn't a repo name." };
+      repo = parsed;
+      files = await listRepoVideos(repo);
+    }
+    files = files.filter((f) => wanted.has(f.path));
     if (files.length === 0) return { ok: false, error: "No videos to add." };
     const added = await addVideos(me.id, repo, files);
     revalidatePath("/admin/videos");

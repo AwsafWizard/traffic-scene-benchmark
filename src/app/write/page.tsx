@@ -2,8 +2,8 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { imageSrc } from "@/server/storage";
-import { hfConfigured } from "@/server/hf";
 import { writeData } from "@/server/pages";
+import { videosConfigured } from "@/server/videoStore";
 import { Notice, PageHeader } from "../ui/components";
 import { PICK_COOKIE } from "./pickCookie";
 import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
@@ -70,7 +70,7 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
         topics={formTopics}
         images={images}
         tagGroups={tagGroups}
-        videosEnabled={hfConfigured()}
+        videosEnabled={videosConfigured()}
         videos={videos}
         initial={{ assignmentId: selected.assignmentId, subtypeId }}
       />
