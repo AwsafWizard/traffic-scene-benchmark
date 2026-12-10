@@ -42,6 +42,7 @@ import {
 } from "@/server/taxonomy";
 import { listRepoVideos, parseRepo } from "@/server/hf";
 import { isR2Repo, listR2Videos, r2Repo } from "@/server/r2";
+import { abortUpload, completeUpload, r2UploadConfigured, startUpload, uploadKey } from "@/server/r2Upload";
 import { addStore } from "@/server/videoStore";
 import { addVideos, deleteVideo, listVideos, setFolderActive, setVideoActive } from "@/server/videos";
 import {
@@ -180,6 +181,64 @@ export async function addVideosAction(
     return { ok: true, added };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Couldn't add the videos." };
+  }
+}
+
+export type UploadStart =
+  | { ok: true; key: string; uploadId: string; partSize: number; urls: string[] }
+  | { ok: false; error: string };
+
+const failed = (error: unknown, fallback: string) => ({ ok: false as const, error: error instanceof Error ? error.message : fallback });
+
+/** A key the upload box sent back, checked the same way as when it was made. */
+function checkedKey(key: string): string {
+  const path = String(key);
+  const at = path.lastIndexOf("/");
+  const made = uploadKey(at < 0 ? "" : path.slice(0, at), path.slice(at + 1));
+  if (!("key" in made) || made.key !== path) throw new Error("That isn't an upload this page started.");
+  return path;
+}
+
+/** Starts uploading one file into a folder of the R2 bucket; the browser then sends its parts to the signed links. */
+export async function startUploadAction(folder: string, fileName: string, size: number): Promise<UploadStart> {
+  try {
+    await admin();
+    if (!r2UploadConfigured()) return { ok: false, error: "Uploads aren't set up on the server." };
+    const made = uploadKey(String(folder ?? ""), String(fileName ?? ""));
+    if ("error" in made) return { ok: false, error: made.error };
+    return { ok: true, key: made.key, ...(await startUpload(r2Repo(), made.key, Number(size))) };
+  } catch (error) {
+    return failed(error, "Couldn't start the upload.");
+  }
+}
+
+/** Finishes an upload and adds the video to the library, on. */
+export async function finishUploadAction(
+  key: string,
+  uploadId: string,
+  etags: string[],
+): Promise<{ ok: true; added: boolean } | { ok: false; error: string }> {
+  try {
+    const me = await admin();
+    if (!r2UploadConfigured()) return { ok: false, error: "Uploads aren't set up on the server." };
+    const path = checkedKey(key);
+    const size = await completeUpload(r2Repo(), path, String(uploadId), etags);
+    const added = await addVideos(me.id, r2Repo(), [{ path, size }]);
+    revalidatePath("/admin/videos");
+    return { ok: true, added: added > 0 };
+  } catch (error) {
+    return failed(error, "Couldn't finish the upload.");
+  }
+}
+
+/** Drops an upload the admin cancelled or that failed part-way. */
+export async function cancelUploadAction(key: string, uploadId: string): Promise<{ ok: boolean }> {
+  try {
+    await admin();
+    await abortUpload(r2Repo(), checkedKey(key), String(uploadId));
+    return { ok: true };
+  } catch {
+    return { ok: false };
   }
 }
 

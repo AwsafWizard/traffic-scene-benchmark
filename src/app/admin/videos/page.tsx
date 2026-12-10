@@ -1,5 +1,6 @@
 import { adminStatement } from "@/server/adminPages";
-import { isR2Repo } from "@/server/r2";
+import { isR2Repo, r2Repo } from "@/server/r2";
+import { r2UploadConfigured } from "@/server/r2Upload";
 import { addStore } from "@/server/videoStore";
 import { listVideosFrom, listVideosSql, type Video } from "@/server/videos";
 import { deleteVideoAction, setFolderActiveAction, setVideoActiveAction } from "../../actions/admin";
@@ -9,6 +10,7 @@ import { buttonDanger, buttonSecondary, card, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
 import SettingsTabs from "../SettingsTabs";
 import AddVideos from "./AddVideos";
+import UploadVideos from "./UploadVideos";
 
 function size(bytes: number | null): string {
   if (!bytes) return "—";
@@ -38,6 +40,10 @@ export default async function VideosPage() {
   const repos = new Set(videos.map((v) => v.repo));
   const lastRepo = [...videos].filter((v) => !isR2Repo(v.repo)).sort((a, b) => +b.created_at - +a.created_at)[0]?.repo ?? "";
   const store = addStore();
+  const uploads = store === "r2" && r2UploadConfigured();
+  const bucketFolders = uploads
+    ? [...new Set(videos.filter((v) => v.repo === r2Repo() && v.path.includes("/")).map((v) => v.path.slice(0, v.path.lastIndexOf("/"))))].sort()
+    : [];
 
   return (
     <div className="space-y-8">
@@ -46,6 +52,8 @@ export default async function VideosPage() {
         title="Videos"
         sub={`${videos.length} in the library · ${on} on · ${frames} frames captured. Setters capture frames from the videos that are on.`}
       />
+
+      {uploads && <UploadVideos bucket={process.env.R2_BUCKET ?? ""} folders={bucketFolders} />}
 
       {store ? (
         <AddVideos store={store} bucket={process.env.R2_BUCKET ?? ""} lastRepo={lastRepo} />
