@@ -36,10 +36,13 @@ failed=()
 for url in "$@"; do
   echo "== $url"
   # H.264 at up to 1080p when YouTube has it (copied as is); otherwise the best up to 1080p, re-encoded below.
-  if ! file="$("$YTDLP" --js-runtimes node --no-playlist --restrict-filenames \
+  rm -f "$WORK/path"
+  # The final path goes to a file: stdout also carries the progress lines.
+  if ! "$YTDLP" --js-runtimes node --no-playlist --restrict-filenames \
       -f "bv*[vcodec^=avc1][height<=1080]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]" \
       --merge-output-format mp4 -o "$WORK/%(title).80B-%(id)s.%(ext)s" \
-      --print after_move:filepath --no-simulate --quiet --progress "$url" | tail -1)" || [ ! -f "$file" ]; then
+      --print-to-file after_move:filepath "$WORK/path" --quiet --progress "$url" ||
+      ! file="$(tail -1 "$WORK/path" 2>/dev/null)" || [ ! -f "$file" ]; then
     failed+=("$url (download)"); continue
   fi
   out="$READY/$(basename "${file%.*}").mp4"
