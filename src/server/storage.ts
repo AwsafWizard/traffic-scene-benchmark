@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { v2 as cloudinary } from "cloudinary";
+import { preconnect } from "react-dom";
 import { meSql, type Who } from "./auth";
 import { sql } from "./db";
 
@@ -159,6 +160,20 @@ export async function readLocalImage(name: string): Promise<{ data: Buffer; type
 }
 
 // Showing images -----------------------------------------------------------------------
+
+/**
+ * Opens connections to Cloudinary while the page is still loading. On a slow
+ * mobile network each new secure connection costs over half a second before a
+ * single byte moves (about 0.6 s for images and 1 s for uploads, measured on
+ * Teletalk), so the first image or upload no longer pays it. Call while rendering
+ * a page that shows images; `upload` too where the setter can upload one.
+ */
+export function warmImageConnections({ upload = false } = {}) {
+  if (!cloudinaryConfigured()) return;
+  preconnect("https://res.cloudinary.com");
+  // Uploads are cross-origin XHRs without credentials, which use their own connection pool.
+  if (upload) preconnect("https://api.cloudinary.com", { crossOrigin: "anonymous" });
+}
 
 /** A URL to display an image. Only call it for someone allowed to see the image. */
 export function imageSrc(image: StoredImage, width?: number): string {

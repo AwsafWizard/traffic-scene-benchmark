@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { editQuestionData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
-import { imageSrc } from "@/server/storage";
+import { imageSrc, warmImageConnections } from "@/server/storage";
 import { videosConfigured } from "@/server/videoStore";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
 import { Notice, PageHeader, StatusBadge, TypeBadge, VBadge } from "../../ui/components";
@@ -17,6 +17,7 @@ import QuestionForm from "../../write/QuestionForm";
 const LETTERS = "ABCDE";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
+  warmImageConnections({ upload: true });
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   // The whole page in one database round trip (see server/pages); only the author gets their question back.

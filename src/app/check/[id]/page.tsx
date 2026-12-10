@@ -2,11 +2,12 @@ import { notFound } from "next/navigation";
 import { preload } from "react-dom";
 import { withoutImage } from "@/server/checks";
 import { checkTaskData } from "@/server/pages";
-import { imageSrc } from "@/server/storage";
+import { imageSrc, warmImageConnections } from "@/server/storage";
 import ZoomImage from "../../ui/ZoomImage";
 import CheckTask from "./CheckTask";
 
 export default async function CheckTaskPage({ params }: PageProps<"/check/[id]">) {
+  warmImageConnections();
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   // The task, the queue and marking it opened: one database round trip (see server/pages).

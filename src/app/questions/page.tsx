@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { myQuestionsData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
-import { imageSrc } from "@/server/storage";
+import { imageSrc, warmImageConnections } from "@/server/storage";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../ui/components";
 import { Eye, Pencil, Wrench, X } from "lucide-react";
 import { buttonSecondary, card, icon } from "../ui/styles";
 
 export default async function MyQuestionsPage({ searchParams }: PageProps<"/questions">) {
+  warmImageConnections();
   // The whole page in one database round trip (see server/pages).
   const [{ questions: all }, { status }] = await Promise.all([myQuestionsData(), searchParams]);
   const questions = status ? all.filter((q) => q.status === status) : all;
