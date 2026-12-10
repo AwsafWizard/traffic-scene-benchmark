@@ -33,7 +33,7 @@ export function r2Repo(): string {
   return `${R2_REPO_PREFIX}${process.env.R2_BUCKET}`;
 }
 
-function bucketOf(repo: string): string {
+export function bucketOf(repo: string): string {
   const bucket = repo.slice(R2_REPO_PREFIX.length);
   if (!isR2Repo(repo) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error(`"${repo}" isn't an R2 bucket.`);
   return bucket;
@@ -51,7 +51,7 @@ function r2(): AwsClient {
   return client;
 }
 
-const bucketUrl = (bucket: string) => `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${bucket}`;
+export const bucketUrl = (bucket: string) => `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${bucket}`;
 
 /** An object key as a URL path, each segment encoded the way S3 signatures expect. */
 export function encodeKey(key: string): string {
@@ -61,7 +61,7 @@ export function encodeKey(key: string): string {
     .join("/");
 }
 
-function r2Error(status: number): string {
+export function r2Error(status: number): string {
   if (status === 401 || status === 403) return "R2 refused the app's key. Check R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, and that the token can read this bucket.";
   if (status === 404) return "R2 can't find that bucket. Check R2_BUCKET and R2_ACCOUNT_ID.";
   return `R2 answered ${status}.`;
@@ -74,7 +74,7 @@ const unescapeXml = (text: string) =>
     return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1)));
   });
 
-const tag = (xml: string, name: string) => {
+export const tag = (xml: string, name: string) => {
   const match = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
   return match ? unescapeXml(match[1]) : null;
 };

@@ -132,19 +132,20 @@ From **Settings → API Keys**: the cloud name, API key and API secret. Images a
 The admin adds dashcam videos under **Settings → Videos**, and setters capture full-resolution frames from them on the write page. Videos live in a **private R2 bucket** (folders in the bucket show up as groups). R2 charges nothing for egress, so heavy streaming costs nothing extra; storage is free up to 10 GB, then about $0.015 per GB a month.
 
 1. **R2 → Create bucket**, e.g. `dhakavqa-videos`. Leave public access and the r2.dev URL off.
-2. **Bucket → Settings → CORS policy**. The browser reads frames off the video through a canvas, which only works when the video is served with CORS headers:
+2. **Bucket → Settings → CORS policy**. The browser reads frames off the video through a canvas, which only works when the video is served with CORS headers. PUT and the `ETag` header are for uploads from **Settings → Videos** (step 4):
    ```json
    [{
      "AllowedOrigins": ["https://dhakadrivevqa.triips.org", "https://dhakadrivevqa.vercel.app", "https://vqa.factorite.com", "http://localhost:3000"],
-     "AllowedMethods": ["GET", "HEAD"],
-     "AllowedHeaders": ["Range"],
+     "AllowedMethods": ["GET", "HEAD", "PUT"],
+     "AllowedHeaders": ["Range", "Content-Type"],
      "ExposeHeaders": ["Content-Length", "Content-Range", "Accept-Ranges", "ETag"],
      "MaxAgeSeconds": 3600
    }]
    ```
 3. **R2 → Manage API tokens → Create API token** with **Object Read only**, applied to that bucket only. Its access key ID and secret are `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the account ID on the R2 overview page is `R2_ACCOUNT_ID`; the bucket name is `R2_BUCKET`.
+4. Optional, for the **Upload videos** box on **Settings → Videos**: a second token, **Object Read & Write** on that bucket only. Its access key ID and secret are `R2_UPLOAD_ACCESS_KEY_ID` and `R2_UPLOAD_SECRET_ACCESS_KEY`.
 
-The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. Upload videos with the dashboard, or for many files with [rclone](https://rclone.org/s3/#cloudflare-r2) using a separate token that can write. (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
+The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. With the upload token set, an admin uploads videos from **Settings → Videos**: the page reads each file's header first and only takes 8-bit H.264 MP4 or MOV (some setters' browsers can't play H.265), then the browser sends the file to R2 in 64 MB parts through signed links (the app's server never handles the video) and adds it to the library. A file already in the bucket is never overwritten. For many files at once, [rclone](https://rclone.org/s3/#cloudflare-r2) with a token that can write works too. (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
 
 #### Moving videos from Hugging Face
 
@@ -167,6 +168,7 @@ Import the GitHub repository. Under **Settings → Environment Variables**, set:
 | `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | from Cloudinary |
 | `ENCRYPTION_KEY` | 32 random bytes, base64 (command in `.env.example`); encrypts the provider API keys added on the Models page |
 | `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` | optional: the R2 bucket and read token above, for the video library |
+| `R2_UPLOAD_ACCESS_KEY_ID` / `R2_UPLOAD_SECRET_ACCESS_KEY` | optional: the R2 read-and-write token above, for uploading videos from Settings → Videos |
 | `HF_TOKEN` | only while videos are moving off Hugging Face (see above) |
 
 The build runs the database migrations first (`npm run build`), so every deploy brings the schema up to date, and the first one creates the admin account. Under **Settings → Functions**, set the region closest to the Supabase project's region, since every page makes several database queries.
