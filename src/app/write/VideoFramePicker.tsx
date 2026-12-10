@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Spinner } from "../ui/components";
-import { Camera, ChevronDown, ChevronUp, StepBack, StepForward, Video } from "lucide-react";
+import { Camera, ChevronDown, ChevronUp, Keyboard, StepBack, StepForward, Video } from "lucide-react";
 import {
   MediaControlBar,
   MediaController,
@@ -49,6 +49,14 @@ export interface VideoFrame {
 }
 
 const FRAME = 1 / 30;
+/** The player's keys, shown under it. */
+const KEYS: [string[], string][] = [
+  [["Space"], "play / pause"],
+  [["←", "→"], "5 s"],
+  [[",", "."], "1 frame"],
+  [["M"], "mute"],
+  [["F"], "full screen"],
+];
 const VIDEO_KEY = "dhakavqa.video";
 const OPEN_KEY = "dhakavqa.videoOpen";
 const timeKey = (id: number) => `dhakavqa.videoTime.${id}`;
@@ -214,10 +222,11 @@ export default function VideoFramePicker({
   });
   useEffect(() => restore(), []);
 
-  function seek(by: number) {
+  /** Moves by `by` seconds; frame steps pause, skips keep playing. */
+  function seek(by: number, pause = true) {
     const v = videoRef.current;
     if (!v) return;
-    v.pause();
+    if (pause) v.pause();
     v.currentTime = Math.min(Math.max(0, v.currentTime + by), v.duration || Infinity);
   }
 
@@ -271,13 +280,24 @@ export default function VideoFramePicker({
     });
   }
 
-  // , and . step a frame, the way video editors do, unless the setter is typing.
+  // Player keys, anywhere on the page while a video is open, unless the setter is typing.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (!src || event.ctrlKey || event.metaKey || event.altKey) return;
+    const v = videoRef.current;
+    if (!src || !v || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
-    if (event.key === ",") seek(-FRAME);
-    else if (event.key === ".") seek(FRAME);
-    else return;
+    const key = event.key.toLowerCase();
+    if (key === " " || key === "k") {
+      if (v.paused) v.play().catch(() => {});
+      else v.pause();
+    } else if (key === "arrowleft") seek(-5, false);
+    else if (key === "arrowright") seek(5, false);
+    else if (key === ",") seek(-FRAME);
+    else if (key === ".") seek(FRAME);
+    else if (key === "m") v.muted = !v.muted;
+    else if (key === "f") {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else v.closest("media-controller")?.requestFullscreen().catch(() => {});
+    } else return;
     event.preventDefault();
   });
   useEffect(() => {
@@ -348,6 +368,8 @@ export default function VideoFramePicker({
               <div className="space-y-2">
                 {/* Media Chrome's control bar over the page's own <video>, so frames are still read straight off it. */}
                 <MediaController
+                  // The page handles the keys (below), so they work without focusing the player first.
+                  noHotkeys
                   defaultStreamType="on-demand"
                   className="aspect-video max-h-[70vh] w-full overflow-hidden rounded-lg bg-black"
                   style={
@@ -442,9 +464,22 @@ export default function VideoFramePicker({
                         : "didn't upload. Retry it from the image panel."}
                   </p>
                 )}
+                <p className={`${hint} flex flex-wrap items-center gap-x-3 gap-y-1.5`}>
+                  <Keyboard className="h-3.5 w-3.5" aria-label="Keyboard" />
+                  {KEYS.map(([keys, what]) => (
+                    <span key={what} className="inline-flex items-center gap-1">
+                      {keys.map((k) => (
+                        <kbd key={k} className="rounded border border-line bg-surface px-1.5 py-px font-mono text-[11px] text-foreground shadow-[0_1px_0_var(--border)]">
+                          {k}
+                        </kbd>
+                      ))}
+                      {what}
+                    </span>
+                  ))}
+                </p>
                 <p className={hint}>
-                  Pause on the moment you want, fine-tune with , and . (one frame each), then capture. The frame is selected
-                  below at once and uploads while you write.
+                  Pause on the moment you want, fine-tune a frame at a time, then capture. The frame is selected below at
+                  once and uploads while you write.
                 </p>
               </div>
             )}
