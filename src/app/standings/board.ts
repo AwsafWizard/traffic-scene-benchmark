@@ -67,7 +67,8 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
       sentBack: a?.sent_back ?? 0,
       fixed: a?.fixed ?? 0,
       correction: fix && {
-        target: fix.target, writtenOnTime: fix.written_on_time, lateMinutes: fix.late_minutes, rejected: fix.rejected, note: fix.note,
+        target: fix.target, writtenOnTime: fix.written_on_time, lateMinutes: fix.late_minutes, rejected: fix.rejected,
+        checkedOnTime: fix.checked_on_time, checkingLateMinutes: fix.checking_late_minutes, note: fix.note,
       },
     });
     entries.set(user.id, {

@@ -104,6 +104,9 @@ export interface Correction {
   writtenOnTime: number | null;
   lateMinutes: number | null;
   rejected: number | null;
+  /** Checks finished by the checking deadline, and how late they were. */
+  checkedOnTime?: number | null;
+  checkingLateMinutes?: number | null;
   note: string | null;
 }
 
@@ -128,7 +131,12 @@ export interface SprintScore {
     corrected: { target: boolean; onTime: boolean; lateMinutes: boolean; rejected: boolean };
     note: string | null;
   }) | null;
-  checking: (PartScore & { score: number }) | null;
+  checking: (PartScore & {
+    score: number;
+    /** Which of the numbers came from the admin's correction rather than the record. */
+    corrected: { onTime: boolean; lateMinutes: boolean };
+    note: string | null;
+  }) | null;
   /** 0–100, one decimal. */
   score: number;
 }
@@ -144,7 +152,12 @@ export function scoreSprint(input: SprintInput): SprintScore {
     w = { ...w, onTime, percent: (onTime / w.target) * 100, late: Math.max(0, w.onTime + w.late - fix.writtenOnTime) };
   }
   if (w && fix?.lateMinutes != null) w = { ...w, lateMinutes: fix.lateMinutes, latePenalty: latePenalty(fix.lateMinutes) };
-  const c = input.checking && input.checking.target > 0 ? scorePart(input.checking) : null;
+  let c = input.checking && input.checking.target > 0 ? scorePart(input.checking) : null;
+  if (c && fix?.checkedOnTime != null) {
+    const onTime = Math.min(fix.checkedOnTime, c.target);
+    c = { ...c, onTime, percent: (onTime / c.target) * 100, late: Math.max(0, c.onTime + c.late - fix.checkedOnTime) };
+  }
+  if (c && fix?.checkingLateMinutes != null) c = { ...c, lateMinutes: fix.checkingLateMinutes, latePenalty: latePenalty(fix.checkingLateMinutes) };
   const rejected = fix?.rejected ?? Math.max(0, input.drops - input.restores);
   const writing = w && {
     ...w,
@@ -159,7 +172,12 @@ export function scoreSprint(input: SprintInput): SprintScore {
     note: fix?.note ?? null,
   };
   if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty - writing.fixedPenalty));
-  const checking = c && { ...c, score: round1(Math.max(0, c.percent - c.latePenalty)) };
+  const checking = c && {
+    ...c,
+    score: round1(Math.max(0, c.percent - c.latePenalty)),
+    corrected: { onTime: fix?.checkedOnTime != null, lateMinutes: fix?.checkingLateMinutes != null },
+    note: fix?.note ?? null,
+  };
   const parts = [
     writing && { score: writing.score, weight: RULES.writingWeight },
     checking && { score: checking.score, weight: RULES.checkingWeight },
