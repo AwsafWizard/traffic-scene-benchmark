@@ -330,7 +330,8 @@ export interface StandingsFacts {
   /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
   corrections: {
     sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
-    late_minutes: number | null; rejected: number | null; note: string | null;
+    late_minutes: number | null; rejected: number | null;
+    checked_on_time: number | null; checking_late_minutes: number | null; note: string | null;
   }[];
 }
 
@@ -393,7 +394,8 @@ export function standingsParts() {
         and q.sprint_id in ${SCORED}
       group by 1, 2`,
     st_corrections: sql`
-      select sprint_id, user_id, target, written_on_time, late_minutes, rejected, note
+      select sprint_id, user_id, target, written_on_time, late_minutes, rejected,
+        checked_on_time, checking_late_minutes, note
       from standings_corrections where sprint_id in ${SCORED}`,
   };
 }

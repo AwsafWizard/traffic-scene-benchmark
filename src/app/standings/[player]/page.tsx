@@ -112,12 +112,23 @@ function SprintDetail({ e, showNote }: { e: SprintEntry; showNote: boolean }) {
           {c ? (
             <>
               <PercentBar label="Done in time" Icon={CircleCheckBig} percent={c.percent} value={c.onTime} max={c.target} />
+              {Object.values(c.corrected).some(Boolean) && (
+                <p className="rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                  The numbers marked “set by admin” were entered by hand because the app’s record doesn’t show what happened.
+                  {showNote && c.note && !(w && Object.values(w.corrected).some(Boolean)) && <span className="mt-1 block">Admin’s note: {c.note}</span>}
+                </p>
+              )}
               <dl className="space-y-1 text-sm">
                 <Line label="Checks given" value={c.target} />
-                <Line label="Finished by the deadline" value={c.onTime} />
+                <Line label="Finished by the deadline" value={c.onTime} hint={c.corrected.onTime ? "set by admin" : undefined} />
                 <Line label="Finished after it" value={c.late} hint="not counted" />
                 <Line label="Deadline" value={s.checking_deadline ? when(s.checking_deadline) : "None set"} />
-                <Line label="Late by" value={c.lateMinutes ? span(c.lateMinutes) : "—"} bad={c.lateMinutes > 0} />
+                <Line
+                  label="Late by"
+                  value={c.lateMinutes ? span(c.lateMinutes) : "—"}
+                  bad={c.lateMinutes > 0}
+                  hint={c.corrected.lateMinutes ? "set by admin" : undefined}
+                />
                 <div className="border-t border-line pt-1" />
                 <Line label="Completion" value={`${fmt(Math.round(c.percent * 10) / 10)}`} />
                 <Line label="Late" value={c.latePenalty ? `−${fmt(c.latePenalty)}` : "0"} bad={c.latePenalty > 0} />
