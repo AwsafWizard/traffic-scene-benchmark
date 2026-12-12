@@ -602,7 +602,7 @@ export interface AdminQuestionFilters {
 export const ADMIN_PAGE_SIZE = 50;
 
 /** Search text matches a question code (or its start, like "07-1.4") or words in the question. */
-function searchMatch(search: string) {
+export function searchMatch(search: string) {
   const term = search.trim();
   const like = term.replace(/[%_\\]/g, "\\$&");
   return sql`(q.code ilike ${like + "%"} or q.prompt ilike ${"%" + like + "%"})`;

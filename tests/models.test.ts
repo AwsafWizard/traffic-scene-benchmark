@@ -26,8 +26,15 @@ describe("parseLetter", () => {
 
 describe("buildPrompt", () => {
   it("letters options in the given order", () => {
-    const text = buildPrompt("How many?", [{ id: "a", text: "1" }, { id: "b", text: "2" }, { id: "c", text: "3" }], order);
-    expect(text).toContain("A. 3\nB. 1\nC. 2");
+    const text = buildPrompt("How many?", [{ id: "a", text: "1" }, { id: "b", text: "2" }, { id: "c", text: "3" }], order, false);
+    expect(text).toContain("Question: How many?\n\nOptions:\nA. 3\nB. 1\nC. 2");
+    expect(text).toContain("(A, B or C) only.");
+    expect(text).not.toContain("annotators");
+  });
+  it("explains the marks only when there are some, and names two letters properly", () => {
+    const text = buildPrompt("Which?", [{ id: "a", text: "x" }, { id: "b", text: "y" }], ["a", "b"], true);
+    expect(text).toContain("added to the image by the annotators");
+    expect(text).toContain("(A or B) only.");
   });
 });
 

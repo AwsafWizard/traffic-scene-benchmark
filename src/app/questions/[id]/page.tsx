@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { editQuestionData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
-import { imageSrc } from "@/server/storage";
+import { imageSrc, warmImageConnections } from "@/server/storage";
 import { videosConfigured } from "@/server/videoStore";
 import { deleteQuestionAction, resubmitQuestionAction } from "../../actions/annotator";
 import { Notice, PageHeader, StatusBadge, TypeBadge, VBadge } from "../../ui/components";
@@ -17,6 +17,7 @@ import QuestionForm from "../../write/QuestionForm";
 const LETTERS = "ABCDE";
 
 export default async function EditQuestionPage({ params }: PageProps<"/questions/[id]">) {
+  warmImageConnections({ upload: true });
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   // The whole page in one database round trip (see server/pages); only the author gets their question back.
@@ -36,7 +37,21 @@ export default async function EditQuestionPage({ params }: PageProps<"/questions
         <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
           {src && (
             <>
-              <ZoomImage src={src} alt="Traffic scene" marks={question.marks} />
+              <ZoomImage
+                src={src}
+                alt="Traffic scene"
+                marks={question.marks}
+                caption={
+                  // The whole question in full screen, read-only: the prompt and its answer.
+                  <>
+                    <p className="whitespace-pre-wrap text-base">{question.prompt}</p>
+                    <p className="mt-1 text-emerald-400">
+                      Answer:{" "}
+                      {open ? question.options[0]?.text : question.options.find((o) => o.id === question.correct_option)?.text}
+                    </p>
+                  </>
+                }
+              />
               <CopyQuestion
                 src={src}
                 text={questionText(question.question_type, question.prompt, question.options.map((o) => o.text))}

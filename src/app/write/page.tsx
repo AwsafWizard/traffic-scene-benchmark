@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { imageSrc } from "@/server/storage";
+import { imageSrc, warmImageConnections } from "@/server/storage";
 import { writeData } from "@/server/pages";
 import { videosConfigured } from "@/server/videoStore";
 import { Notice, PageHeader } from "../ui/components";
@@ -9,6 +9,7 @@ import { PICK_COOKIE } from "./pickCookie";
 import QuestionForm, { type FormImage, type FormTopic } from "./QuestionForm";
 
 export default async function WritePage({ searchParams }: PageProps<"/write">) {
+  warmImageConnections({ upload: true });
   // The whole page in one database round trip (see server/pages).
   const [{ sprint, topics: all, grounder: grounding, images: myImages, videos: library, tagGroups: groups }, { topic }] =
     await Promise.all([writeData(), searchParams]);

@@ -1,8 +1,22 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Spinner } from "../ui/components";
-import { Camera, ChevronDown, ChevronUp, FastForward, Rewind, StepBack, StepForward, Video } from "lucide-react";
+import { Camera, ChevronDown, ChevronUp, Keyboard, StepBack, StepForward, Video } from "lucide-react";
+import {
+  MediaControlBar,
+  MediaController,
+  MediaFullscreenButton,
+  MediaLoadingIndicator,
+  MediaMuteButton,
+  MediaPlaybackRateButton,
+  MediaPlayButton,
+  MediaSeekBackwardButton,
+  MediaSeekForwardButton,
+  MediaTimeDisplay,
+  MediaTimeRange,
+  MediaVolumeRange,
+} from "media-chrome/react";
 import { button, buttonSecondary, card, hint, icon, select } from "../ui/styles";
 import { api } from "./api";
 import { encodeCanvas, extensionOf, fitted } from "./encode";
@@ -35,6 +49,14 @@ export interface VideoFrame {
 }
 
 const FRAME = 1 / 30;
+/** The player's keys, shown under it. */
+const KEYS: [string[], string][] = [
+  [["Space"], "play / pause"],
+  [["←", "→"], "5 s"],
+  [[",", "."], "1 frame"],
+  [["M"], "mute"],
+  [["F"], "full screen"],
+];
 const VIDEO_KEY = "dhakavqa.video";
 const OPEN_KEY = "dhakavqa.videoOpen";
 const timeKey = (id: number) => `dhakavqa.videoTime.${id}`;
@@ -200,10 +222,11 @@ export default function VideoFramePicker({
   });
   useEffect(() => restore(), []);
 
-  function seek(by: number) {
+  /** Moves by `by` seconds; frame steps pause, skips keep playing. */
+  function seek(by: number, pause = true) {
     const v = videoRef.current;
     if (!v) return;
-    v.pause();
+    if (pause) v.pause();
     v.currentTime = Math.min(Math.max(0, v.currentTime + by), v.duration || Infinity);
   }
 
@@ -257,13 +280,24 @@ export default function VideoFramePicker({
     });
   }
 
-  // , and . step a frame, the way video editors do, unless the setter is typing.
+  // Player keys, anywhere on the page while a video is open, unless the setter is typing.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (!src || event.ctrlKey || event.metaKey || event.altKey) return;
+    const v = videoRef.current;
+    if (!src || !v || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
-    if (event.key === ",") seek(-FRAME);
-    else if (event.key === ".") seek(FRAME);
-    else return;
+    const key = event.key.toLowerCase();
+    if (key === " " || key === "k") {
+      if (v.paused) v.play().catch(() => {});
+      else v.pause();
+    } else if (key === "arrowleft") seek(-5, false);
+    else if (key === "arrowright") seek(5, false);
+    else if (key === ",") seek(-FRAME);
+    else if (key === ".") seek(FRAME);
+    else if (key === "m") v.muted = !v.muted;
+    else if (key === "f") {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else v.closest("media-controller")?.requestFullscreen().catch(() => {});
+    } else return;
     event.preventDefault();
   });
   useEffect(() => {
@@ -332,17 +366,32 @@ export default function VideoFramePicker({
 
             {video && src && (
               <div className="space-y-2">
-                <div className="relative">
+                {/* Media Chrome's control bar over the page's own <video>, so frames are still read straight off it. */}
+                <MediaController
+                  // The page handles the keys (below), so they work without focusing the player first.
+                  noHotkeys
+                  defaultStreamType="on-demand"
+                  className="aspect-video max-h-[70vh] w-full overflow-hidden rounded-lg bg-black"
+                  style={
+                    {
+                      "--media-accent-color": "var(--accent)",
+                      "--media-range-bar-color": "var(--accent)",
+                      "--media-control-background": "transparent",
+                      "--media-control-hover-background": "rgb(255 255 255 / 0.12)",
+                      "--media-font-family": "inherit",
+                    } as CSSProperties
+                  }
+                >
                   <video
                     key={video.id}
+                    slot="media"
                     ref={videoRef}
                     src={src}
                     crossOrigin="anonymous"
-                    controls
                     playsInline
                     // Buffer ahead as soon as it opens, so play and frame steps don't wait on the network.
                     preload="auto"
-                    className="aspect-video max-h-[70vh] w-full rounded-lg bg-black"
+                    className="h-full w-full object-contain"
                     onLoadStart={() => setPlayerWait("loading")}
                     onLoadedData={() => setPlayerWait(null)}
                     onWaiting={() => setPlayerWait("buffering")}
@@ -356,6 +405,7 @@ export default function VideoFramePicker({
                       if (saved > 0 && saved < e.currentTarget.duration) e.currentTarget.currentTime = saved;
                       e.currentTarget.playbackRate = rate;
                     }}
+                    onRateChange={(e) => setRate(e.currentTarget.playbackRate)}
                     onPause={(e) => store.set(timeKey(video.id), String(e.currentTarget.currentTime))}
                     onPlaying={() => {
                       retried.current = false;
@@ -363,46 +413,28 @@ export default function VideoFramePicker({
                     }}
                     onError={onVideoError}
                   />
+                  <MediaLoadingIndicator slot="centered-chrome" noAutohide />
                   {slowStart && (
-                  <p className="pointer-events-none absolute inset-x-3 bottom-14 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
-                    This file is slow to start: it isn&apos;t prepared for streaming (it may be H.265, very large, or
-                    have its index at the end). Try another video, and tell the admin which one.
-                  </p>
-                )}
-                {/* Never blocks the controls; says why the picture isn't moving yet. */}
-                  {playerWait === "seeking" ? (
-                    <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-1 text-xs text-white">
-                      <Spinner className="h-3 w-3" /> Seeking…
-                    </span>
-                  ) : playerWait ? (
-                    <span
-                      role="status"
-                      className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-sm text-white"
-                    >
-                      <span className="inline-flex items-center gap-2 rounded-full bg-black/70 px-3 py-1.5">
-                        <Spinner /> {playerWait === "loading" ? "Loading video…" : "Buffering…"}
-                      </span>
-                    </span>
-                  ) : null}
-                </div>
+                    <p slot="top-chrome" className="m-3 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
+                      This file is slow to start: it isn&apos;t prepared for streaming (it may be H.265, very large, or
+                      have its index at the end). Try another video, and tell the admin which one.
+                    </p>
+                  )}
+                  <MediaControlBar className="w-full bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-6">
+                    <MediaPlayButton />
+                    <MediaSeekBackwardButton seekOffset={5} />
+                    <MediaSeekForwardButton seekOffset={5} />
+                    <MediaTimeRange className="flex-1" />
+                    <MediaTimeDisplay showDuration />
+                    <MediaMuteButton />
+                    <MediaVolumeRange className="hidden sm:inline-flex" />
+                    <MediaPlaybackRateButton rates={[0.25, 0.5, 1, 1.5, 2, 4]} />
+                    <MediaFullscreenButton />
+                  </MediaControlBar>
+                </MediaController>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" className={buttonSecondary} onClick={() => seek(-5)} title="Back 5 seconds"><Rewind className={icon} aria-hidden="true" />5s</button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(-FRAME)} title="Back one frame ( , )"><StepBack className={icon} aria-hidden="true" />1f</button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(FRAME)} title="Forward one frame ( . )">1f<StepForward className={icon} aria-hidden="true" /></button>
-                  <button type="button" className={buttonSecondary} onClick={() => seek(5)} title="Forward 5 seconds">5s<FastForward className={icon} aria-hidden="true" /></button>
-                  <select
-                    className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm"
-                    aria-label="Playback speed"
-                    value={rate}
-                    onChange={(e) => {
-                      setRate(Number(e.target.value));
-                      if (videoRef.current) videoRef.current.playbackRate = Number(e.target.value);
-                    }}
-                  >
-                    {[0.25, 0.5, 1, 1.5, 2, 4].map((r) => (
-                      <option key={r} value={r}>{r}×</option>
-                    ))}
-                  </select>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(-FRAME)} title="Back one frame ( , )"><StepBack className={icon} aria-hidden="true" />1 frame</button>
+                  <button type="button" className={buttonSecondary} onClick={() => seek(FRAME)} title="Forward one frame ( . )">1 frame<StepForward className={icon} aria-hidden="true" /></button>
                   <Clock key={video.id} videoRef={videoRef} />
                 </div>
                 <button type="button" className={`${button} w-full gap-2`} disabled={capturing || playerWait === "seeking" || playerWait === "loading"} onClick={capture}>
@@ -432,9 +464,22 @@ export default function VideoFramePicker({
                         : "didn't upload. Retry it from the image panel."}
                   </p>
                 )}
+                <p className={`${hint} flex flex-wrap items-center gap-x-3 gap-y-1.5`}>
+                  <Keyboard className="h-3.5 w-3.5" aria-label="Keyboard" />
+                  {KEYS.map(([keys, what]) => (
+                    <span key={what} className="inline-flex items-center gap-1">
+                      {keys.map((k) => (
+                        <kbd key={k} className="rounded border border-line bg-surface px-1.5 py-px font-mono text-[11px] text-foreground shadow-[0_1px_0_var(--border)]">
+                          {k}
+                        </kbd>
+                      ))}
+                      {what}
+                    </span>
+                  ))}
+                </p>
                 <p className={hint}>
-                  Pause on the moment you want, fine-tune with , and . (one frame each), then capture. The frame is selected
-                  below at once and uploads while you write.
+                  Pause on the moment you want, fine-tune a frame at a time, then capture. The frame is selected below at
+                  once and uploads while you write.
                 </p>
               </div>
             )}

@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { agreement, bench, breakdown, checkers, difficulty, ensemble, facts, humanVsModels, leaderboard, positionBias } from "../src/server/benchmark";
+
+// The admin Benchmark page must show the numbers scripts/bench/analyze.py wrote to results.md for the same run.
+// The snapshot isn't in git (it holds the answer key), so this runs only where it's present.
+describe.skipIf(bench.questions.length === 0)("benchmark snapshot", () => {
+  it("matches results.md", () => {
+    expect(facts.questions).toBe(1379);
+    expect(facts.images).toBe(1227);
+    expect(facts.chance).toBeCloseTo(0.436, 3);
+    expect(facts.humanQuestions).toBe(840);
+    expect(facts.human).toBeCloseTo(0.801, 3);
+    const top = leaderboard().slice(0, 2).map((r) => [r.model.slug, Number(r.accuracy.toFixed(3)), Number(r.adjusted.toFixed(3))]);
+    expect(top).toEqual([["gemini-4-hydrogen", 0.815, 0.672], ["claude-opus-5.5", 0.811, 0.664]]);
+    expect(leaderboard().find((r) => r.model.slug === "mistral-large-4")!.noAnswer).toBe(28);
+  });
+
+  it("keeps every count consistent", () => {
+    const groups = breakdown((q) => q.v);
+    expect(groups.reduce((a, g) => a + g.n, 0)).toBe(facts.questions);
+    // Verifiable questions are never checked blind.
+    expect(groups.find((g) => g.key === "V")!.humanN).toBe(0);
+    expect(difficulty().reduce((a, d) => a + d.n, 0)).toBe(facts.questions);
+    const h = humanVsModels();
+    expect(h.both + h.humanOnly + h.modelsOnly + h.neither).toBe(facts.humanQuestions);
+    for (const r of positionBias()) expect(r.byLetter.reduce((a, l) => a + l.n, 0)).toBe(facts.questions);
+    expect(checkers().reduce((a, c) => a + c.n, 0)).toBe(bench.questions.flatMap((q) => q.checks.filter((c) => c[2] !== null)).length);
+    const e = ensemble();
+    expect(e.all).toBeLessThanOrEqual(e.vote);
+    expect(e.vote).toBeLessThanOrEqual(e.any);
+    const a = agreement();
+    expect(a[0][1]).toBe(a[1][0]);
+  });
+});
