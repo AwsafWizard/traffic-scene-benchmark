@@ -38,8 +38,8 @@ function seconds(from: Date | null, to: Date | null): string {
   return `${Math.round((to.getTime() - from.getTime()) / 1000)}s`;
 }
 
-export default async function AdminQuestionPage({ params }: PageProps<"/admin/questions/[id]">) {
-  const { id } = await params;
+export default async function AdminQuestionPage({ params, searchParams }: PageProps<"/admin/questions/[id]">) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   // One statement: the admin check, the sprint scope and every read (see server/adminPages).
   const { rows } = await adminStatement({
@@ -83,6 +83,29 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
   const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder, q.marks.length > 0);
   const latest = new Map<string, (typeof q.modelAnswers)[number]>();
   for (const a of q.modelAnswers) if (!latest.has(a.model)) latest.set(a.model, a);
+  const picks = [...latest.values()].filter((a) => !a.error && a.chosen_option !== null);
+  const fooled = picks.filter((a) => a.chosen_option !== q.correct_option);
+
+  const modelTable = (
+    <ul className="divide-y divide-line rounded-md border border-line text-sm">
+      {[...latest.values()].map((a) => (
+        <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
+          <span className="w-5 shrink-0 text-center" aria-hidden="true">
+            {a.error || a.chosen_option === null ? <span className="text-amber-600">!</span> : a.chosen_option === q.correct_option ? <span className="text-emerald-600">✓</span> : <span className="text-red-600">✗</span>}
+          </span>
+          <b className="min-w-[9rem]">{a.model}</b>
+          <span className="flex-1">{a.error ? <span className="text-red-600 dark:text-red-400">{a.error}</span> : optionText(a.chosen_option, null)}</span>
+          <span className="text-xs text-muted">{a.source} · {a.created_at.toLocaleString()}</span>
+          {a.raw_output && (
+            <details className="w-full pl-8">
+              <summary className="cursor-pointer text-xs text-muted">Full reply</summary>
+              <pre className="mt-1 whitespace-pre-wrap text-xs">{a.raw_output}</pre>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -122,6 +145,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
             options={q.options}
             correctOption={q.correct_option}
             reviewed={Boolean(q.admin_reviewed_at)}
+            startFixing={query.fix === "1" && q.status !== "dropped"}
           />
         </section>
 
@@ -271,30 +295,22 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
 
         <section className={`${card} space-y-4 p-5`}>
           <h2 className="font-medium">Model answers {q.in_sample && <span className="ml-1 rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">in the model-check sample</span>}</h2>
-          {latest.size > 0 && !answered && (
-            <p className="text-sm text-muted">
-              {latest.size} model answer{latest.size === 1 ? "" : "s"}, shown once you&apos;ve answered the question above.
+          {picks.length > 0 && (
+            <p className="text-sm">
+              Fooled <b className={fooled.length * 2 > picks.length ? "text-emerald-700 dark:text-emerald-400" : undefined}>{fooled.length} of {picks.length}</b>{" "}
+              model{picks.length === 1 ? "" : "s"}
+              {latest.size > picks.length && <span className="text-muted"> · {latest.size - picks.length} gave no usable answer</span>}
             </p>
           )}
-          {latest.size > 0 && answered && (
-            <ul className="space-y-2 text-sm">
-              {[...latest.values()].map((a) => (
-                <li key={a.id} className="rounded-md border border-line p-2">
-                  <div className="flex justify-between">
-                    <b>{a.model}</b>
-                    <span className="text-xs text-muted">{a.source} · {a.created_at.toLocaleString()}</span>
-                  </div>
-                  {a.error ? <p className="text-red-600 dark:text-red-400">{a.error}</p> : <p>{optionText(a.chosen_option, null)}</p>}
-                  {a.raw_output && (
-                    <details>
-                      <summary className="cursor-pointer text-xs text-muted">Full reply</summary>
-                      <pre className="mt-1 whitespace-pre-wrap text-xs">{a.raw_output}</pre>
-                    </details>
-                  )}
-                </li>
-              ))}
-            </ul>
+          {latest.size > 0 && !answered && (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted">
+                Show each model&apos;s answer <span className="text-xs">(gives away the setter&apos;s answer before you&apos;ve answered blind)</span>
+              </summary>
+              <div className="mt-2">{modelTable}</div>
+            </details>
           )}
+          {latest.size > 0 && answered && modelTable}
           {open ? (
             <p className="text-sm text-muted">
               Description questions aren&apos;t part of the model check: a model&apos;s free-text answer can&apos;t be scored against the setter&apos;s automatically.

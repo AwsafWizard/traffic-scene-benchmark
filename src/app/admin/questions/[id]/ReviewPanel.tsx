@@ -35,17 +35,20 @@ export default function ReviewPanel({
   options,
   correctOption,
   reviewed = false,
+  startFixing = false,
 }: {
   questionId: string;
   status: string;
   /** Reviewed by the admin before checking. */
   reviewed?: boolean;
+  /** Open with the fix form showing (linked from the benchmark answers). */
+  startFixing?: boolean;
   prompt: string;
   questionType: "mcq" | "true_false" | "description";
   options: { id: string; text: string }[];
   correctOption: string;
 }) {
-  const [fixing, setFixing] = useState(false);
+  const [fixing, setFixing] = useState(startFixing);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [needFeedback, setNeedFeedback] = useState<string | null>(null);
   const [clicked, setClicked] = useState<Action | null>(null);
