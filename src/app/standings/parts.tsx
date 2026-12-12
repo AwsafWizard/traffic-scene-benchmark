@@ -93,9 +93,11 @@ export function Rules() {
           correct themselves instead of sending it back.
         </li>
         <li>
-          <b className="text-foreground">Fooled models</b>: each of your accepted questions earns up to {RULES.modelsFooled} points on top of your
-          writing score, in proportion to the AI models that got it wrong ({RULES.modelsFooled} if every model did, {RULES.modelsFooled / 2} if half
-          did). Sprints the models haven&apos;t answered yet earn none.
+          <b className="text-foreground">Fooled models</b>: up to {RULES.maxModelBonus} points on top of your writing score, from your fool
+          rate, the average share of AI models that got each of your accepted MCQs wrong ({RULES.maxModelBonus} if every model got every one
+          wrong, {RULES.maxModelBonus / 2} if half did). It&apos;s a rate, not a count, so description questions don&apos;t help or hurt it. With
+          fewer than {RULES.modelBonusFullAt} MCQs answered by the models it&apos;s scaled down (5 MCQs earn half). Sprints the models haven&apos;t
+          answered yet earn none.
         </li>
         <li>
           A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking. You&apos;re ranked in a sprint only if

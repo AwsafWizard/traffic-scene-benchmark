@@ -91,29 +91,51 @@ describe("admin fixes", () => {
 
 describe("failing the models", () => {
   const writing = { target: 10, doneAt: times(10), deadline, end: at(0) };
-  it("earns points for each accepted question in proportion to the models that got it wrong", () => {
-    // Three questions: all 10 models wrong, 5 of 10 wrong, none wrong.
-    const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: { questions: 3, answered: 30, wrong: 15, fooledShare: 1.5 } });
-    expect(RULES.modelsFooled).toBe(2 * RULES.rejected);
-    expect(s.writing?.modelBonus).toBe(3);
-    expect(s.writing?.score).toBe(103);
+  const models = (questions: number, fooledShare: number) => ({ questions, answered: questions * 10, wrong: Math.round(fooledShare * 10), fooledShare });
+
+  it("pays the max times the average share of models fooled per MCQ", () => {
+    // 20 MCQs that fooled, on average, a quarter of the models.
+    const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(20, 5) });
+    expect(s.writing?.foolRate).toBe(0.25);
+    expect(s.writing?.modelBonus).toBe(RULES.maxModelBonus / 4);
+    expect(s.writing?.score).toBe(100 + RULES.maxModelBonus / 4);
+  });
+
+  it("pays the full max only when every model got every MCQ wrong", () => {
+    const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(40, 40) });
+    expect(s.writing?.modelBonus).toBe(RULES.maxModelBonus);
+  });
+
+  it("is a rate, so a setter with fewer MCQs (more descriptions) earns the same at the same rate", () => {
+    const many = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(80, 24) });
+    const few = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(40, 12) });
+    expect(few.writing?.modelBonus).toBe(many.writing?.modelBonus);
+  });
+
+  it("is scaled down below the MCQ count needed for the full bonus", () => {
+    const one = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(1, 0.5) });
+    expect(one.writing?.modelBonus).toBe(RULES.maxModelBonus * 0.5 * (1 / RULES.modelBonusFullAt));
+    const half = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(RULES.modelBonusFullAt / 2, RULES.modelBonusFullAt / 2) });
+    expect(half.writing?.modelBonus).toBe(RULES.maxModelBonus / 2);
   });
 
   it("is added after the penalties, so it still counts when they take writing to zero", () => {
-    const s = scoreSprint({ writing: { ...writing, doneAt: times(1) }, checking: null, drops: 20, restores: 0, sentBack: 0, models: { questions: 1, answered: 10, wrong: 10, fooledShare: 1 } });
-    expect(s.writing?.score).toBe(2);
+    const s = scoreSprint({ writing: { ...writing, doneAt: times(1) }, checking: null, drops: 20, restores: 0, sentBack: 0, models: models(10, 10) });
+    expect(s.writing?.score).toBe(RULES.maxModelBonus);
   });
 
-  it("earns nothing in a sprint the models haven't answered", () => {
+  it("earns nothing in a sprint the models haven't answered, or with only descriptions", () => {
     const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0 });
     expect(s.writing?.modelBonus).toBe(0);
     expect(s.writing?.models.questions).toBe(0);
     expect(s.score).toBe(100);
+    const descriptionsOnly = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: models(0, 0) });
+    expect(descriptionsOnly.writing?.modelBonus).toBe(0);
   });
 
   it("is weighed with the rest of writing", () => {
-    const s = scoreSprint({ writing, checking: { target: 4, doneAt: times(4), deadline, end: at(0) }, drops: 0, restores: 0, sentBack: 0, models: { questions: 10, answered: 100, wrong: 100, fooledShare: 10 } });
-    expect(s.score).toBe(Math.round((120 * RULES.writingWeight + 100 * RULES.checkingWeight) * 10) / 10);
+    const s = scoreSprint({ writing, checking: { target: 4, doneAt: times(4), deadline, end: at(0) }, drops: 0, restores: 0, sentBack: 0, models: models(10, 10) });
+    expect(s.score).toBe(Math.round(((100 + RULES.maxModelBonus) * RULES.writingWeight + 100 * RULES.checkingWeight) * 10) / 10);
   });
 });
 
