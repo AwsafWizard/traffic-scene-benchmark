@@ -101,6 +101,11 @@ function SprintDetail({ e, showNote }: { e: SprintEntry; showNote: boolean }) {
                 <Line label={`Rejected × ${w.rejected}`} hint={w.corrected.rejected ? "set by admin" : undefined} value={w.rejectedPenalty ? `−${fmt(w.rejectedPenalty)}` : "0"} bad={w.rejectedPenalty > 0} />
                 <Line label={`Sent back × ${w.sentBack}`} value={w.sentBackPenalty ? `−${fmt(w.sentBackPenalty)}` : "0"} bad={w.sentBackPenalty > 0} />
                 <Line label={`Fixed by admin × ${w.fixed}`} value={w.fixedPenalty ? `−${fmt(w.fixedPenalty)}` : "0"} bad={w.fixedPenalty > 0} />
+                <Line
+                  label="Fooled models"
+                  hint={w.models.questions ? `${w.models.wrong} of ${w.models.answered} model answers wrong, on ${w.models.questions} accepted question${w.models.questions === 1 ? "" : "s"}` : "no model results for this sprint yet"}
+                  value={w.modelBonus ? <span className="text-emerald-700 dark:text-emerald-400">+{fmt(w.modelBonus)}</span> : "0"}
+                />
                 <Line label="Writing score" value={<b className={tone(w.score)}>{fmt(w.score)}</b>} />
               </dl>
             </>
@@ -188,6 +193,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
                 <th className={th}>Rejected</th>
                 <th className={th}>Sent back</th>
                 <th className={th}>Fixed by admin</th>
+                <th className={th}>Fooled models</th>
                 <th className={`${th} text-right`}>Score</th>
               </tr>
             </thead>
@@ -205,6 +211,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
                     <td className={`${td} tabular-nums`}>{w?.rejected ? `${w.rejected} (−${fmt(w.rejectedPenalty)})` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.sentBack ? `${w.sentBack} (−${fmt(w.sentBackPenalty)})` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.fixed ? `${w.fixed} (−${fmt(w.fixedPenalty)})` : "—"}</td>
+                    <td className={`${td} tabular-nums`}>{w?.models.answered ? `${w.models.wrong}/${w.models.answered} (+${fmt(w.modelBonus)})` : "—"}</td>
                     <td className={`${td} text-right font-semibold tabular-nums ${tone(e.result.score)}`}>{fmt(e.result.score)}</td>
                   </tr>
                 );
@@ -225,6 +232,10 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
           <Line label="Rejected by the admin" value={sum((e) => e.result.writing?.rejected ?? 0)} />
           <Line label="Sent back by the admin" value={sum((e) => e.result.writing?.sentBack ?? 0)} />
           <Line label="Fixed by the admin" value={sum((e) => e.result.writing?.fixed ?? 0)} />
+          <Line
+            label="Model answers that were wrong"
+            value={pct(sum((e) => e.result.writing?.models.wrong ?? 0), sum((e) => e.result.writing?.models.answered ?? 0))}
+          />
           <Line label="Agreed with the setter" value={pct(sum((e) => e.quality.matches), sum((e) => e.quality.blind))} />
           <Line label="Time late, in total" value={span(sum((e) => (e.result.writing?.lateMinutes ?? 0) + (e.result.checking?.lateMinutes ?? 0)))} />
         </dl>

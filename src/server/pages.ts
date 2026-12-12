@@ -328,6 +328,12 @@ export interface StandingsFacts {
     blind: number; matches: number; avg_seconds: number | null;
   }[];
   admin: { sprint_id: number; user_id: string; drops: number; restores: number; sent_back: number; fixed: number }[];
+  /**
+   * How their accepted questions did against the models: questions with at least one
+   * model answer, model answers in all and wrong ones, and the sum over those questions
+   * of the share of models that got each one wrong.
+   */
+  models: { sprint_id: number; user_id: string; questions: number; answered: number; wrong: number; fooled_share: number }[];
   /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
   corrections: {
     sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
@@ -394,6 +400,21 @@ export function standingsParts() {
       where l.action in ('question.drop', 'question.restore', 'question.send_back', 'question.fix', 'question.review_fix')
         and q.sprint_id in ${SCORED}
       group by 1, 2`,
+    // Each model's latest usable answer (no error, a letter picked) to each accepted
+    // question that isn't a description, against the setter's answer.
+    st_models: sql`
+      select sprint_id, author_id as user_id, count(*)::int as questions, sum(answered)::int as answered,
+        sum(wrong)::int as wrong, sum(wrong::float / answered)::float as fooled_share
+      from (
+        select q.id, q.sprint_id, q.author_id, count(*) as answered,
+          count(*) filter (where a.chosen_option <> q.correct_option) as wrong
+        from questions q
+        join (select distinct on (question_id, model_id) question_id, chosen_option from model_answers
+              where error is null and chosen_option is not null
+              order by question_id, model_id, created_at desc) a on a.question_id = q.id
+        where q.sprint_id in ${SCORED} and q.status = 'accepted' and q.question_type <> 'description'
+        group by q.id) per_question
+      group by 1, 2`,
     st_corrections: sql`
       select sprint_id, user_id, target, written_on_time, late_minutes, rejected,
         checked_on_time, checking_late_minutes, note
@@ -410,6 +431,7 @@ export function standingsFrom(r: Record<keyof ReturnType<typeof standingsParts>,
     written: r.st_written,
     checks: r.st_checks,
     admin: r.st_admin,
+    models: r.st_models,
     corrections: r.st_corrections,
   } as StandingsFacts;
 }

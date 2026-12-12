@@ -13,6 +13,10 @@
  *    it doesn't keep the late clock running.
  *  - Checking: the share of their checks finished by the checking deadline, with the
  *    same late rule until they're all done (or the sprint closes).
+ *  - Failing the models: each accepted question earns bonus points on top of the
+ *    writing score, scaled by the share of models that got it wrong (fooling every
+ *    model earns twice what a rejection costs). Sprints the models haven't been run
+ *    on yet earn none.
  *
  * A sprint's score weighs the two parts they had; the overall score is the average
  * of their sprint scores, so it doesn't matter how many sprints someone took part in.
@@ -28,6 +32,8 @@ export const RULES = {
   sentBack: 0.5,
   /** Points off for each question the admin had to fix themselves instead of sending it back. */
   fixedByAdmin: 0.5,
+  /** Points for an accepted question every model got wrong; fewer in proportion when only some did. */
+  modelsFooled: 2,
   /** Points off for each full `lateBlockMinutes` past a deadline while still short. */
   latePerBlock: 1,
   lateBlockMinutes: 10,
@@ -120,13 +126,28 @@ export interface SprintInput {
   sentBack: number;
   /** Their questions the admin fixed in place. */
   fixed?: number;
+  /** How their accepted questions did against the models (see ModelResults). */
+  models?: ModelResults | null;
   correction?: Correction | null;
+}
+
+export interface ModelResults {
+  /** Accepted questions the models answered. */
+  questions: number;
+  /** Model answers to those, and how many of them were wrong. */
+  answered: number;
+  wrong: number;
+  /** Over those questions, the sum of the share of models that got each one wrong. */
+  fooledShare: number;
 }
 
 export interface SprintScore {
   writing: (PartScore & {
     rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number;
-    fixed: number; fixedPenalty: number; score: number;
+    fixed: number; fixedPenalty: number;
+    /** How their questions did against the models, and the bonus that earned. */
+    models: ModelResults; modelBonus: number;
+    score: number;
     /** Which of the numbers came from the admin's correction rather than the record. */
     corrected: { target: boolean; onTime: boolean; lateMinutes: boolean; rejected: boolean };
     note: string | null;
@@ -137,7 +158,7 @@ export interface SprintScore {
     corrected: { onTime: boolean; lateMinutes: boolean };
     note: string | null;
   }) | null;
-  /** 0–100, one decimal. */
+  /** One decimal: 0–100 before the models bonus, which can take it past 100. */
   score: number;
 }
 
@@ -167,11 +188,16 @@ export function scoreSprint(input: SprintInput): SprintScore {
     sentBackPenalty: input.sentBack * RULES.sentBack,
     fixed: input.fixed ?? 0,
     fixedPenalty: (input.fixed ?? 0) * RULES.fixedByAdmin,
+    models: input.models ?? { questions: 0, answered: 0, wrong: 0, fooledShare: 0 },
+    modelBonus: round1((input.models?.fooledShare ?? 0) * RULES.modelsFooled),
     score: 0,
     corrected: { target: fix?.target != null, onTime: fix?.writtenOnTime != null, lateMinutes: fix?.lateMinutes != null, rejected: fix?.rejected != null },
     note: fix?.note ?? null,
   };
-  if (writing) writing.score = round1(Math.max(0, writing.percent - writing.latePenalty - writing.rejectedPenalty - writing.sentBackPenalty - writing.fixedPenalty));
+  if (writing) {
+    const penalties = writing.latePenalty + writing.rejectedPenalty + writing.sentBackPenalty + writing.fixedPenalty;
+    writing.score = round1(Math.max(0, writing.percent - penalties) + writing.modelBonus);
+  }
   const checking = c && {
     ...c,
     score: round1(Math.max(0, c.percent - c.latePenalty)),

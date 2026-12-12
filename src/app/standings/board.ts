@@ -51,6 +51,7 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
   const checks = mine(facts.checks);
   const admin = mine(facts.admin);
   const corrections = mine(facts.corrections);
+  const models = mine(facts.models);
   const entries = new Map<string, SprintEntry>();
   for (const user of facts.users) {
     const fix = corrections.get(user.id);
@@ -59,6 +60,7 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
     const c = checks.get(user.id);
     if (!user.active || (target === 0 && !c?.assigned)) continue;
     const a = admin.get(user.id);
+    const m = models.get(user.id);
     const result = scoreSprint({
       writing: target > 0 ? { target, doneAt: w?.written_at ?? [], handedInAt: w?.handed_in_at ?? [], deadline: sprint.writing_deadline, end: sprint.writing_end } : null,
       checking: c?.assigned ? { target: c.assigned, doneAt: c.done_at, deadline: sprint.checking_deadline, end: sprint.checking_end } : null,
@@ -66,6 +68,7 @@ function sprintEntries(facts: StandingsFacts, sprint: StandingsSprint): Map<stri
       restores: a?.restores ?? 0,
       sentBack: a?.sent_back ?? 0,
       fixed: a?.fixed ?? 0,
+      models: m && { questions: m.questions, answered: m.answered, wrong: m.wrong, fooledShare: m.fooled_share },
       correction: fix && {
         target: fix.target, writtenOnTime: fix.written_on_time, lateMinutes: fix.late_minutes, rejected: fix.rejected,
         checkedOnTime: fix.checked_on_time, checkingLateMinutes: fix.checking_late_minutes, note: fix.note,
@@ -174,5 +177,6 @@ export function playerSummary(p: Player, overall: boolean) {
     rejected: sum(w.map((x) => x.rejectedPenalty)),
     sentBack: sum(w.map((x) => x.sentBackPenalty)),
     fixed: sum(w.map((x) => x.fixedPenalty)),
+    modelBonus: sum(w.map((x) => x.modelBonus)),
   };
 }
