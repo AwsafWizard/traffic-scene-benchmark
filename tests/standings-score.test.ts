@@ -132,6 +132,32 @@ describe("corrections", () => {
     });
     expect(s.writing?.percent).toBe(100);
   });
+
+  it("count every check as done in time when the admin says so", () => {
+    // 20 checks, only 12 finished by the deadline and the rest an hour late.
+    const s = scoreSprint({
+      writing: null,
+      checking: { target: 20, doneAt: [...times(12), ...Array.from({ length: 8 }, () => new Date(deadline.getTime() + 3_600_000))], deadline, end: at(0) },
+      drops: 0, restores: 0, sentBack: 0,
+      correction: { ...fix({}), checkedOnTime: 20, checkingLateMinutes: 0 },
+    });
+    expect(s.checking?.onTime).toBe(20);
+    expect(s.checking?.late).toBe(0);
+    expect(s.checking?.latePenalty).toBe(0);
+    expect(s.checking?.score).toBe(100);
+    expect(s.checking?.corrected).toEqual({ onTime: true, lateMinutes: true });
+  });
+
+  it("leave checking alone when only writing is corrected", () => {
+    const s = scoreSprint({
+      writing: { target: 10, doneAt: times(10), deadline, end: at(0) },
+      checking: { target: 10, doneAt: times(5), deadline, end: at(0) },
+      drops: 0, restores: 0, sentBack: 0,
+      correction: fix({ writtenOnTime: 10 }),
+    });
+    expect(s.checking?.onTime).toBe(5);
+    expect(s.checking?.corrected).toEqual({ onTime: false, lateMinutes: false });
+  });
 });
 
 describe("overallScore", () => {
