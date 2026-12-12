@@ -80,7 +80,7 @@ export default async function AdminQuestionPage({ params }: PageProps<"/admin/qu
   const copyText = questionText(q.question_type, q.prompt, q.options.map((o) => o.text));
 
   const manualOrder = newOrder(q.options);
-  const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder);
+  const manualPrompt = buildPrompt(q.prompt, q.options, manualOrder, q.marks.length > 0);
   const latest = new Map<string, (typeof q.modelAnswers)[number]>();
   for (const a of q.modelAnswers) if (!latest.has(a.model)) latest.set(a.model, a);
 

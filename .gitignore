@@ -43,7 +43,8 @@ next-env.d.ts
 # local development database and image storage
 /.pgdata
 /.uploads
-# data from the old single-machine version of the app
+# data from the old single-machine version of the app, and data/benchmark-results.json
+# (the benchmark's answer key: never committed, the repo is public; see scripts/bench/site-data.py)
 /data
 /data-partner
 .env

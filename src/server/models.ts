@@ -148,11 +148,20 @@ export async function saveModel(
 
 const NOT_FOR_DESCRIPTION = "Description questions aren't part of the model check.";
 
-/** The question as a model sees it: options lettered in a fresh random order. */
-export function buildPrompt(prompt: string, options: Option[], order: string[]): string {
+/**
+ * The question as a model sees it: options lettered in a fresh random order. Every
+ * model gets this same text, with no system prompt. The scene's location is left
+ * out on purpose; the marks sentence is added only when the setter drew marks.
+ */
+export function buildPrompt(prompt: string, options: Option[], order: string[], marked: boolean): string {
   const byId = new Map(options.map((o) => [o.id, o.text]));
   const lines = order.map((id, i) => `${LETTERS[i]}. ${byId.get(id)}`);
-  return `${prompt}\n\n${lines.join("\n")}\n\nAnswer with the letter of the correct option only.`;
+  const letters = LETTERS.slice(0, order.length);
+  const choices = `${letters.slice(0, -1).join(", ")} or ${letters.at(-1)}`;
+  const intro = marked
+    ? "The image shows a road traffic scene. Coloured boxes or lines were added to the image by the annotators to mark the objects or areas the question refers to; they are not part of the scene."
+    : "The image shows a road traffic scene.";
+  return `${intro}\n\nQuestion: ${prompt}\n\nOptions:\n${lines.join("\n")}\n\nAnswer with the letter of the correct option (${choices}) only.`;
 }
 
 export function newOrder(options: Option[]): string[] {
@@ -314,7 +323,7 @@ export async function runModelApi(adminId: string, questionId: string, modelDbId
   if (q.question_type === "description") return fail(NOT_FOR_DESCRIPTION);
 
   const order = newOrder(q.options);
-  const prompt = buildPrompt(q.prompt, q.options, order);
+  const prompt = buildPrompt(q.prompt, q.options, order, q.marks.length > 0);
   let reply: Reply | null = null;
   let error: string | null = null;
   const started = Date.now();

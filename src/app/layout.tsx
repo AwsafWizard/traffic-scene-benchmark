@@ -29,6 +29,7 @@ const ADMIN_NAV = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/sprints", label: "Sprints" },
   { href: "/admin/questions", label: "Questions" },
+  { href: "/admin/benchmark", label: "Benchmark" },
   { href: "/admin/export", label: "Export" },
   // Open to everyone; only the admin can switch on real names there.
   { href: "/standings", label: "Standings" },

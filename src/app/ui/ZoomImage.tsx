@@ -60,7 +60,7 @@ export default function ZoomImage({
     <div className="space-y-1">
       <div className="relative overflow-hidden rounded-xl border border-line bg-surface">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img ref={img} src={src} alt={alt} onClick={() => setOpen(true)} className="block w-full cursor-zoom-in object-contain" />
+        <img ref={img} src={src} alt={alt} loading="lazy" decoding="async" onClick={() => setOpen(true)} className="block w-full cursor-zoom-in object-contain" />
         {layer}
       </div>
       <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
