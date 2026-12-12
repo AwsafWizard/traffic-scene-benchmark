@@ -13,10 +13,11 @@
  *    it doesn't keep the late clock running.
  *  - Checking: the share of their checks finished by the checking deadline, with the
  *    same late rule until they're all done (or the sprint closes).
- *  - Failing the models: each accepted question earns bonus points on top of the
- *    writing score, scaled by the share of models that got it wrong (fooling every
- *    model earns twice what a rejection costs). Sprints the models haven't been run
- *    on yet earn none.
+ *  - Failing the models: bonus points on top of the writing score from their fool
+ *    rate, the average share of models that got each of their accepted MCQs wrong.
+ *    It's a rate, not a total, so questions the models don't answer (descriptions)
+ *    neither help nor hurt. With only a few MCQs the bonus is scaled down. Sprints
+ *    the models haven't been run on yet earn none.
  *
  * A sprint's score weighs the two parts they had; the overall score is the average
  * of their sprint scores, so it doesn't matter how many sprints someone took part in.
@@ -32,8 +33,10 @@ export const RULES = {
   sentBack: 0.5,
   /** Points off for each question the admin had to fix themselves instead of sending it back. */
   fixedByAdmin: 0.5,
-  /** Points for an accepted question every model got wrong; fewer in proportion when only some did. */
-  modelsFooled: 2,
+  /** Bonus for fooling every model on every accepted MCQ; in proportion to the fool rate otherwise. */
+  maxModelBonus: 20,
+  /** MCQs the models answered needed for the full bonus; fewer scale it down in proportion. */
+  modelBonusFullAt: 10,
   /** Points off for each full `lateBlockMinutes` past a deadline while still short. */
   latePerBlock: 1,
   lateBlockMinutes: 10,
@@ -141,12 +144,26 @@ export interface ModelResults {
   fooledShare: number;
 }
 
+/** Average share of models that got each MCQ wrong, 0–1 (0 when none were answered). */
+export function foolRate(m: ModelResults | null | undefined): number {
+  return m?.questions ? m.fooledShare / m.questions : 0;
+}
+
+/** The fooled-models bonus: the fool rate times the maximum, scaled down below `modelBonusFullAt` MCQs. */
+export function modelBonus(m: ModelResults | null | undefined): number {
+  if (!m?.questions) return 0;
+  return round1(RULES.maxModelBonus * foolRate(m) * Math.min(1, m.questions / RULES.modelBonusFullAt));
+}
+
 export interface SprintScore {
   writing: (PartScore & {
     rejected: number; rejectedPenalty: number; sentBack: number; sentBackPenalty: number;
     fixed: number; fixedPenalty: number;
     /** How their questions did against the models, and the bonus that earned. */
-    models: ModelResults; modelBonus: number;
+    models: ModelResults;
+    /** Average share of models that got each of their MCQs wrong, 0–1. */
+    foolRate: number;
+    modelBonus: number;
     score: number;
     /** Which of the numbers came from the admin's correction rather than the record. */
     corrected: { target: boolean; onTime: boolean; lateMinutes: boolean; rejected: boolean };
@@ -189,7 +206,8 @@ export function scoreSprint(input: SprintInput): SprintScore {
     fixed: input.fixed ?? 0,
     fixedPenalty: (input.fixed ?? 0) * RULES.fixedByAdmin,
     models: input.models ?? { questions: 0, answered: 0, wrong: 0, fooledShare: 0 },
-    modelBonus: round1((input.models?.fooledShare ?? 0) * RULES.modelsFooled),
+    foolRate: foolRate(input.models),
+    modelBonus: modelBonus(input.models),
     score: 0,
     corrected: { target: fix?.target != null, onTime: fix?.writtenOnTime != null, lateMinutes: fix?.lateMinutes != null, rejected: fix?.rejected != null },
     note: fix?.note ?? null,

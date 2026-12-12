@@ -103,7 +103,7 @@ function SprintDetail({ e, showNote }: { e: SprintEntry; showNote: boolean }) {
                 <Line label={`Fixed by admin × ${w.fixed}`} value={w.fixedPenalty ? `−${fmt(w.fixedPenalty)}` : "0"} bad={w.fixedPenalty > 0} />
                 <Line
                   label="Fooled models"
-                  hint={w.models.questions ? `${w.models.wrong} of ${w.models.answered} model answers wrong, on ${w.models.questions} accepted question${w.models.questions === 1 ? "" : "s"}` : "no model results for this sprint yet"}
+                  hint={w.models.questions ? `fool rate ${Math.round(w.foolRate * 100)}% over ${w.models.questions} MCQ${w.models.questions === 1 ? "" : "s"}${w.models.questions < RULES.modelBonusFullAt ? `, scaled to ${w.models.questions}/${RULES.modelBonusFullAt}` : ""}` : "no model results for this sprint yet"}
                   value={w.modelBonus ? <span className="text-emerald-700 dark:text-emerald-400">+{fmt(w.modelBonus)}</span> : "0"}
                 />
                 <Line label="Writing score" value={<b className={tone(w.score)}>{fmt(w.score)}</b>} />
@@ -211,7 +211,7 @@ function Overall({ entries, score, openSprints }: { entries: SprintEntry[]; scor
                     <td className={`${td} tabular-nums`}>{w?.rejected ? `${w.rejected} (−${fmt(w.rejectedPenalty)})` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.sentBack ? `${w.sentBack} (−${fmt(w.sentBackPenalty)})` : "—"}</td>
                     <td className={`${td} tabular-nums`}>{w?.fixed ? `${w.fixed} (−${fmt(w.fixedPenalty)})` : "—"}</td>
-                    <td className={`${td} tabular-nums`}>{w?.models.answered ? `${w.models.wrong}/${w.models.answered} (+${fmt(w.modelBonus)})` : "—"}</td>
+                    <td className={`${td} tabular-nums`}>{w?.models.questions ? `${Math.round(w.foolRate * 100)}% (+${fmt(w.modelBonus)})` : "—"}</td>
                     <td className={`${td} text-right font-semibold tabular-nums ${tone(e.result.score)}`}>{fmt(e.result.score)}</td>
                   </tr>
                 );
