@@ -4,6 +4,7 @@ import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
 import type { Mark } from "@/server/marks";
 import { searchMatch, type Option } from "@/server/questions";
+import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { imageSrc, type StoredImage } from "@/server/storage";
 import { PageHeader, VBadge } from "../../../ui/components";
@@ -56,15 +57,33 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   const showKey = (one(params.show) in SHOW ? one(params.show) : "") as keyof typeof SHOW;
   const sprint = Number(one(params.sprint)) || 0;
   const search = one(params.q).trim();
+  // A whole category ("c12") or one subtype ("s34").
+  const type = /^[cs]\d+$/.test(one(params.type)) ? one(params.type) : "";
+  const v = ["V", "C", "I"].includes(one(params.v)) ? one(params.v) : "";
+  const author = /^[0-9a-f-]{36}$/.test(one(params.author)) ? one(params.author) : "";
   const page = Math.max(1, Number(one(params.page)) || 1);
+  // Everything but `show` narrows the questions and the models' scores alike; `show`
+  // picks questions by those scores, so it applies to the list only.
+  const typeId = Number(type.slice(1));
+  const filters = sql`
+    ${sprint ? sql`q.sprint_id = ${sprint}` : sql`true`}
+    and ${type.startsWith("c") ? sql`q.subtype_id in (select id from subtypes where category_id = ${typeId})` : type ? sql`q.subtype_id = ${typeId}` : sql`true`}
+    and ${v ? sql`q.verifiability = ${v}` : sql`true`}
+    and ${author ? sql`q.author_id = ${author}::uuid` : sql`true`}
+    and ${search ? searchMatch(search) : sql`true`}`;
 
   const { rows } = await adminStatement({
     sprints: listSprintsSql(),
     run: sql`select ${run} as name`,
+    taxonomy: taxonomySql(),
+    // The setters with questions in this run.
+    setters: sql`
+      select distinct u.id, u.display_name from model_answers a join questions q on q.id = a.question_id
+      join users u on u.id = q.author_id where a.run = ${run} order by u.display_name`,
     models: sql`
       select m.id, m.name, count(*)::int as n, count(*) filter (where a.chosen_option = q.correct_option)::int as n_right
       from model_answers a join models m on m.id = a.model_id join questions q on q.id = a.question_id
-      where a.run = ${run} group by m.id, m.name order by n_right desc, m.name`,
+      where a.run = ${run} and ${filters} group by m.id, m.name order by n_right desc, m.name`,
     questions: sql`
       with p as (
         select a.question_id as id, count(*)::int as n_models,
@@ -79,19 +98,19 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         p.n_right, p.n_models, p.answers, count(*) over ()::int as total
       from p join questions q on q.id = p.id join subtypes st on st.id = q.subtype_id
       join users u on u.id = q.author_id join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
-      where ${SHOW[showKey].where}
-        and ${sprint ? sql`q.sprint_id = ${sprint}` : sql`true`}
-        and ${search ? searchMatch(search) : sql`true`}
+      where ${SHOW[showKey].where} and ${filters}
       order by q.code limit ${PAGE} offset ${(page - 1) * PAGE}`,
   });
   const sprints = rows.sprints as SprintListRow[];
   const runName = (rows.run[0]?.name as string | null) ?? "";
+  const taxonomy = rows.taxonomy as Category[];
+  const setters = rows.setters as { id: string; display_name: string }[];
   const models = rows.models as { id: number; name: string; n: number; n_right: number }[];
   const questions = rows.questions as unknown as Row[];
   const total = questions[0]?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const href = (p: number) =>
-    `/admin/benchmark/answers?${new URLSearchParams({ show: showKey, sprint: sprint ? String(sprint) : "", q: search, page: String(p) })}`;
+    `/admin/benchmark/answers?${new URLSearchParams({ show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
   const pager = pages > 1 && (
     <div className="flex items-center justify-center gap-3 text-sm">
       {page > 1 && <Link href={href(page - 1)} className={buttonSecondary}>Previous</Link>}
@@ -121,6 +140,25 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
           <option value="">All sprints</option>
           {sprints.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
+        <select name="type" defaultValue={type} className={select} aria-label="Question type">
+          <option value="">Any question type</option>
+          {taxonomy.map((c) => (
+            <optgroup key={c.id} label={`${c.code}. ${c.name}`}>
+              <option value={`c${c.id}`}>All of {c.code}. {c.name}</option>
+              {c.subtypes.map((st) => <option key={st.id} value={`s${st.id}`}>{st.code} {st.name}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        <select name="v" defaultValue={v} className={select} aria-label="Verifiability">
+          <option value="">V, C and I</option>
+          <option value="V">V only</option>
+          <option value="C">C only</option>
+          <option value="I">I only</option>
+        </select>
+        <select name="author" defaultValue={author} className={select} aria-label="Setter">
+          <option value="">Any setter</option>
+          {setters.map((u) => <option key={u.id} value={u.id}>{u.display_name}</option>)}
+        </select>
         <input name="q" defaultValue={search} placeholder="Code or text" className={input} aria-label="Search" />
         <button type="submit" className={buttonSecondary}>Filter</button>
       </form>
@@ -137,7 +175,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
 
       {questions.length === 0 && (
         <p className={`${card} p-6 text-center text-sm text-muted`}>
-          {models.length === 0 ? "No answers from this run are in the database yet." : "No questions match."}
+          {!runName ? "No answers from a benchmark run are in the database yet." : "No questions match."}
         </p>
       )}
 
