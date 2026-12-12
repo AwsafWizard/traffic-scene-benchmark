@@ -2,7 +2,7 @@ import { CircleCheckBig, PenLine, Trophy } from "lucide-react";
 import Link from "next/link";
 import { card, link } from "../ui/styles";
 import { playerSummary, type Board } from "./board";
-import { boardQuery, fmt, Penalty, PercentBar, tone } from "./parts";
+import { boardQuery, Bonus, fmt, Penalty, PercentBar, tone } from "./parts";
 import RealNamesToggle from "./RealNamesToggle";
 
 /**
@@ -49,6 +49,7 @@ export default function Leaderboard({ board, showNames, toggle, limit }: { board
                   <Penalty points={s.rejected}>rejected</Penalty>
                   <Penalty points={s.sentBack}>sent back</Penalty>
                   <Penalty points={s.fixed}>fixed by admin</Penalty>
+                  <Bonus points={s.modelBonus}>fooled models</Bonus>
                 </span>
                 <span className={`ml-auto w-12 text-right font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</span>
               </li>

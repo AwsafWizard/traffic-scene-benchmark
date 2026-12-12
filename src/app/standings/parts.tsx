@@ -56,6 +56,16 @@ export function Penalty({ points, children }: { points: number; children: ReactN
   );
 }
 
+/** A small green chip for bonus points, e.g. "+12 fooled models". */
+export function Bonus({ points, children }: { points: number; children: ReactNode }) {
+  if (points <= 0) return null;
+  return (
+    <span className="whitespace-nowrap rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium tabular-nums text-emerald-700 dark:text-emerald-300">
+      +{fmt(points)} {children}
+    </span>
+  );
+}
+
 export function YouBadge() {
   return <span className="ml-2 rounded-full bg-accent px-2 py-0.5 align-middle text-xs font-semibold text-white">You</span>;
 }
@@ -81,6 +91,11 @@ export function Rules() {
           <b className="text-foreground">Rejected</b>: {RULES.rejected} point for each question the admin rejects; <b className="text-foreground">sent back</b>:{" "}
           {RULES.sentBack} each time; <b className="text-foreground">fixed by admin</b>: {RULES.fixedByAdmin} for each question the admin had to
           correct themselves instead of sending it back.
+        </li>
+        <li>
+          <b className="text-foreground">Fooled models</b>: each of your accepted questions earns up to {RULES.modelsFooled} points on top of your
+          writing score, in proportion to the AI models that got it wrong ({RULES.modelsFooled} if every model did, {RULES.modelsFooled / 2} if half
+          did). Sprints the models haven&apos;t answered yet earn none.
         </li>
         <li>
           A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking. You&apos;re ranked in a sprint only if

@@ -9,7 +9,7 @@ import { LiveRefresh, RankList } from "./Live";
 import RankedPicker from "./RankedPicker";
 import RealNamesToggle from "./RealNamesToggle";
 import { showRealNames } from "./realNames";
-import { boardQuery, fmt, Penalty, PercentBar, Rules, tone, YouBadge } from "./parts";
+import { boardQuery, Bonus, fmt, Penalty, PercentBar, Rules, tone, YouBadge } from "./parts";
 
 /** Gold, silver and bronze for the podium. */
 const PLACES = [
@@ -19,7 +19,7 @@ const PLACES = [
 ];
 
 export default async function Standings({ searchParams }: PageProps<"/standings">) {
-  const [{ me, facts }, params] = await Promise.all([standingsData(), searchParams]);
+  const [{ me, facts, version }, params] = await Promise.all([standingsData(), searchParams]);
   if (!me) redirect("/login");
   // Real names leave the server only for an admin who asks for them.
   const isAdmin = me.role === "admin";
@@ -61,7 +61,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
           </Link>
         ))}
         <span className="ml-auto self-center">
-          <LiveRefresh />
+          <LiveRefresh version={version} />
         </span>
       </nav>
 
@@ -127,6 +127,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
                     <Penalty points={p.rejected}>rejected</Penalty>
                     <Penalty points={p.sentBack}>sent back</Penalty>
                     <Penalty points={p.fixed}>fixed by admin</Penalty>
+                    <Bonus points={p.modelBonus}>fooled models</Bonus>
                   </span>
                   <span className={`ml-auto w-14 text-right text-lg font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</span>
                 </div>
@@ -134,7 +135,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
             ))}
           </RankList>
           <p className="text-xs text-muted">
-            {overall ? "Overall penalties are the totals across sprints. " : ""}Click a name for the full breakdown.
+            {overall ? "Overall penalties and bonuses are the totals across sprints. " : ""}Click a name for the full breakdown.
           </p>
         </>
       )}

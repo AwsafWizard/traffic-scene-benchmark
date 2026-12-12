@@ -20,7 +20,7 @@ function facts(): StandingsFacts {
       { sprint_id: 1, user_id: "c", written_at: times(5), handed_in_at: times(5), accepted: 0, flagged: 0 },
     ],
     checks: users.map((u) => ({ sprint_id: 1, user_id: u.id, assigned: 2, done_at: times(2), blind: 2, matches: 2, avg_seconds: 30 })),
-    admin: [], corrections: [],
+    admin: [], models: [], corrections: [],
   } as StandingsFacts;
 }
 

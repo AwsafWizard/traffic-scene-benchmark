@@ -1,3 +1,4 @@
+import { Pencil } from "lucide-react";
 import Link from "next/link";
 import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
@@ -12,6 +13,8 @@ import { buttonSecondary, card, input, link, select } from "../../../ui/styles";
 const PAGE = 25;
 const LETTERS = "ABCDE";
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+/** The question's admin page with the fix form open. */
+const edit = (id: string) => `/admin/questions/${id}?fix=1`;
 
 /** Which questions to show, by how many models got them right. */
 const SHOW = {
@@ -104,7 +107,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         sub={
           <>
             {total.toLocaleString()} matching question{total === 1 ? "" : "s"} from the {runName} run, with the option each of the {models.length}{" "}
-            models chose. Each model saw the options shuffled; here they&apos;re in the question&apos;s own order.{" "}
+            models chose. Each model saw the options shuffled; here they&apos;re in the question&apos;s own order. Click a question to edit it.{" "}
             <Link href="/admin/benchmark" className={link}>Back to the results</Link>
           </>
         }
@@ -154,7 +157,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
 
             <div className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                <Link href={`/admin/questions/${q.id}`} className={`${link} font-mono`}>{q.code}</Link>
+                <Link href={edit(q.id)} className={`${link} font-mono`} title="Open to edit">{q.code}</Link>
                 <VBadge v={q.verifiability} />
                 <span>{q.author_name} · {q.sprint_name}</span>
                 <span
@@ -169,7 +172,14 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
               </div>
               <p className="-mt-2 text-xs text-muted">{q.subtype} {q.subtype_name}</p>
 
-              <p className="text-base">{q.prompt}</p>
+              <div className="flex items-start gap-3">
+                <Link href={edit(q.id)} className="flex-1 text-base hover:text-accent hover:underline" title="Open to edit">
+                  {q.prompt}
+                </Link>
+                <Link href={edit(q.id)} className={`${buttonSecondary} shrink-0`}>
+                  <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
+                </Link>
+              </div>
 
               <ol className="space-y-1.5">
                 {q.options.map((o, i) => {

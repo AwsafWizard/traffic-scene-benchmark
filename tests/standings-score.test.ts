@@ -89,6 +89,34 @@ describe("admin fixes", () => {
   });
 });
 
+describe("failing the models", () => {
+  const writing = { target: 10, doneAt: times(10), deadline, end: at(0) };
+  it("earns points for each accepted question in proportion to the models that got it wrong", () => {
+    // Three questions: all 10 models wrong, 5 of 10 wrong, none wrong.
+    const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0, models: { questions: 3, answered: 30, wrong: 15, fooledShare: 1.5 } });
+    expect(RULES.modelsFooled).toBe(2 * RULES.rejected);
+    expect(s.writing?.modelBonus).toBe(3);
+    expect(s.writing?.score).toBe(103);
+  });
+
+  it("is added after the penalties, so it still counts when they take writing to zero", () => {
+    const s = scoreSprint({ writing: { ...writing, doneAt: times(1) }, checking: null, drops: 20, restores: 0, sentBack: 0, models: { questions: 1, answered: 10, wrong: 10, fooledShare: 1 } });
+    expect(s.writing?.score).toBe(2);
+  });
+
+  it("earns nothing in a sprint the models haven't answered", () => {
+    const s = scoreSprint({ writing, checking: null, drops: 0, restores: 0, sentBack: 0 });
+    expect(s.writing?.modelBonus).toBe(0);
+    expect(s.writing?.models.questions).toBe(0);
+    expect(s.score).toBe(100);
+  });
+
+  it("is weighed with the rest of writing", () => {
+    const s = scoreSprint({ writing, checking: { target: 4, doneAt: times(4), deadline, end: at(0) }, drops: 0, restores: 0, sentBack: 0, models: { questions: 10, answered: 100, wrong: 100, fooledShare: 10 } });
+    expect(s.score).toBe(Math.round((120 * RULES.writingWeight + 100 * RULES.checkingWeight) * 10) / 10);
+  });
+});
+
 describe("corrections", () => {
   const fix = (c: Partial<{ target: number; writtenOnTime: number; lateMinutes: number; rejected: number }>) => ({
     target: null, writtenOnTime: null, lateMinutes: null, rejected: null, note: null, ...c,
