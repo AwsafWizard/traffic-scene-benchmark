@@ -4,7 +4,8 @@ import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
 import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
 import { setterStageSql } from "./sprints";
-import { jsonColumns, oneStatement } from "./one";
+import { RULES } from "@/app/standings/score";
+import { jsonColumns } from "./one";
 import { revive } from "./revive";
 import { COMPLETE, MATCHED } from "./stats";
 import type { QuestionType, Verifiability } from "./engine";
@@ -371,7 +372,7 @@ export function standingsParts() {
       from questions q where q.sprint_id in ${SCORED} group by 1, 2`,
     st_checks: sql`
       select q.sprint_id, c.checker_id as user_id, count(*)::int as assigned,
-        json_agg(case when ${COMPLETE} then coalesce(c.judged_at, c.blind_at) end) as done_at,
+        json_agg(case when ${COMPLETE} then coalesce(c.judged_at, c.blind_at) end order by coalesce(c.judged_at, c.blind_at)) as done_at,
         count(*) filter (where c.blind_choice is not null)::int as blind,
         count(*) filter (where ${MATCHED})::int as matches,
         round(avg(extract(epoch from (c.blind_at - c.opened_at))) filter (where c.blind_at is not null)::numeric, 1)::float as avg_seconds
@@ -413,8 +414,96 @@ export function standingsFrom(r: Record<keyof ReturnType<typeof standingsParts>,
   } as StandingsFacts;
 }
 
-/** The standings page: who's signed in, and the standings' facts, in one statement. Names are the caller's to hide. */
+/*
+ * Live standings without the egress.
+ *
+ * The standings pages poll a version (standingsVersion, a 32-character hash Postgres
+ * works out from every fact the standings show) and only refresh when it changes.
+ * The facts themselves are big (a timestamp per question and per check), so this
+ * server also keeps the last ones it read with their version: a refresh, or anyone
+ * else opening the page, asks Postgres for them again only if the version moved.
+ * Everything but the sprints is cached that way; the sprints are a few rows and
+ * carry now() (the late clock), so they're always read fresh.
+ */
+
+/** The standings' parts that are cached by version: all but the sprints. */
+function cachedParts() {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- left out on purpose
+  const { st_sprints: _, ...rest } = standingsParts();
+  return rest;
+}
+
+/**
+ * SQL for the standings' version: a hash of every cached part and of the sprints,
+ * with each sprint's late clock counted in whole late blocks (capped where the
+ * penalty stops growing) in place of now(), so the version moves every
+ * lateBlockMinutes while someone could be losing points, and otherwise only when
+ * the data does. Rows are hashed in a fixed order, so the same facts always hash
+ * the same.
+ */
+function versionSql(): Fragment {
+  const block = RULES.lateBlockMinutes * 60;
+  const maxBlocks = Math.ceil(RULES.lateCap / RULES.latePerBlock);
+  const blocks = (deadline: Fragment) =>
+    sql`case when now() > ${deadline} then least(floor(extract(epoch from now() - ${deadline}) / ${block}::int), ${maxBlocks}::int) end`;
+  const parts = {
+    ...cachedParts(),
+    sprints: sql`
+      select id, name, status, writing_started_at, writing_deadline, checking_deadline, verification_started_at,
+        writing_ended_at, paused_from, paused_at, closed_at,
+        case when writing_ended_at is null and (status = 'writing' or (status = 'paused' and paused_from = 'writing'))
+             then ${blocks(sql`writing_deadline`)} end as writing_blocks,
+        case when status <> 'closed' and not (status = 'paused' and paused_from = 'verifying')
+             then ${blocks(sql`checking_deadline`)} end as checking_blocks
+      from sprints where id in ${SCORED}`,
+  };
+  const hashes = Object.values(parts).map((part) => sql`coalesce((select string_agg(x::text, ',' order by x::text) from (${part}) x), '')`);
+  return sql`md5(concat_ws('|', ${hashes.reduce((all, h) => sql`${all}, ${h}`)}))`;
+}
+
+/** The last cached parts this server read, with their version. */
+let factsCache: { version: string; parts: Record<string, unknown> } | null = null;
+/** The last version this server worked out, so pollers share one query every few seconds. */
+let versionMemo: { version: Promise<string>; at: number } | null = null;
+const VERSION_TTL_MS = 5_000;
+
+/** The standings' version (see versionSql), shared across callers for a few seconds. */
+export function standingsVersion(): Promise<string> {
+  if (versionMemo && Date.now() - versionMemo.at < VERSION_TTL_MS) return versionMemo.version;
+  const version = sql<{ v: string }[]>`select ${versionSql()} as v`.then(([row]) => row.v);
+  versionMemo = { version, at: Date.now() };
+  version.catch(() => (versionMemo = null));
+  return version;
+}
+
+/**
+ * The standings pages: who's signed in, the standings' facts and their version, in
+ * one statement. The cached parts come back only if the version moved since this
+ * server last read them. Names are the caller's to hide.
+ */
 export async function standingsData() {
-  const r = await oneStatement({ me: sql`select * from me`, ...standingsParts() }, sql`with me as (${meSql(await meQuery())})`);
-  return { me: (r.me[0] as SessionUser | undefined) ?? null, facts: standingsFrom(r) };
+  const cache = factsCache;
+  const known = cache?.version ?? "";
+  const cached = Object.entries(cachedParts()).map(
+    ([key, part]) =>
+      sql`case when (select v from ver) = ${known} then null
+               else (select coalesce(json_agg(x), '[]'::json) from (${part}) x) end as ${sql(key)}`,
+  );
+  const [row] = await sql<Record<string, unknown>[]>`
+    with me as (${meSql(await meQuery())}), ver as (select ${versionSql()} as v)
+    select (select row_to_json(me) from me) as me, (select v from ver) as version,
+      ${jsonColumns({ st_sprints: standingsParts().st_sprints })},
+      ${cached.reduce((all, c) => sql`${all}, ${c}`)}`;
+  const r = revive(row) as Record<string, unknown>;
+  const version = r.version as string;
+  versionMemo = { version: Promise.resolve(version), at: Date.now() };
+  let parts: Record<string, unknown>;
+  if (cache && version === known) {
+    parts = cache.parts;
+  } else {
+    parts = Object.fromEntries(Object.keys(cachedParts()).map((key) => [key, r[key]]));
+    factsCache = { version, parts };
+  }
+  const facts = standingsFrom({ ...parts, st_sprints: r.st_sprints } as Parameters<typeof standingsFrom>[0]);
+  return { me: (r.me as SessionUser | null) ?? null, facts, version };
 }

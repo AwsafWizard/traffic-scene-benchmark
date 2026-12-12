@@ -5,6 +5,7 @@ import { standingsData } from "@/server/pages";
 import { Notice, PageHeader, pct } from "../../ui/components";
 import { card, link, td, th } from "../../ui/styles";
 import { buildBoard, pickBoard, type SprintEntry } from "../board";
+import { LiveRefresh } from "../Live";
 import { boardQuery, fmt, Line, PercentBar, seconds, span, tone, when, WritingTimeline, YouBadge } from "../parts";
 import { showRealNames } from "../realNames";
 import { RULES } from "../score";
@@ -16,7 +17,7 @@ import { RULES } from "../score";
  * or being them.
  */
 export default async function PlayerStanding({ params, searchParams }: PageProps<"/standings/[player]">) {
-  const [{ me, facts }, { player }, query] = await Promise.all([standingsData(), params, searchParams]);
+  const [{ me, facts, version }, { player }, query] = await Promise.all([standingsData(), params, searchParams]);
   if (!me) redirect("/login");
   const isAdmin = me.role === "admin";
   const showNames = await showRealNames(me.role);
@@ -38,6 +39,9 @@ export default async function PlayerStanding({ params, searchParams }: PageProps
           <span>
             {isMe && <YouBadge />} Rank {p.rank} of {board.players.length} · {board.title}
             {board.id === "overall" && ` · ${p.entries.length} sprint${p.entries.length === 1 ? "" : "s"}`}
+            <span className="ml-2">
+              <LiveRefresh version={version} />
+            </span>
           </span>
         }
         actions={<div className={`text-4xl font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</div>}

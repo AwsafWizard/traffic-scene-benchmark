@@ -19,7 +19,7 @@ const PLACES = [
 ];
 
 export default async function Standings({ searchParams }: PageProps<"/standings">) {
-  const [{ me, facts }, params] = await Promise.all([standingsData(), searchParams]);
+  const [{ me, facts, version }, params] = await Promise.all([standingsData(), searchParams]);
   if (!me) redirect("/login");
   // Real names leave the server only for an admin who asks for them.
   const isAdmin = me.role === "admin";
@@ -61,7 +61,7 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
           </Link>
         ))}
         <span className="ml-auto self-center">
-          <LiveRefresh />
+          <LiveRefresh version={version} />
         </span>
       </nav>
 
