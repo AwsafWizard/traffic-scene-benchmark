@@ -47,6 +47,9 @@ function clampView({ s, x, y }: View, [bx, by]: [number, number]): View {
   return { s, x: axis(x, bx), y: axis(y, by) };
 }
 
+/** Marking (Box and Pen) is off for now: set true to bring the tools back. Zoom stays either way. */
+const MARKING = false;
+
 const pill = (on: boolean) =>
   `inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition disabled:opacity-50 ${
     on ? "border-accent bg-accent/5 text-accent" : "border-line hover:bg-background"
@@ -314,40 +317,51 @@ export default function MarkEditor({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Mark the image">
-        <span className="mr-1 text-xs font-medium">Mark</span>
-        {(["box", "pen"] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            aria-pressed={tool === t}
-            className={pill(tool === t)}
-            onClick={() => setTool(tool === t ? null : t)}
-          >
-            {t === "box" ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <PenLine className="h-3.5 w-3.5" aria-hidden="true" />}
-            {t === "box" ? "Box" : "Pen"}
-          </button>
-        ))}
-        <span className="mx-1 h-4 w-px bg-line" />
-        {MARK_COLOR_NAMES.map((c) => (
-          <button
-            key={c}
-            type="button"
-            aria-label={`${c[0].toUpperCase()}${c.slice(1)}`}
-            aria-pressed={color === c}
-            title={c}
-            onClick={() => setColor(c)}
-            className={`h-5 w-5 rounded-full border-2 transition ${color === c ? "border-foreground" : "border-transparent"}`}
-            style={{ background: MARK_COLORS[c] }}
-          />
-        ))}
-        <span className="mx-1 h-4 w-px bg-line" />
-        <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange(marks.slice(0, -1))}>
-          <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Undo
-        </button>
-        <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange([])}>
-          <Eraser className="h-3.5 w-3.5" aria-hidden="true" /> Clear
-        </button>
+      <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label={MARKING ? "Mark the image" : "Image tools"}>
+        {MARKING ? (
+          <>
+            <span className="mr-1 text-xs font-medium">Mark</span>
+            {(["box", "pen"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={tool === t}
+                className={pill(tool === t)}
+                onClick={() => setTool(tool === t ? null : t)}
+              >
+                {t === "box" ? <Square className="h-3.5 w-3.5" aria-hidden="true" /> : <PenLine className="h-3.5 w-3.5" aria-hidden="true" />}
+                {t === "box" ? "Box" : "Pen"}
+              </button>
+            ))}
+            <span className="mx-1 h-4 w-px bg-line" />
+            {MARK_COLOR_NAMES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-label={`${c[0].toUpperCase()}${c.slice(1)}`}
+                aria-pressed={color === c}
+                title={c}
+                onClick={() => setColor(c)}
+                className={`h-5 w-5 rounded-full border-2 transition ${color === c ? "border-foreground" : "border-transparent"}`}
+                style={{ background: MARK_COLORS[c] }}
+              />
+            ))}
+            <span className="mx-1 h-4 w-px bg-line" />
+            <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange(marks.slice(0, -1))}>
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" /> Undo
+            </button>
+            <button type="button" className={pill(false)} disabled={!marks.length} onClick={() => onChange([])}>
+              <Eraser className="h-3.5 w-3.5" aria-hidden="true" /> Clear
+            </button>
+          </>
+        ) : (
+          // Questions written before marking was turned off keep their marks; the setter can still remove them.
+          marks.length > 0 && (
+            <button type="button" className={pill(false)} onClick={() => onChange([])}>
+              <Eraser className="h-3.5 w-3.5" aria-hidden="true" /> Clear marks
+            </button>
+          )
+        )}
 
         <span className="ml-auto flex items-center gap-1" role="group" aria-label="Zoom">
           <button
@@ -391,6 +405,7 @@ export default function MarkEditor({
           </button>
         </span>
       </div>
+      {MARKING && (
       <p className={hint}>
         {atMax
           ? `That's the most marks one question can have (${MAX_MARKS}). Undo one to draw another.`
@@ -400,13 +415,16 @@ export default function MarkEditor({
               ? "Draw on the image to circle something, point at it, or trace a path."
               : "Optional: pick Box or Pen to mark what the question is about. Name the mark in the question (“the car in the red box”): checkers see the marks, and models get them drawn into the image."}
       </p>
+      )}
       <p className="text-xs text-muted">
         Zoom in with a pinch, Ctrl + scroll, a double-click or the + button.{" "}
         {zoomed
           ? canDraw
             ? "Scroll to move around; to drag it instead, turn off Box and Pen."
             : "Drag or scroll to move around."
-          : "You can keep marking while zoomed."}
+          : MARKING
+            ? "You can keep marking while zoomed."
+            : ""}
       </p>
     </div>
   );
