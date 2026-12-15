@@ -145,7 +145,7 @@ export default function VideoFramePicker({
   const [error, setError] = useState<string | null>(null);
   // What the player is waiting on, for the overlay: the first frames, more data, or a seek.
   const [playerWait, setPlayerWait] = useState<"loading" | "buffering" | "seeking" | null>(null);
-  // Set when the first frames take over 10 s: the file itself is the problem, so say so.
+  // Set when the first frames take over 10 s. Every library file is checked to stream, so it's almost always the connection.
   const [slowStart, setSlowStart] = useState(false);
   useEffect(() => {
     if (playerWait !== "loading") return;
@@ -183,14 +183,21 @@ export default function VideoFramePicker({
         setLoading(false);
         if ("error" in result) {
           setLink(null);
+          setPlayerWait(null);
           setError(result.error);
           return;
         }
+        // The server hands out the same link while it has a while left, so a "fresh" one is
+        // often the URL the player already has. React then leaves src alone and the player
+        // would sit in its error state, so load it again ourselves.
+        const v = videoRef.current;
+        if (fresh && v && v.getAttribute("src") === result.url) v.load();
         setLink(result);
       },
       (e: Error) => {
         if (wanted.current !== id) return;
         setLoading(false);
+        setPlayerWait(null);
         setError(e.message);
       },
     );
@@ -231,9 +238,10 @@ export default function VideoFramePicker({
   }
 
   /**
-   * The likeliest failure is the hour-long link running out while the setter
-   * was paused: get a fresh one and carry on from the same spot. If a fresh
-   * link fails too, the browser can't decode the file.
+   * The likeliest failures are the hour-long link running out while the setter
+   * was paused, or the connection dropping mid-stream: get a fresh link (or
+   * reload the same one) and carry on from the same spot. If that fails too,
+   * say whether it's the connection or the file.
    */
   function onVideoError() {
     if (!video) return;
@@ -245,7 +253,12 @@ export default function VideoFramePicker({
       return;
     }
     setPlayerWait(null);
-    setError("This video won't play here. Its format may not be supported: MP4 with H.264 plays everywhere. Tell the admin.");
+    const code = videoRef.current?.error?.code;
+    setError(
+      code === MediaError.MEDIA_ERR_DECODE || code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+        ? "This video won't play in this browser: its format may not be supported. Tell the admin which video."
+        : "The connection to this video dropped. Check your internet, then reload the page.",
+    );
   }
 
   async function capture() {
@@ -416,8 +429,8 @@ export default function VideoFramePicker({
                   <MediaLoadingIndicator slot="centered-chrome" noAutohide />
                   {slowStart && (
                     <p slot="top-chrome" className="m-3 rounded-md bg-black/80 px-3 py-2 text-center text-xs text-white">
-                      This file is slow to start: it isn&apos;t prepared for streaming (it may be H.265, very large, or
-                      have its index at the end). Try another video, and tell the admin which one.
+                      This video is taking a while to start, likely a slow connection. It plays once enough has
+                      loaded. If only this one video does it every time, tell the admin which one.
                     </p>
                   )}
                   <MediaControlBar className="w-full bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-6">
