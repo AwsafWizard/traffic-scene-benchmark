@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { agreement, bench, breakdown, checkers, difficulty, ensemble, facts, humanVsModels, leaderboard, positionBias } from "../src/server/benchmark";
+import { bench, view } from "../src/server/benchmark";
+
+const first = view({ set: "benchmark-all", status: "all", drop: "", target: 0 });
+const { agreement, breakdown, checkers, difficulty, ensemble, facts, humanVsModels, leaderboard, positionBias } = first;
 
 // The admin Benchmark page must show the numbers scripts/bench/analyze.py wrote to results.md for the same run.
 // The snapshot isn't in git (it holds the answer key), so this runs only where it's present.
@@ -24,11 +27,30 @@ describe.skipIf(bench.questions.length === 0)("benchmark snapshot", () => {
     const h = humanVsModels();
     expect(h.both + h.humanOnly + h.modelsOnly + h.neither).toBe(facts.humanQuestions);
     for (const r of positionBias()) expect(r.byLetter.reduce((a, l) => a + l.n, 0)).toBe(facts.questions);
-    expect(checkers().reduce((a, c) => a + c.n, 0)).toBe(bench.questions.flatMap((q) => q.checks.filter((c) => c[2] !== null)).length);
+    const firstSet = bench.questions.filter((q) => q.set === "benchmark-all");
+    expect(checkers().reduce((a, c) => a + c.n, 0)).toBe(firstSet.flatMap((q) => q.checks.filter((c) => c[2] !== null)).length);
     const e = ensemble();
     expect(e.all).toBeLessThanOrEqual(e.vote);
     expect(e.vote).toBeLessThanOrEqual(e.any);
     const a = agreement();
     expect(a[0][1]).toBe(a[1][0]);
+  });
+
+  it("leaves out questions as the filters say", () => {
+    const all = view({ set: "", status: "all", drop: "", target: 0 });
+    expect(all.facts.questions).toBe(bench.questions.length);
+    const allRight = view({ set: "", status: "all", drop: "allRight", target: 0 });
+    expect(allRight.base - allRight.removed).toBe(allRight.facts.questions);
+    expect(allRight.difficulty().at(-1)!.n).toBe(0);
+    const capped = view({ set: "", status: "all", drop: "every", target: 0.65 + 1e-9 });
+    expect(Math.max(...capped.leaderboard().map((r) => r.accuracy))).toBeLessThanOrEqual(0.65 + 1e-9);
+    const meanCapped = view({ set: "", status: "all", drop: "mean", target: 0.65 });
+    const rows = meanCapped.leaderboard();
+    expect(rows.reduce((a, r) => a + r.accuracy, 0) / rows.length).toBeLessThan(0.65);
+    // The fewest removals: one question fewer and the mean would still be at or above the target.
+    expect(meanCapped.removed).toBeLessThan(capped.removed);
+    const accepted = view({ set: "", status: "accepted", drop: "", target: 0 });
+    const other = view({ set: "", status: "other", drop: "", target: 0 });
+    expect(accepted.facts.questions + other.facts.questions).toBe(all.facts.questions);
   });
 });

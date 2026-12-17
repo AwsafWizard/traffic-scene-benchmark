@@ -158,10 +158,14 @@ export function buildPrompt(prompt: string, options: Option[], order: string[], 
   const lines = order.map((id, i) => `${LETTERS[i]}. ${byId.get(id)}`);
   const letters = LETTERS.slice(0, order.length);
   const choices = `${letters.slice(0, -1).join(", ")} or ${letters.at(-1)}`;
-  const intro = marked
+  return `${sceneIntro(marked)}\n\nQuestion: ${prompt}\n\nOptions:\n${lines.join("\n")}\n\nAnswer with the letter of the correct option (${choices}) only.`;
+}
+
+/** The opening sentence every prompt shares, MCQ or free text. */
+export function sceneIntro(marked: boolean): string {
+  return marked
     ? "The image shows a road traffic scene. Coloured boxes or lines were added to the image by the annotators to mark the objects or areas the question refers to; they are not part of the scene."
     : "The image shows a road traffic scene.";
-  return `${intro}\n\nQuestion: ${prompt}\n\nOptions:\n${lines.join("\n")}\n\nAnswer with the letter of the correct option (${choices}) only.`;
 }
 
 export function newOrder(options: Option[]): string[] {

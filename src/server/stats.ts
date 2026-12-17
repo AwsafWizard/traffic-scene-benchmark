@@ -125,7 +125,7 @@ export function overviewParts(sprintId: SprintRef) {
       from (select distinct on (question_id, model_id) * from model_answers where error is null
             order by question_id, model_id, created_at desc) a
       join models m on m.id = a.model_id join questions q on q.id = a.question_id
-      where ${where} and q.status <> 'dropped'
+      where ${where} and q.status <> 'dropped' and q.question_type <> 'description'
       group by m.name order by m.name`,
 
     ov_sample: sql`

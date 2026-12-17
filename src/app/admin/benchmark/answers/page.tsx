@@ -17,14 +17,23 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 /** The question's admin page with the fix form open. */
 const edit = (id: string) => `/admin/questions/${id}?fix=1`;
 
-/** Which questions to show, by how many models got them right. */
+/** The run folders, by name. */
+const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set" };
+/** Which questions to show, by which models got them right. Each picks multiple-choice questions only. */
 const SHOW = {
   "": { label: "All questions", where: sql`true` },
-  wrong: { label: "At least one model wrong", where: sql`p.n_right < p.n_models` },
+  wrong: { label: "At least one model wrong (leaves out the all-right)", where: sql`p.n_right < p.n_models` },
+  all: { label: "Every model right", where: sql`p.n_right = p.n_models` },
   half: { label: "Half the models or fewer right", where: sql`p.n_right * 2 <= p.n_models` },
   none: { label: "No model right", where: sql`p.n_right = 0` },
-  all: { label: "Every model right", where: sql`p.n_right = p.n_models` },
+  frontier: { label: "Both frontier models right", where: sql`p.n_frontier_right = 2` },
+  notFrontier: { label: "Not both frontier models right (leaves those out)", where: sql`p.n_frontier_right < 2` },
+  frontierNone: { label: "Neither frontier model right", where: sql`p.n_frontier_right = 0` },
+  prop: { label: "Every proprietary model right", where: sql`p.n_prop_right = p.n_prop` },
+  notProp: { label: "A proprietary model wrong (leaves the rest out)", where: sql`p.n_prop_right < p.n_prop` },
 } as const;
+const STATUS = { "": "Any status", accepted: "Accepted", other: "Not accepted (flagged, dropped, unchecked)" } as const;
+const KIND = { "": "Multiple choice and free text", mcq: "Multiple choice", description: "Free text" } as const;
 
 interface Row {
   id: string;
@@ -34,6 +43,9 @@ interface Row {
   correct_option: string;
   marks: Mark[];
   verifiability: string;
+  question_type: string;
+  status: string;
+  run: string;
   subtype: string;
   subtype_name: string;
   author_name: string;
@@ -51,9 +63,12 @@ interface Row {
 
 /** Every benchmark question with its image, options, correct answer and what each model chose, from model_answers. */
 export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"/admin/benchmark/answers">) {
-  // The most recently imported run (scripts/bench/import-answers.mts); this page needs only the database.
-  const run = sql`(select run from model_answers where run is not null order by created_at desc limit 1)`;
+  // Answers from benchmark runs (scripts/bench/import-answers.mts); this page needs only the database.
   const params = await searchParams;
+  const set = /^[\w.-]{1,60}$/.test(one(params.set)) ? one(params.set) : "";
+  const inRun = set ? sql`a.run = ${set}` : sql`a.run is not null`;
+  const status = (one(params.status) in STATUS ? one(params.status) : "") as keyof typeof STATUS;
+  const kind = (one(params.kind) in KIND ? one(params.kind) : "") as keyof typeof KIND;
   const showKey = (one(params.show) in SHOW ? one(params.show) : "") as keyof typeof SHOW;
   const sprint = Number(one(params.sprint)) || 0;
   const search = one(params.q).trim();
@@ -70,29 +85,50 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
     and ${type.startsWith("c") ? sql`q.subtype_id in (select id from subtypes where category_id = ${typeId})` : type ? sql`q.subtype_id = ${typeId}` : sql`true`}
     and ${v ? sql`q.verifiability = ${v}` : sql`true`}
     and ${author ? sql`q.author_id = ${author}::uuid` : sql`true`}
-    and ${search ? searchMatch(search) : sql`true`}`;
+    and ${search ? searchMatch(search) : sql`true`}
+    and ${status === "accepted" ? sql`q.status = 'accepted'` : status === "other" ? sql`q.status <> 'accepted'` : sql`true`}
+    and ${kind ? sql`q.question_type = ${kind}` : sql`true`}
+    and ${showKey ? sql`q.question_type = 'mcq'` : sql`true`}`;
+  const isRight = sql`coalesce(a.chosen_option = q.correct_option, false)`;
+  // The two models with the best multiple-choice accuracy over every run: "frontier" in the filters.
+  const frontier = sql`(
+    select a.model_id from model_answers a join questions q on q.id = a.question_id
+    where a.run is not null and q.question_type = 'mcq'
+    group by a.model_id order by avg(${isRight}::int) desc limit 2)`;
+  // Per question: how many models (all, frontier, proprietary) got it right, and every reply.
+  const p = sql`p as (
+    select a.question_id as id, count(*)::int as n_models,
+      count(*) filter (where ${isRight})::int as n_right,
+      count(*) filter (where ${isRight} and a.model_id in ${frontier})::int as n_frontier_right,
+      count(*) filter (where m.family = 'proprietary')::int as n_prop,
+      count(*) filter (where ${isRight} and m.family = 'proprietary')::int as n_prop_right,
+      min(a.run) as run,
+      jsonb_object_agg(a.model_id::text, jsonb_build_array(a.chosen_option, a.raw_output)) as answers
+    from model_answers a join questions q on q.id = a.question_id join models m on m.id = a.model_id
+    where ${inRun} group by a.question_id)`;
 
   const { rows } = await adminStatement({
     sprints: listSprintsSql(),
-    run: sql`select ${run} as name`,
+    runs: sql`select run as name, count(distinct question_id)::int as n from model_answers where run is not null group by run order by min(created_at)`,
+    frontier: sql`select name from models where id in ${frontier} order by name`,
     taxonomy: taxonomySql(),
     // The setters with questions in this run.
     setters: sql`
       select distinct u.id, u.display_name from model_answers a join questions q on q.id = a.question_id
-      join users u on u.id = q.author_id where a.run = ${run} order by u.display_name`,
+      join users u on u.id = q.author_id where ${inRun} order by u.display_name`,
+    // Every model in the runs shown, best multiple-choice accuracy first.
     models: sql`
-      select m.id, m.name, count(*)::int as n, count(*) filter (where a.chosen_option = q.correct_option)::int as n_right
-      from model_answers a join models m on m.id = a.model_id join questions q on q.id = a.question_id
-      where a.run = ${run} and ${filters} group by m.id, m.name order by n_right desc, m.name`,
+      select m.id, m.name from model_answers a join models m on m.id = a.model_id join questions q on q.id = a.question_id
+      where ${inRun} group by m.id, m.name order by avg(${isRight}::int) filter (where q.question_type = 'mcq') desc nulls last, m.name`,
+    // Each model's accuracy on exactly the multiple-choice questions the filters pick.
+    scores: sql`
+      with ${p}
+      select a.model_id as id, count(*)::int as n, count(*) filter (where ${isRight})::int as n_right
+      from p join questions q on q.id = p.id join model_answers a on a.question_id = q.id and ${inRun}
+      where q.question_type = 'mcq' and ${SHOW[showKey].where} and ${filters} group by a.model_id`,
     questions: sql`
-      with p as (
-        select a.question_id as id, count(*)::int as n_models,
-          count(*) filter (where a.chosen_option = q.correct_option)::int as n_right,
-          jsonb_object_agg(a.model_id::text, jsonb_build_array(a.chosen_option, a.raw_output)) as answers
-        from model_answers a join questions q on q.id = a.question_id
-        where a.run = ${run} group by a.question_id
-      )
-      select q.id, q.code, q.prompt, q.options, q.correct_option, q.marks, q.verifiability,
+      with ${p}
+      select q.id, q.code, q.prompt, q.options, q.correct_option, q.marks, q.verifiability, q.question_type, q.status, p.run,
         st.code as subtype, st.name as subtype_name, u.display_name as author_name, s.name as sprint_name,
         i.id as image_id, i.storage, i.storage_key, i.version,
         p.n_right, p.n_models, p.answers, count(*) over ()::int as total
@@ -102,15 +138,21 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
       order by q.code limit ${PAGE} offset ${(page - 1) * PAGE}`,
   });
   const sprints = rows.sprints as SprintListRow[];
-  const runName = (rows.run[0]?.name as string | null) ?? "";
+  const runs = rows.runs as { name: string; n: number }[];
+  const frontierNames = (rows.frontier as { name: string }[]).map((f) => f.name).join(" and ");
   const taxonomy = rows.taxonomy as Category[];
   const setters = rows.setters as { id: string; display_name: string }[];
-  const models = rows.models as { id: number; name: string; n: number; n_right: number }[];
+  const models = rows.models as { id: number; name: string }[];
+  const scores = new Map((rows.scores as { id: number; n: number; n_right: number }[]).map((r) => [r.id, r]));
+  const scored = models.filter((m) => scores.has(m.id)).map((m) => ({ ...m, ...scores.get(m.id)!, acc: scores.get(m.id)!.n_right / scores.get(m.id)!.n }));
+  scored.sort((a, b) => b.acc - a.acc);
+  const mcqShown = scored[0]?.n ?? 0;
+  const meanAcc = scored.length ? scored.reduce((a, m) => a + m.acc, 0) / scored.length : NaN;
   const questions = rows.questions as unknown as Row[];
   const total = questions[0]?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const href = (p: number) =>
-    `/admin/benchmark/answers?${new URLSearchParams({ show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
+    `/admin/benchmark/answers?${new URLSearchParams({ set, status, kind, show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
   const pager = pages > 1 && (
     <div className="flex items-center justify-center gap-3 text-sm">
       {page > 1 && <Link href={href(page - 1)} className={buttonSecondary}>Previous</Link>}
@@ -125,14 +167,26 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         title="Benchmark answers"
         sub={
           <>
-            {total.toLocaleString()} matching question{total === 1 ? "" : "s"} from the {runName} run, with the option each of the {models.length}{" "}
-            models chose. Each model saw the options shuffled; here they&apos;re in the question&apos;s own order. Click a question to edit it.{" "}
+            {total.toLocaleString()} matching question{total === 1 ? "" : "s"} from {set ? SET_LABEL[set] ?? set : "every run"}, with what each of the{" "}
+            {models.length} models answered. Each model saw the options shuffled; here they&apos;re in the question&apos;s own order.
+            Free-text replies aren&apos;t graded yet. Frontier means the two best models: {frontierNames || "none yet"}. Status is the
+            question&apos;s status now. Click a question to edit it.{" "}
             <Link href="/admin/benchmark" className={link}>Back to the results</Link>
           </>
         }
       />
 
       <form className={`${card} grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-4`}>
+        <select name="set" defaultValue={set} className={select} aria-label="Question set">
+          <option value="">Every run</option>
+          {runs.map((r) => <option key={r.name} value={r.name}>{SET_LABEL[r.name] ?? r.name} ({r.n.toLocaleString()})</option>)}
+        </select>
+        <select name="kind" defaultValue={kind} className={select} aria-label="Multiple choice or free text">
+          {Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <select name="status" defaultValue={status} className={select} aria-label="Status">
+          {Object.entries(STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
         <select name="show" defaultValue={showKey} className={select} aria-label="Show">
           {Object.entries(SHOW).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
         </select>
@@ -163,26 +217,36 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         <button type="submit" className={buttonSecondary}>Filter</button>
       </form>
 
-      <div className="flex flex-wrap gap-1.5 text-xs">
-        {models.map((m) => (
-          <span key={m.id} className="rounded-full border border-line px-2 py-0.5" title={`${m.n_right} of ${m.n} right`}>
-            {m.name} <b className="tabular-nums">{((m.n_right / m.n) * 100).toFixed(1)}%</b>
-          </span>
-        ))}
-      </div>
+      {mcqShown > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-muted">
+            Accuracy on the {mcqShown.toLocaleString()} multiple-choice question{mcqShown === 1 ? "" : "s"} these filters pick
+            (models&apos; mean <b className="tabular-nums text-foreground">{(meanAcc * 100).toFixed(1)}%</b>). Pick a filter that leaves
+            questions out to see what the rest would score.
+          </p>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {scored.map((m) => (
+              <span key={m.id} className="rounded-full border border-line px-2 py-0.5" title={`${m.n_right} of ${m.n} right`}>
+                {m.name} <b className="tabular-nums">{(m.acc * 100).toFixed(1)}%</b>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {pager}
 
       {questions.length === 0 && (
         <p className={`${card} p-6 text-center text-sm text-muted`}>
-          {!runName ? "No answers from a benchmark run are in the database yet." : "No questions match."}
+          {runs.length === 0 ? "No answers from a benchmark run are in the database yet." : "No questions match."}
         </p>
       )}
 
       {questions.map((q) => {
         const pickedBy = (id: string | null) => models.filter((m) => (q.answers[m.id]?.[0] ?? null) === id);
         const correctText = q.options.find((o) => o.id === q.correct_option)?.text ?? "";
-        const noAnswer = pickedBy(null);
+        const free = q.question_type === "description";
+        const noAnswer = free ? [] : pickedBy(null);
         const src = imageSrc({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version }, 1200);
         return (
           <article key={q.id} className={`${card} grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]`}>
@@ -190,14 +254,20 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
               src={src}
               alt={`Traffic scene for ${q.code}`}
               marks={q.marks}
-              caption={<>{q.prompt} <span className="text-emerald-300">Correct: {correctText}</span></>}
+              caption={<>{q.prompt} <span className="text-emerald-300">{free ? "Reference" : "Correct"}: {correctText}</span></>}
             />
 
             <div className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                 <Link href={edit(q.id)} className={`${link} font-mono`} title="Open to edit">{q.code}</Link>
                 <VBadge v={q.verifiability} />
-                <span>{q.author_name} · {q.sprint_name}</span>
+                <span>{q.author_name} · {q.sprint_name} · {SET_LABEL[q.run] ?? q.run}</span>
+                {q.status !== "accepted" && (
+                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-700 dark:text-amber-300">{q.status}</span>
+                )}
+                {free ? (
+                  <span className="ml-auto rounded-full bg-sky-500/15 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300">free text, not graded</span>
+                ) : (
                 <span
                   className={`ml-auto rounded-full px-2 py-0.5 font-medium tabular-nums ${
                     q.n_right === q.n_models ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
@@ -207,6 +277,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
                 >
                   {q.n_right}/{q.n_models} models right
                 </span>
+                )}
               </div>
               <p className="-mt-2 text-xs text-muted">{q.subtype} {q.subtype_name}</p>
 
@@ -219,6 +290,12 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
                 </Link>
               </div>
 
+              {free ? (
+                <p className="rounded-md border border-emerald-500/50 bg-emerald-500/10 px-3 py-2 text-sm">
+                  <span className="mr-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">Setter&apos;s reference answer</span>
+                  {correctText}
+                </p>
+              ) : (
               <ol className="space-y-1.5">
                 {q.options.map((o, i) => {
                   const right = o.id === q.correct_option;
@@ -248,11 +325,12 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
                   );
                 })}
               </ol>
+              )}
               {noAnswer.length > 0 && (
                 <p className="text-xs text-muted">No option found in the reply: {noAnswer.map((m) => m.name).join(", ")}</p>
               )}
 
-              <details className="text-sm">
+              <details className="text-sm" open={free}>
                 <summary className="cursor-pointer text-xs text-accent">Each model&apos;s full reply</summary>
                 <table className="mt-2 w-full text-xs">
                   <tbody>
@@ -265,15 +343,17 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
                           <td className="py-1 pr-3">
                             <pre className="whitespace-pre-wrap font-sans">{reply ?? "—"}</pre>
                           </td>
-                          <td className={`py-1 whitespace-nowrap ${chosen === q.correct_option ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
-                            {i >= 0 ? `${LETTERS[i]}. ${q.options[i].text}` : "no option"}
-                          </td>
+                          {!free && (
+                            <td className={`py-1 whitespace-nowrap ${chosen === q.correct_option ? "text-emerald-700 dark:text-emerald-400" : "text-red-600 dark:text-red-400"}`}>
+                              {i >= 0 ? `${LETTERS[i]}. ${q.options[i].text}` : "no option"}
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
-                <p className="mt-1 text-xs text-muted">The reply&apos;s letter is from the model&apos;s shuffled order; the last column is the option it means.</p>
+                {!free && <p className="mt-1 text-xs text-muted">The reply&apos;s letter is from the model&apos;s shuffled order; the last column is the option it means.</p>}
               </details>
             </div>
           </article>
