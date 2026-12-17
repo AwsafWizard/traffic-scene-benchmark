@@ -24,10 +24,20 @@ export interface FormTopic {
   label: string;
   written: number;
   target: number;
-  subtypes: { id: number; code: string; name: string; verifiability: string; question_type: QuestionType }[];
+  /** An expert's open topic: any subtype, up to the sprint's quota. */
+  expert?: boolean;
+  /** category: the subtype's type, e.g. "3. Signs", to group a long list by. */
+  subtypes: { id: number; code: string; name: string; verifiability: string; question_type: QuestionType; category?: string }[];
 }
 
 export type QuestionType = "mcq" | "true_false" | "description";
+
+/** Subtypes grouped by their type, in the order they come. */
+function byCategory(subtypes: FormTopic["subtypes"]): [string, FormTopic["subtypes"]][] {
+  const groups = new Map<string, FormTopic["subtypes"]>();
+  for (const s of subtypes) groups.set(s.category ?? "", [...(groups.get(s.category ?? "") ?? []), s]);
+  return [...groups];
+}
 
 export interface FormImage {
   id: string;
@@ -515,12 +525,25 @@ export default function QuestionForm({
           <div>
             <label className={label} htmlFor="subtype">Subtype</label>
             <select id="subtype" className={select} value={subtypeId} onChange={(e) => pick(topic.assignmentId, Number(e.target.value))}>
-              {topic.subtypes.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.code} {s.name}
-                </option>
-              ))}
+              {new Set(topic.subtypes.map((s) => s.category)).size > 1
+                ? // Subtypes from several types (an expert's open topic): grouped by type.
+                  byCategory(topic.subtypes).map(([category, list]) => (
+                    <optgroup key={category} label={category}>
+                      {list.map((s) => <option key={s.id} value={s.id}>{s.code} {s.name}</option>)}
+                    </optgroup>
+                  ))
+                : topic.subtypes.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.code} {s.name}
+                    </option>
+                  ))}
             </select>
+            {topic.expert && mode === "create" && (
+              <p className={hint}>
+                Any type is open to you. Question {Math.min(topic.target, topic.written + (writtenHere[topic.assignmentId] ?? 0) + 1)} of{" "}
+                {topic.target}: you score for each AI model your accepted question fools, more where that model is usually right.
+              </p>
+            )}
             {subtype && (
               <p className={`${hint} flex flex-wrap items-center gap-2`}>
                 <TypeBadge type={subtype.question_type} long />

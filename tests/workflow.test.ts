@@ -882,4 +882,82 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     // A question accepted after real checks is left alone.
     expect((await m.sql<{ status: string }[]>`select status from questions where id = ${checkedAccepted.id}`)[0].status).toBe("accepted");
   });
+
+  it("runs an expert sprint: open topics up to the quota, a frozen baseline, scored on models fooled", async () => {
+    // Make room: only one sprint is live at a time.
+    for (const live of await m.sql<{ id: number }[]>`select id from sprints where status in ('writing', 'verifying')`) {
+      expect(await m.sprints.pauseSprint(ids.admin, live.id)).toEqual({ ok: true });
+    }
+    // A model that had answered one accepted MCQ before, correctly.
+    const [model] = await m.sql<{ id: number }[]>`insert into models (name, provider) values ('Expert model', 'Test') returning id`;
+    const [old] = await m.sql<{ id: string; correct_option: string; category_id: number }[]>`
+      select q.id, q.correct_option, st.category_id from questions q join subtypes st on st.id = q.subtype_id
+      where q.status = 'accepted' and q.question_type <> 'description' limit 1`;
+    await m.sql`insert into model_answers (question_id, model_id, chosen_option, source) values (${old.id}, ${model.id}, ${old.correct_option}, 'manual')`;
+
+    expect((await m.sprints.createSprint(ids.admin, "Bad experts", 10, { quota: 0 })).ok).toBe(false);
+    const created = await m.sprints.createSprint(ids.admin, "Experts", 10, { quota: 2 });
+    const sid = created.id!;
+    expect(await m.sprints.getSprint(sid)).toMatchObject({ kind: "expert", expert_quota: 2, model_sample_pct: 100 });
+
+    expect(await m.sprints.addAssignment(ids.admin, sid, { annotatorId: ids.ann, categoryId: null, subtypeId: null, target: 99 })).toEqual({ ok: true });
+    expect((await m.sprints.addAssignment(ids.admin, sid, { annotatorId: ids.ann, categoryId: null, subtypeId: null, target: 1 })).ok).toBe(false);
+    const [topic] = await m.sprints.sprintAssignments(sid);
+    expect(topic).toMatchObject({ category_id: null, subtype_id: null, target: 2, annotator_name: "ANN" });
+    expect((await m.sprints.updateAssignmentTarget(ids.admin, topic.id, 5)).ok).toBe(false);
+    // A standard sprint still needs a type.
+    expect((await m.sprints.addAssignment(ids.admin, (await m.sprints.createSprint(ids.admin, "Std", 10)).id!, { annotatorId: ids.ann, categoryId: null, subtypeId: null, target: 1 })).ok).toBe(false);
+
+    expect(await m.sprints.startWriting(ids.admin, sid)).toEqual({ ok: true });
+    const baseline = await m.sql`select model_id, category_id, answered, correct from expert_baselines where sprint_id = ${sid} and model_id = ${model.id}`;
+    expect(baseline).toEqual([{ model_id: model.id, category_id: old.category_id, answered: 1, correct: 1 }]);
+
+    // Any subtype but descriptions and the system one, across types.
+    const { topics } = await m.questions.myTopics(ids.ann);
+    expect(topics).toHaveLength(1);
+    const allowed = topics[0].subtypes;
+    expect(allowed.every((s) => s.question_type !== "description")).toBe(true);
+    const [described] = await m.sql<{ id: number }[]>`select id from subtypes where question_type = 'description' and active limit 1`;
+    const [system] = await m.sql<{ id: number }[]>`select id from subtypes where system limit 1`;
+    const picks = await m.sql<{ id: number; category_id: number }[]>`
+      select distinct on (category_id) id, category_id from subtypes
+      where active and not system and question_type = 'mcq' order by category_id, sort limit 2`;
+    expect(picks).toHaveLength(2);
+    expect(allowed.map((s) => s.id)).toEqual(expect.arrayContaining(picks.map((p) => p.id)));
+
+    const input = (subtypeId: number, n: number) => ({
+      subtypeId, imageId: ids.ann_image, prompt: `Expert question ${n}`, options: ["Left", "Right", "Neither"], correctIndex: 2,
+    });
+    expect((await m.questions.createQuestion(ids.ann, topics[0].id, input(described.id, 0))).ok).toBe(false);
+    expect((await m.questions.createQuestion(ids.ann, topics[0].id, input(system.id, 0))).ok).toBe(false);
+    const first = await m.questions.createQuestion(ids.ann, topics[0].id, input(picks[0].id, 1));
+    const second = await m.questions.createQuestion(ids.ann, topics[0].id, input(picks[1].id, 2));
+    expect([first.ok, second.ok]).toEqual([true, true]);
+    const third = await m.questions.createQuestion(ids.ann, topics[0].id, input(picks[0].id, 3));
+    expect(third).toMatchObject({ ok: false, error: expect.stringContaining("all 2") });
+    // Editing moves a question to any other open subtype.
+    expect((await m.questions.updateQuestion(ids.ann, first.id!, input(picks[1].id, 1))).ok).toBe(true);
+    expect((await m.questions.updateQuestion(ids.ann, first.id!, input(described.id, 1))).ok).toBe(false);
+    // Someone who isn't an expert here has nothing to write on.
+    expect((await m.questions.createQuestion(ids.bob, topics[0].id, input(picks[0].id, 4))).ok).toBe(false);
+
+    // Accepted, and the model fooled on both: each is worth 10 × its smoothed accuracy on the type.
+    await m.sql`update questions set status = 'accepted' where id in ${m.sql([first.id!, second.id!])}`;
+    for (const q of [first.id!, second.id!]) {
+      await m.sql`insert into model_answers (question_id, model_id, chosen_option, source) values (${q}, ${model.id}, 'a', 'manual')`;
+    }
+    const { standingsParts, standingsFrom } = await import("../src/server/pages");
+    const parts = standingsParts();
+    const rows = Object.fromEntries(
+      await Promise.all(Object.entries(parts).map(async ([k, part]) => [k, await m.sql`${part}`] as const)),
+    );
+    const facts = standingsFrom(rows as Parameters<typeof standingsFrom>[0]);
+    expect(facts.sprints.find((x) => x.id === sid)?.kind).toBe("expert");
+    expect(facts.expert.filter((a) => a.sprint_id === sid && a.model_id === model.id)).toHaveLength(2);
+    const { buildBoard } = await import("../src/app/standings/board");
+    const board = buildBoard(facts, sid)!;
+    const ann = board.players.find((p) => p.id === ids.ann)!;
+    expect(ann.entries[0].result.expert).toMatchObject({ questions: 2, fooled: 2 });
+    expect(ann.score).toBeGreaterThan(0);
+  });
 });

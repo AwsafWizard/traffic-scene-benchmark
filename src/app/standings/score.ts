@@ -21,6 +21,10 @@
  *
  * A sprint's score weighs the two parts they had; the overall score is the average
  * of their sprint scores, so it doesn't matter how many sprints someone took part in.
+ *
+ * Expert sprints are scored on one thing only, the models their accepted questions
+ * fool (see scoreExpert), and stay out of the overall score: their points aren't a
+ * percentage, so they don't average with the other sprints.
  */
 
 export const RULES = {
@@ -175,7 +179,9 @@ export interface SprintScore {
     corrected: { onTime: boolean; lateMinutes: boolean };
     note: string | null;
   }) | null;
-  /** One decimal: 0–100 before the models bonus, which can take it past 100. */
+  /** In an expert sprint, the models their questions fooled (writing and checking are then null). */
+  expert?: ExpertScore | null;
+  /** One decimal: 0–100 before the models bonus, which can take it past 100; an expert sprint's points. */
   score: number;
 }
 
@@ -234,4 +240,110 @@ export function scoreSprint(input: SprintInput): SprintScore {
 /** The overall score: the plain average of the sprint scores someone has. */
 export function overallScore(sprintScores: number[]): number {
   return sprintScores.length ? round1(sprintScores.reduce((a, b) => a + b, 0) / sprintScores.length) : 0;
+}
+
+// Expert sprints ------------------------------------------------------------------------------
+
+/**
+ * An expert sprint pays only for fooling the models, and pays more where they had
+ * rarely been fooled: fooling a model on a question earns `pointsPerModel` times that
+ * model's accuracy on the question's type before the sprint (frozen when writing
+ * started). Fooling a model that had been right 95% of the time on a type earns 9.5;
+ * one that had been right 40% of the time there, 4. Only accepted multiple-choice
+ * questions count, so a question with a wrong answer key earns nothing.
+ *
+ * A type a model has answered only a few times leans on its accuracy everywhere, as if
+ * that were `priorAnswers` more answers, so one lucky answer doesn't set the price. A
+ * model with no record at all takes every model's accuracy; with no record anywhere,
+ * every fool earns the full points.
+ */
+export const EXPERT = {
+  pointsPerModel: 10,
+  priorAnswers: 5,
+} as const;
+
+/** How one model did on one type before the sprint. */
+export interface BaselineCell {
+  model_id: number;
+  category_id: number;
+  answered: number;
+  correct: number;
+}
+
+/** A model's accuracy on a type before the sprint, 0–1, smoothed as EXPERT describes. */
+export function expertAccuracy(baseline: BaselineCell[]): (modelId: number, categoryId: number) => number {
+  const cell = new Map(baseline.map((b) => [`${b.model_id}:${b.category_id}`, b]));
+  const totals = new Map<number, { answered: number; correct: number }>();
+  let answered = 0, correct = 0;
+  for (const b of baseline) {
+    const t = totals.get(b.model_id) ?? { answered: 0, correct: 0 };
+    t.answered += b.answered;
+    t.correct += b.correct;
+    totals.set(b.model_id, t);
+    answered += b.answered;
+    correct += b.correct;
+  }
+  const everyone = answered ? correct / answered : 1;
+  return (modelId, categoryId) => {
+    const t = totals.get(modelId);
+    const prior = t?.answered ? t.correct / t.answered : everyone;
+    const c = cell.get(`${modelId}:${categoryId}`);
+    return c ? (c.correct + EXPERT.priorAnswers * prior) / (c.answered + EXPERT.priorAnswers) : prior;
+  };
+}
+
+/** One model's answer to one of an expert's accepted questions. */
+export interface ExpertAnswer {
+  question_id: string;
+  code: string;
+  category_id: number;
+  category: string;
+  model_id: number;
+  model: string;
+  wrong: boolean;
+}
+
+export interface ExpertQuestion {
+  id: string;
+  code: string;
+  category: string;
+  answered: number;
+  /** The models it fooled, with what each was worth. */
+  fooled: { model: string; points: number }[];
+  points: number;
+}
+
+export interface ExpertScore {
+  /** Accepted questions the models answered. */
+  questions: number;
+  /** Model answers to them, and how many were wrong. */
+  answers: number;
+  fooled: number;
+  points: number;
+  byQuestion: ExpertQuestion[];
+}
+
+export function scoreExpert(answers: ExpertAnswer[], accuracy: (modelId: number, categoryId: number) => number): ExpertScore {
+  const byId = new Map<string, ExpertQuestion>();
+  for (const a of answers) {
+    const q = byId.get(a.question_id) ?? { id: a.question_id, code: a.code, category: a.category, answered: 0, fooled: [], points: 0 };
+    q.answered++;
+    if (a.wrong) {
+      const points = EXPERT.pointsPerModel * accuracy(a.model_id, a.category_id);
+      q.fooled.push({ model: a.model, points: round1(points) });
+      q.points += points;
+    }
+    byId.set(a.question_id, q);
+  }
+  const byQuestion = [...byId.values()]
+    .map((q) => ({ ...q, points: round1(q.points), fooled: q.fooled.sort((x, y) => y.points - x.points) }))
+    .sort((a, b) => b.points - a.points || a.code.localeCompare(b.code));
+  return {
+    questions: byQuestion.length,
+    answers: answers.length,
+    fooled: answers.filter((a) => a.wrong).length,
+    // Summed unrounded, so the total doesn't drift from rounding each question.
+    points: round1([...byId.values()].reduce((n, q) => n + q.points, 0)),
+    byQuestion,
+  };
 }

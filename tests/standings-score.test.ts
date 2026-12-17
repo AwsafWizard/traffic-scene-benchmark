@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overallScore, RULES, scorePart, scoreSprint } from "../src/app/standings/score";
+import { expertAccuracy, overallScore, RULES, scoreExpert, scorePart, scoreSprint } from "../src/app/standings/score";
 
 const deadline = new Date("2026-11-20T18:00:00Z");
 const at = (minutes: number) => new Date(deadline.getTime() + minutes * 60000);
@@ -215,5 +215,39 @@ describe("overallScore", () => {
     expect(overallScore([80])).toBe(80);
     expect(overallScore([80, 80, 80])).toBe(80);
     expect(overallScore([])).toBe(0);
+  });
+});
+
+describe("expert sprints", () => {
+  const cells = [
+    // Model 1: strong on type 1, weak on type 2.
+    { model_id: 1, category_id: 1, answered: 95, correct: 95 },
+    { model_id: 1, category_id: 2, answered: 5, correct: 1 },
+  ];
+
+  it("prices a fooled model at its smoothed accuracy on the type", () => {
+    const acc = expertAccuracy(cells);
+    // Overall 96/100; type 1: (95 + 5 × 0.96) / 100; type 2: (1 + 5 × 0.96) / 10.
+    expect(acc(1, 1)).toBeCloseTo(0.998);
+    expect(acc(1, 2)).toBeCloseTo(0.58);
+    // A type it never answered takes its overall accuracy.
+    expect(acc(1, 3)).toBeCloseTo(0.96);
+    // A model with no record takes everyone's; with no record at all, the full value.
+    expect(acc(2, 1)).toBeCloseTo(0.96);
+    expect(expertAccuracy([])(1, 1)).toBe(1);
+  });
+
+  it("pays only for models fooled, more where they were rarely fooled", () => {
+    const acc = expertAccuracy(cells);
+    const a = (question_id: string, category_id: number, model_id: number, wrong: boolean) =>
+      ({ question_id, code: question_id, category_id, category: String(category_id), model_id, model: `M${model_id}`, wrong });
+    const s = scoreExpert([a("q1", 1, 1, true), a("q1", 1, 2, false), a("q2", 2, 1, true), a("q3", 2, 1, false)], acc);
+    expect(s.questions).toBe(3);
+    expect(s.answers).toBe(4);
+    expect(s.fooled).toBe(2);
+    expect(s.points).toBeCloseTo(10 * 0.998 + 10 * 0.58, 1);
+    expect(s.byQuestion.map((q) => q.code)).toEqual(["q1", "q2", "q3"]);
+    expect(s.byQuestion[2].points).toBe(0);
+    expect(scoreExpert([], acc).points).toBe(0);
   });
 });
