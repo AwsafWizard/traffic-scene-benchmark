@@ -115,6 +115,10 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
   const hvm = humanVsModels();
   const agree = agreement();
   const hard = hardest(1);
+  // Fixed, whatever the filters: the full set with the fewest questions left out to put every model under 60%.
+  const under60 = view({ set: "", status: "all", drop: "every", target: 0.6 });
+  const under60Rows = under60.leaderboard();
+  const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
   const sections: { id: string; title: string; groups: GroupRow[]; label?: (key: string) => string; intro?: ReactNode }[] = [
     ...DIMENSIONS.map((d) => {
@@ -167,6 +171,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
     ["agreement", "Model agreement"],
     ["difficulty", "Question difficulty"],
     ["hardest", "Hardest questions"],
+    ["under60", "Full set with every model under 60%"],
   ];
 
   return (
@@ -569,6 +574,43 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
             </tbody>
           </Table>
         </details>
+      </Section>
+
+      <Section
+        id="under60"
+        title="Full set with every model under 60%"
+        intro={
+          <>
+            Always on all {under60.base.toLocaleString()} multiple-choice questions (both sets, every status), whatever the filters
+            above. Leaving out the questions most models got right first, {under60.removed.toLocaleString()} (
+            {p1(under60.removed / under60.base)}) have to go before every model is under 60%; {under60.facts.questions.toLocaleString()}{" "}
+            are kept. Chance on the kept questions is {p1(under60.facts.chance)}, so check the weaker models against it.
+          </>
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <th className={th}>Model</th>
+              <th className={`${th} text-right`}>Full set ({under60.base.toLocaleString()})</th>
+              <th className={`${th} text-right`}>After leaving out ({under60.facts.questions.toLocaleString()})</th>
+            </tr>
+          </thead>
+          <tbody>
+            {under60Rows.map((r) => (
+              <tr key={r.model.slug}>
+                <td className={`${td} font-medium`}>{r.model.name}</td>
+                <td className={`${td} ${num}`}>{p1(under60.baseAccs[bench.models.indexOf(r.model)])}</td>
+                <td className={`${td} ${num} font-medium`} title={`${(r.accuracy * 100).toFixed(2)}%`}>{p1(r.accuracy)}</td>
+              </tr>
+            ))}
+            <tr className="font-medium">
+              <td className={td}>Models&apos; mean</td>
+              <td className={`${td} ${num}`}>{p1(avg(under60.baseAccs))}</td>
+              <td className={`${td} ${num}`}>{p1(avg(under60Rows.map((r) => r.accuracy)))}</td>
+            </tr>
+          </tbody>
+        </Table>
       </Section>
 
       <p className="text-xs text-muted">
