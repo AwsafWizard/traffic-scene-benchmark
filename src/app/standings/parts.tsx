@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Meter } from "../ui/charts";
-import { RULES } from "./score";
+import { EXPERT, RULES, type ExpertScore } from "./score";
 
 /** The query string for a board. */
 export const boardQuery = (board: "overall" | number) => `?board=${board}`;
@@ -102,7 +102,7 @@ export function Rules() {
         <li>
           A sprint&apos;s score is {RULES.writingWeight * 100}% writing and {RULES.checkingWeight * 100}% checking. You&apos;re ranked in a sprint only if
           you both wrote and checked in it; a sprint where you did only one of them, or weren&apos;t in, doesn&apos;t count. The overall score is the
-          average of the closed sprints you&apos;re ranked in.
+          average of the closed sprints you&apos;re ranked in. Expert sprints are scored their own way and aren&apos;t part of it.
         </li>
       </ul>
     </details>
@@ -172,5 +172,49 @@ export function WritingTimeline({ writtenAt, target, start, deadline, end }: { w
         Running count of questions written. Red dots came after the deadline and don&apos;t count.
       </figcaption>
     </figure>
+  );
+}
+
+/** How an expert sprint is scored, in a few lines. */
+export function ExpertRules() {
+  return (
+    <details className="text-sm text-muted">
+      <summary className="cursor-pointer text-accent">How the score works in an expert sprint</summary>
+      <ul className="mt-2 list-disc space-y-1 pl-5">
+        <li>
+          Points come only from <b className="text-foreground">AI models fooled</b>: each model that gets one of your accepted questions wrong
+          earns you points. Nothing else counts: no targets, deadlines or penalties.
+        </li>
+        <li>
+          A fooled model is worth up to {EXPERT.pointsPerModel} points: {EXPERT.pointsPerModel} × how often that model was right on the
+          question&apos;s type before this sprint. Fooling a model on a type it gets right 95% of the time earns{" "}
+          {fmt(EXPERT.pointsPerModel * 0.95)}; on a type where it&apos;s already right only 40% of the time, {fmt(EXPERT.pointsPerModel * 0.4)}.
+          So finding a new weak spot pays more than piling onto a known one.
+        </li>
+        <li>
+          Only questions the checkers accepted count, so a question with a wrong answer earns nothing. Description questions aren&apos;t
+          allowed, since the models&apos; answers to them can&apos;t be marked.
+        </li>
+        <li>
+          The models answer once writing is over, so points appear after that. Expert sprints aren&apos;t part of the overall standings.
+        </li>
+      </ul>
+    </details>
+  );
+}
+
+/** "Fooled 23 of 40 model answers · 5 questions", with a bar. */
+export function ExpertBar({ e }: { e: ExpertScore | undefined }) {
+  if (!e?.answers) {
+    return <span className="text-xs text-muted sm:w-72">No model answers on accepted questions yet</span>;
+  }
+  const percent = (e.fooled / e.answers) * 100;
+  return (
+    <span className="flex items-center gap-2 text-xs text-muted sm:w-72">
+      <span className="shrink-0 whitespace-nowrap tabular-nums">
+        Fooled <b className="text-foreground">{e.fooled}</b> of {e.answers} model answers · {e.questions} question{e.questions === 1 ? "" : "s"}
+      </span>
+      <Meter value={percent} max={100} color="bg-violet-500" className="h-2 flex-1" />
+    </span>
   );
 }

@@ -4,7 +4,7 @@ import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
 import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
 import { setterStageSql } from "./sprints";
-import { RULES } from "@/app/standings/score";
+import { RULES, type BaselineCell, type ExpertAnswer } from "@/app/standings/score";
 import { jsonColumns } from "./one";
 import { revive } from "./revive";
 import { COMPLETE, MATCHED } from "./stats";
@@ -23,7 +23,8 @@ import { splitPath } from "./videos";
 
 /** The live sprint (at most one is in writing or verifying). */
 const liveSql = (): Fragment =>
-  sql`select id, name, status, writing_deadline, checking_deadline, writing_ended_at, writing_ended_at is not null as writing_stopped
+  sql`select id, name, status, kind, expert_quota, writing_deadline, checking_deadline, writing_ended_at,
+        writing_ended_at is not null as writing_stopped
       from sprints where status in ('writing', 'verifying')`;
 
 /** Whether the signed-in user only checks (grounds) in the live sprint. Needs `live`. */
@@ -32,28 +33,54 @@ const grounderSql = (): Fragment =>
 
 export interface TopicView {
   id: number;
-  category_code: string;
-  category_name: string;
+  /** Null for an expert's open topic: any subtype. */
+  category_code: string | null;
+  category_name: string | null;
   subtype_id: number | null;
   subtype_code: string | null;
   subtype_name: string | null;
   target: number;
   written: number;
-  subtypes: { id: number; code: string; name: string; verifiability: Verifiability; question_type: QuestionType }[];
+  subtypes: TopicSubtypeView[];
 }
+
+export interface TopicSubtypeView {
+  id: number;
+  code: string;
+  name: string;
+  verifiability: Verifiability;
+  question_type: QuestionType;
+  /** Its type, e.g. "3. Signs". */
+  category: string;
+}
+
+/**
+ * The subtypes topic `a` allows, as JSON for the write form: its type's active ones, or
+ * its one subtype; an expert's open topic allows every active subtype but descriptions.
+ * `own`, when editing, is the question's own subtype, kept even if it was since hidden.
+ */
+const topicSubtypesSql = (own?: Fragment): Fragment => {
+  const fits = sql`case when a.category_id is null then c2.active and not s2.system and s2.question_type <> 'description'
+                        else s2.category_id = a.category_id and (a.subtype_id is null or s2.id = a.subtype_id) end`;
+  const where = own
+    // As before for a topic of one subtype: that subtype, hidden or not.
+    ? sql`(${fits} and (s2.active or a.subtype_id is not null)) or (s2.id = ${own} and (a.category_id is null or ${fits}))`
+    : sql`s2.active and ${fits}`;
+  return sql`coalesce((
+        select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name, 'verifiability', s2.verifiability,
+                 'question_type', s2.question_type, 'category', c2.code || '. ' || c2.name) order by c2.sort, c2.code, s2.sort, s2.code)
+        from subtypes s2 join categories c2 on c2.id = s2.category_id
+        where ${where}), '[]')`;
+};
 
 /** The signed-in setter's topics in the live sprint, each with the subtypes it allows. Needs `live`. */
 const topicsSql = (): Fragment => sql`coalesce((
-  select json_agg(t order by t.category_sort, t.category_code, t.subtype_sort nulls first) from (
+  select json_agg(t order by t.category_sort nulls first, t.category_code nulls first, t.subtype_sort nulls first) from (
     select a.id, c.code as category_code, c.name as category_name, c.sort as category_sort,
       a.subtype_id, st.code as subtype_code, st.name as subtype_name, st.sort as subtype_sort, a.target,
       (select count(*) from questions q where q.assignment_id = a.id and q.status <> 'dropped')::int as written,
-      coalesce((
-        select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
-                 'verifiability', s2.verifiability, 'question_type', s2.question_type) order by s2.sort, s2.code)
-        from subtypes s2
-        where s2.active and s2.category_id = a.category_id and (a.subtype_id is null or s2.id = a.subtype_id)), '[]') as subtypes
-    from assignments a join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
+      ${topicSubtypesSql()} as subtypes
+    from assignments a left join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
     where a.sprint_id = (select id from live) and a.annotator_id = (select id from me)) t), '[]')`;
 
 export interface ImageRow extends StoredImage {
@@ -92,6 +119,9 @@ type LiveSprint = {
   id: number;
   name: string;
   status: "writing" | "verifying";
+  kind: "standard" | "expert";
+  /** In an expert sprint, how many questions each expert writes. */
+  expert_quota: number | null;
   /** ISO timestamps: they arrive inside JSON. */
   writing_deadline: string | null;
   checking_deadline: string | null;
@@ -211,16 +241,10 @@ export async function editQuestionData(questionId: string) {
       (select row_to_json(t) from (
         select q.id, q.code, q.author_id, q.assignment_id, q.subtype_id, q.status, q.resolution, q.admin_note,
           q.prompt, q.question_type, q.options, q.correct_option, q.verifiability, q.marks, q.image_id, ${setterStageSql()} as sprint_status,
-          coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)') as label,
-          coalesce((
-            select json_agg(json_build_object('id', s2.id, 'code', s2.code, 'name', s2.name,
-                     'verifiability', s2.verifiability, 'question_type', s2.question_type) order by s2.sort, s2.code)
-            from subtypes s2
-            where s2.category_id = a.category_id
-              and (case when a.subtype_id is not null then s2.id = a.subtype_id else (s2.active or s2.id = q.subtype_id) end)
-          ), '[]') as subtypes
+          coalesce(st.code || ' ' || st.name, c.code || '. ' || c.name || ' (whole type)', 'Any type (expert)') as label,
+          ${topicSubtypesSql(sql`q.subtype_id`)} as subtypes
         from questions q join sprints s on s.id = q.sprint_id join assignments a on a.id = q.assignment_id
-        join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
+        left join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
         where q.id = ${questionId} and q.author_id = (select id from me)) t) as question,
       ${imagesSql()} as images, ${videosSql()} as videos, ${tagGroupsSql()} as "tagGroups"`;
   return { ...row, user: annotatorOr(row.me), videos: withNames(row.videos) };
@@ -304,6 +328,7 @@ export interface StandingsSprint {
   id: number;
   name: string;
   status: string;
+  kind: "standard" | "expert";
   writing_started_at: Date | null;
   writing_deadline: Date | null;
   /** When writing ended, or now while it's still going. */
@@ -334,6 +359,10 @@ export interface StandingsFacts {
    * of the share of models that got each one wrong.
    */
   models: { sprint_id: number; user_id: string; questions: number; answered: number; wrong: number; fooled_share: number }[];
+  /** In expert sprints: every model's latest usable answer to each accepted MCQ, by setter. */
+  expert: (ExpertAnswer & { sprint_id: number; user_id: string })[];
+  /** In expert sprints: how each model did on each type before writing started. */
+  baselines: (BaselineCell & { sprint_id: number })[];
   /** What the admin set by hand where the record is missing or wrong; nulls are worked out. */
   corrections: {
     sprint_id: number; user_id: string; target: number | null; written_on_time: number | null;
@@ -356,7 +385,7 @@ const SCORED = sql`(select id from sprints where status <> 'setup')`;
 export function standingsParts() {
   return {
     st_sprints: sql`
-      select id, name, status, writing_started_at, writing_deadline, checking_deadline,
+      select id, name, status, kind, writing_started_at, writing_deadline, checking_deadline,
         verification_started_at as checking_start,
         case when writing_ended_at is not null then writing_ended_at
              when status = 'writing' then now()
@@ -415,6 +444,21 @@ export function standingsParts() {
         where q.sprint_id in ${SCORED} and q.status = 'accepted' and q.question_type <> 'description'
         group by q.id) per_question
       group by 1, 2`,
+    st_expert: sql`
+      select q.sprint_id, q.author_id as user_id, q.id as question_id, q.code, st.category_id,
+        c.code || '. ' || c.name as category, a.model_id, m.name as model, a.chosen_option <> q.correct_option as wrong
+      from questions q
+      join sprints s on s.id = q.sprint_id and s.kind = 'expert'
+      join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
+      join (select distinct on (question_id, model_id) question_id, model_id, chosen_option from model_answers
+            where error is null and chosen_option is not null
+            order by question_id, model_id, created_at desc) a on a.question_id = q.id
+      join models m on m.id = a.model_id
+      where q.sprint_id in ${SCORED} and q.status = 'accepted' and q.question_type <> 'description'
+      order by q.code, m.name`,
+    st_baselines: sql`
+      select sprint_id, model_id, category_id, answered, correct from expert_baselines
+      where sprint_id in ${SCORED} order by sprint_id, model_id, category_id`,
     st_corrections: sql`
       select sprint_id, user_id, target, written_on_time, late_minutes, rejected,
         checked_on_time, checking_late_minutes, note
@@ -432,6 +476,8 @@ export function standingsFrom(r: Record<keyof ReturnType<typeof standingsParts>,
     checks: r.st_checks,
     admin: r.st_admin,
     models: r.st_models,
+    expert: r.st_expert,
+    baselines: r.st_baselines,
     corrections: r.st_corrections,
   } as StandingsFacts;
 }

@@ -85,18 +85,25 @@ export async function myTopics(userId: string) {
     sprintAssignments(sprint.id, userId),
     sql<(TopicSubtype & { category_id: number })[]>`
       select id, code, name, verifiability, question_type, category_id from subtypes
-      where active and category_id in (
-        select category_id from assignments where sprint_id = ${sprint.id} and annotator_id = ${userId})
-      order by sort, code`,
+      where active and not system order by sort, code`,
   ]);
   const topics = assignments.map((a) => ({
     ...a,
-    subtypes: all.filter((s) => (a.subtype_id ? s.id === a.subtype_id : s.category_id === a.category_id)),
+    subtypes: all.filter((s) =>
+      a.subtype_id ? s.id === a.subtype_id : a.category_id ? s.category_id === a.category_id : s.question_type !== "description"),
   }));
   return { sprint, topics };
 }
 
 const QUESTION_TYPES: QuestionType[] = ["mcq", "true_false", "description"];
+
+/**
+ * Whether subtype `st` can be written on under topic `a`: in its type, or its subtype;
+ * an expert's open topic (no type) takes any subtype but descriptions and the system one.
+ */
+const fitsTopicSql = (): Fragment => sql`(case when a.category_id is null
+    then st.question_type <> 'description' and not st.system
+    else st.category_id = a.category_id and (a.subtype_id is null or st.id = a.subtype_id) end)`;
 
 export async function createQuestion(who: Who, assignmentId: number, input: QuestionInput): Promise<Result & { id?: string }> {
   // The subtype, read in the same statement, decides the question's type. So the
@@ -110,12 +117,15 @@ export async function createQuestion(who: Who, assignmentId: number, input: Ques
   const marks = parseMarks(input.marks);
   if (!marks.ok) return marks;
   const [ctx] = await sql<{
-    authed: boolean; sprint_status: string | null; assigned: boolean; verifiability: Verifiability | null;
+    authed: boolean; sprint_status: string | null; assigned: boolean; full: number | null; verifiability: Verifiability | null;
     question_type: QuestionType | null; own_image: boolean; missing: string[]; id: string | null;
   }[]>`
     with me as (${meSql(who)}),
     ctx as (
       select (select id from me where role = 'annotator') as me_id, s.id as sprint_id, ${setterStageSql()} as sprint_status, a.id is not null as assigned,
+        -- An expert's open topic holds no more than the sprint's quota: the quota when it's full.
+        case when a.category_id is null and (select count(*) from questions x where x.assignment_id = a.id and x.status <> 'dropped') >= a.target
+             then a.target end as full,
         st.verifiability, st.question_type,
         exists (select 1 from images where id = ${input.imageId}
                 and uploader_id = (select id from me where role = 'annotator')) as own_image,
@@ -128,8 +138,7 @@ export async function createQuestion(who: Who, assignmentId: number, input: Ques
       left join sprints s on s.status in ('writing', 'verifying')
       left join assignments a on a.id = ${assignmentId} and a.annotator_id = (select id from me where role = 'annotator')
         and a.sprint_id = s.id
-      left join subtypes st on st.id = ${input.subtypeId} and st.active and st.category_id = a.category_id
-        and (a.subtype_id is null or st.id = a.subtype_id)
+      left join subtypes st on st.id = ${input.subtypeId} and st.active and ${fitsTopicSql()}
       limit 1
     ),
     ins as (
@@ -138,17 +147,18 @@ export async function createQuestion(who: Who, assignmentId: number, input: Ques
       select ctx.sprint_id, ${assignmentId}, ctx.me_id, ${input.imageId}, ${input.subtypeId}, ctx.verifiability,
         ctx.question_type, v.c->>'prompt', v.c->'options', v.c->>'correct', ${sql.json(marks.marks)}
       from ctx cross join lateral (select (${sql.json(valid)}::jsonb) -> ctx.question_type::text as c) v
-      where ctx.me_id is not null and ctx.sprint_status = 'writing' and ctx.assigned and ctx.question_type is not null and ctx.own_image
+      where ctx.me_id is not null and ctx.sprint_status = 'writing' and ctx.assigned and ctx.full is null and ctx.question_type is not null and ctx.own_image
         and cardinality(ctx.missing) = 0 and v.c is not null
       returning id
     )
-    select ctx.me_id is not null as authed, ctx.sprint_status, ctx.assigned, ctx.verifiability, ctx.question_type, ctx.own_image, ctx.missing,
+    select ctx.me_id is not null as authed, ctx.sprint_status, ctx.assigned, ctx.full, ctx.verifiability, ctx.question_type, ctx.own_image, ctx.missing,
       (select id from ins) as id
     from ctx`;
   // Reported in the same order as the checks the insert made.
   if (!ctx.authed) return fail("Your session has ended. Sign in again.");
   if (ctx.sprint_status !== "writing") return fail("Writing is closed right now.");
   if (!ctx.assigned) return fail("That topic isn't assigned to you.");
+  if (ctx.full !== null) return fail(`You've written all ${ctx.full} of your questions. Edit one, or ask the admin to reject one to free its place.`);
   if (!ctx.question_type || !ctx.verifiability) return fail("Pick a subtype from your topic.");
   const content = contents[ctx.question_type];
   if (!content.ok) return content;
@@ -190,8 +200,7 @@ export async function updateQuestion(
     from me
     left join questions q on q.id = ${questionId} and q.author_id = me.id
     left join sprints s on s.id = q.sprint_id left join assignments a on a.id = q.assignment_id
-    left join subtypes st on st.id = ${input.subtypeId} and st.category_id = a.category_id
-      and (a.subtype_id is null or st.id = a.subtype_id)
+    left join subtypes st on st.id = ${input.subtypeId} and ${fitsTopicSql()}
     where me.role = 'annotator'`;
   if (!q) return fail("Your session has ended. Sign in again.");
   if (!q.status) return fail("Question not found.");

@@ -375,7 +375,8 @@ export async function saveTagAction(_prev: AdminState, form: FormData): Promise<
 
 export async function createSprintAction(_prev: AdminState, form: FormData): Promise<AdminState> {
   const me = await admin();
-  const result = await createSprint(me.id, text(form, "name"), num(form, "sample_pct"));
+  const expert = text(form, "kind") === "expert" ? { quota: num(form, "quota") } : null;
+  const result = await createSprint(me.id, text(form, "name"), num(form, "sample_pct"), expert);
   if (!result.ok) return { error: result.error };
   redirect(`/admin/sprints/${result.id}`);
 }
@@ -384,7 +385,7 @@ export async function updateSprintAction(_prev: AdminState, form: FormData): Pro
   return guarded(async () => {
     const me = await admin();
     const id = num(form, "sprint_id");
-    const result = await updateSprint(me.id, id, text(form, "name"), num(form, "sample_pct"));
+    const result = await updateSprint(me.id, id, text(form, "name"), num(form, "sample_pct"), form.has("quota") ? num(form, "quota") : undefined);
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/sprints/${id}`);
     return { ok: "Saved." };
@@ -409,11 +410,14 @@ export async function addAssignmentAction(_prev: AdminState, form: FormData): Pr
   return guarded(async () => {
     const me = await admin();
     const sprintId = num(form, "sprint_id");
-    // "topic" is "c:<category id>" for a whole type or "s:<subtype id>" for one subtype.
+    // "topic" is "c:<category id>" for a whole type, "s:<subtype id>" for one subtype,
+    // or "open" for an expert in an expert sprint (any subtype).
     const [kind, rawId] = text(form, "topic").split(":");
-    let categoryId = Number(rawId);
+    let categoryId: number | null = Number(rawId);
     let subtypeId: number | null = null;
-    if (kind === "s") {
+    if (kind === "open") {
+      categoryId = null;
+    } else if (kind === "s") {
       const [row] = await sql<{ category_id: number }[]>`select category_id from subtypes where id = ${Number(rawId)}`;
       if (!row) return { error: "Pick a topic." };
       categoryId = row.category_id;
@@ -429,7 +433,7 @@ export async function addAssignmentAction(_prev: AdminState, form: FormData): Pr
     });
     if (!result.ok) return { error: result.error };
     revalidatePath(`/admin/sprints/${sprintId}`);
-    return { ok: "Topic assigned." };
+    return { ok: categoryId === null ? "Expert added." : "Topic assigned." };
   });
 }
 

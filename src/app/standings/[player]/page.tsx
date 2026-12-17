@@ -6,9 +6,9 @@ import { Notice, PageHeader, pct } from "../../ui/components";
 import { card, link, td, th } from "../../ui/styles";
 import { buildBoard, pickBoard, type SprintEntry } from "../board";
 import { LiveRefresh } from "../Live";
-import { boardQuery, fmt, Line, PercentBar, seconds, span, tone, when, WritingTimeline, YouBadge } from "../parts";
+import { boardQuery, ExpertBar, ExpertRules, fmt, Line, PercentBar, seconds, span, tone, when, WritingTimeline, YouBadge } from "../parts";
 import { showRealNames } from "../realNames";
-import { RULES } from "../score";
+import { EXPERT, RULES } from "../score";
 
 /**
  * One person's standing on one board, in full: how their score was made and what
@@ -44,10 +44,71 @@ export default async function PlayerStanding({ params, searchParams }: PageProps
             </span>
           </span>
         }
-        actions={<div className={`text-4xl font-bold tabular-nums ${tone(p.score)}`}>{fmt(p.score)}</div>}
+        actions={
+          <div className={`text-4xl font-bold tabular-nums ${board.sprint?.kind === "expert" ? "" : tone(p.score)}`}>
+            {fmt(p.score)}
+            {board.sprint?.kind === "expert" && <span className="text-base font-normal text-muted"> pts</span>}
+          </div>
+        }
       />
-      {board.id === "overall" ? <Overall entries={p.entries} score={p.score} openSprints={isAdmin || isMe} /> : <SprintDetail e={p.entries[0]} showNote={isAdmin || isMe} />}
+      {board.id === "overall" ? (
+        <Overall entries={p.entries} score={p.score} openSprints={isAdmin || isMe} />
+      ) : p.entries[0].result.expert ? (
+        <ExpertDetail e={p.entries[0]} showQuestions={isAdmin || isMe} />
+      ) : (
+        <SprintDetail e={p.entries[0]} showNote={isAdmin || isMe} />
+      )}
     </div>
+  );
+}
+
+/** An expert sprint: the models each accepted question fooled, and what each was worth. */
+function ExpertDetail({ e, showQuestions }: { e: SprintEntry; showQuestions: boolean }) {
+  const x = e.result.expert!;
+  const q = e.quality;
+  return (
+    <>
+      <ExpertRules />
+      <section className={`${card} space-y-3 p-4`}>
+        <ExpertBar e={x} />
+        <dl className="grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
+          <Line label="Questions written" value={e.writtenAt.length} />
+          <Line label="Accepted by the checkers" value={q.accepted} />
+          <Line label="Flagged by the checkers" value={q.flagged} />
+          <Line label="Accepted questions the models answered" value={x.questions} />
+          <Line label="Model answers fooled" value={`${x.fooled} of ${x.answers}`} />
+          <Line label="Points" value={<b>{fmt(x.points)}</b>} />
+        </dl>
+      </section>
+      {showQuestions && x.byQuestion.length > 0 && (
+        <div className={`${card} overflow-x-auto`}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className={th}>Question</th>
+                <th className={th}>Type</th>
+                <th className={th}>Models fooled (points each, up to {EXPERT.pointsPerModel})</th>
+                <th className={`${th} text-right`}>Points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {x.byQuestion.map((row) => (
+                <tr key={row.id}>
+                  <td className={`${td} whitespace-nowrap tabular-nums`}>{row.code}</td>
+                  <td className={`${td} whitespace-nowrap`}>{row.category}</td>
+                  <td className={td}>
+                    <span className="text-muted">{row.fooled.length} of {row.answered}</span>
+                    {row.fooled.length > 0 && ": "}
+                    {row.fooled.map((f) => `${f.model} ${fmt(f.points)}`).join(", ")}
+                  </td>
+                  <td className={`${td} text-right font-medium tabular-nums`}>{fmt(row.points)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }
 

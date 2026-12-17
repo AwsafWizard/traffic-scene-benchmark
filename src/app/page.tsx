@@ -85,9 +85,11 @@ export default async function Home() {
               {topics.map((t) => (
                 <div key={t.id} className={`${card} space-y-3 p-4`}>
                   <div>
-                    <div className="text-xs text-muted">Type {t.category_code}</div>
+                    <div className="text-xs text-muted">{t.category_code ? `Type ${t.category_code}` : "Expert sprint"}</div>
                     <div className="font-medium">
-                      {t.subtype_id ? `${t.subtype_code} ${t.subtype_name}` : `${t.category_code}. ${t.category_name} (whole type)`}
+                      {t.subtype_id
+                        ? `${t.subtype_code} ${t.subtype_name}`
+                        : t.category_code ? `${t.category_code}. ${t.category_name} (whole type)` : "Any type: questions the AI models get wrong"}
                     </div>
                   </div>
                   <Progress value={t.written} max={t.target} />
@@ -95,7 +97,7 @@ export default async function Home() {
                     <span className="text-muted">
                       {t.written} of {t.target} written
                     </span>
-                    {!sprint.writing_stopped && (
+                    {!sprint.writing_stopped && (t.category_code !== null || t.written < t.target) && (
                       <Link href={`/write?topic=${t.id}`} className={button}>
                         <PenLine className={icon} aria-hidden="true" /> Write
                       </Link>

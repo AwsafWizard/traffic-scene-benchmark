@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
 import {
-  getSprintSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
-  type Assignment, type Sprint, type SprintGrounder, type TeamMember,
+  expertBaselineSql, getSprintSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
+  type Assignment, type BaselineRow, type Sprint, type SprintGrounder, type TeamMember,
 } from "@/server/sprints";
+import { EXPERT, expertAccuracy } from "../../../standings/score";
 import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
@@ -100,6 +101,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     grounders: sprintGroundersSql(id),
     team: sprintTeamSql(id),
     live: liveSprintSql(),
+    baseline: expertBaselineSql(id),
     counts: sql`
       select
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
@@ -126,6 +128,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const live = (rows.live[0] as Sprint | undefined) ?? null;
   const counts = rows.counts[0] as { written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number };
   const checkerLoad = rows.checkerLoad as { checker_id: string; total: number; done: number }[];
+  const baseline = rows.baseline as BaselineRow[];
+  const expert = sprint.kind === "expert";
   // Another sprint that is live blocks resuming this one.
   const liveNow = live && live.id !== id ? live : null;
 
@@ -155,8 +159,10 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const groups: { code: string; name: string; rows: Assignment[] }[] = [];
   for (const a of assignments) {
     const last = groups.at(-1);
-    if (last?.code === a.category_code) last.rows.push(a);
-    else groups.push({ code: a.category_code, name: a.category_name, rows: [a] });
+    // An expert's open topic has no type: they all go in one group.
+    const code = a.category_code ?? "*";
+    if (last?.code === code) last.rows.push(a);
+    else groups.push({ code, name: a.category_name ?? "Any type", rows: [a] });
   }
 
   // Everyone taking part: writers, the grounding team and grounders.
@@ -194,8 +200,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         sub={
           <>
             <StatusBadge status={sprint.status} />
-            {sprint.paused_from && <> during {sprint.paused_from}</>} · created {sprint.created_at.toLocaleDateString()} · model-check sample{" "}
-            {sprint.model_sample_pct}%
+            {sprint.paused_from && <> during {sprint.paused_from}</>} · created {sprint.created_at.toLocaleDateString()} ·{" "}
+            {expert ? <>expert sprint · {sprint.expert_quota} questions per expert</> : <>model-check sample {sprint.model_sample_pct}%</>}
           </>
         }
         actions={
@@ -220,8 +226,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           }
         />
         <Stat
-          label="Topics"
-          value={<>{topicsMet}<span className="text-base font-normal text-muted"> / {assignments.length} met</span></>}
+          label={expert ? "Experts done" : "Topics"}
+          value={<>{topicsMet}<span className="text-base font-normal text-muted"> / {assignments.length}{expert ? "" : " met"}</span></>}
           sub={`${writerIds.size} writer${writerIds.size === 1 ? "" : "s"} · ${grounders.length} grounder${grounders.length === 1 ? "" : "s"}`}
         />
         {verificationStarted ? (
@@ -249,11 +255,14 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
       <section className={`${card} space-y-3 p-5`}>
         {sprint.status === "setup" && (
           <>
-            <h2 className="font-medium">Next: assign topics, then start writing</h2>
-            <p className="text-sm text-muted">Annotators see nothing until writing starts.</p>
+            <h2 className="font-medium">Next: {expert ? "add the experts" : "assign topics"}, then start writing</h2>
+            <p className="text-sm text-muted">
+              Annotators see nothing until writing starts.
+              {expert && " Starting writing also freezes how each model has done on each type so far, which sets what fooling it there is worth."}
+            </p>
             <ActionForm action={sprintOpAction}>
               {hidden}{op("start_writing")}
-              <SubmitButton className={button} pending="Starting…" confirm="Start writing? Annotators will see their topics."><PenLine className={icon} aria-hidden="true" /> Start writing</SubmitButton>
+              <SubmitButton className={button} pending="Starting…" confirm={expert ? "Start writing? Experts will see the sprint, and each model's record so far is frozen for scoring." : "Start writing? Annotators will see their topics."}><PenLine className={icon} aria-hidden="true" /> Start writing</SubmitButton>
             </ActionForm>
           </>
         )}
@@ -415,9 +424,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-medium">Topics</h2>
+          <h2 className="font-medium">{expert ? "Experts" : "Topics"}</h2>
           <span className="text-xs text-muted">
-            {assignments.length} topic{assignments.length === 1 ? "" : "s"} in {groups.length} type{groups.length === 1 ? "" : "s"}
+            {expert
+              ? `${assignments.length} expert${assignments.length === 1 ? "" : "s"}, ${sprint.expert_quota} question${sprint.expert_quota === 1 ? "" : "s"} each, on any type`
+              : `${assignments.length} topic${assignments.length === 1 ? "" : "s"} in ${groups.length} type${groups.length === 1 ? "" : "s"}`}
           </span>
         </div>
         {offTopic > 0 && (
@@ -431,22 +442,22 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           <table className="w-full text-sm">
             <thead>
               <tr>
-                <th className={th}>Topic</th>
-                <th className={th}>Annotator</th>
+                <th className={th}>{expert ? "Writes on" : "Topic"}</th>
+                <th className={th}>{expert ? "Expert" : "Annotator"}</th>
                 <th className={th}>Written</th>
                 <th className={th}>Outcome</th>
                 <th className={th}></th>
               </tr>
             </thead>
             <tbody>
-              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={5}>No topics assigned yet.</td></tr>}
+              {assignments.length === 0 && <tr><td className={`${td} text-muted`} colSpan={5}>{expert ? "No experts added yet." : "No topics assigned yet."}</td></tr>}
               {groups.map((g) => {
                 const written = g.rows.reduce((n, a) => n + a.written, 0);
                 const target = g.rows.reduce((n, a) => n + a.target, 0);
                 return [
                   <tr key={`type-${g.code}`} className="bg-background/60">
                     <td className="border-t border-line px-3 py-2" colSpan={2}>
-                      <span className="font-medium">{g.code}. {g.name}</span>
+                      <span className="font-medium">{g.code === "*" ? g.name : `${g.code}. ${g.name}`}</span>
                     </td>
                     <td className="border-t border-line px-3 py-2" colSpan={3}>
                       <div className="flex max-w-56 items-center gap-2">
@@ -460,8 +471,10 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                       <td className={`${td} pl-6`}>
                         {a.subtype_id ? (
                           <><span className="text-muted tabular-nums">{a.subtype_code}</span> {a.subtype_name}</>
-                        ) : (
+                        ) : a.category_code ? (
                           <span className="text-muted">Whole type ({a.category_code})</span>
+                        ) : (
+                          <span className="text-muted">Any subtype but descriptions</span>
                         )}
                         {a.off_topic > 0 && (
                           <span className="ml-1.5 inline-block rounded border border-amber-500/30 bg-amber-500/10 px-1.5 text-xs text-amber-700 dark:text-amber-400">
@@ -473,7 +486,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                       <td className={`${td} w-52`}>
                         <div className="flex items-center gap-2">
                           <TargetBar value={a.written} max={a.target} />
-                          {editableTopics ? (
+                          {editableTopics && !expert ? (
                             <ActionForm action={sprintOpAction} className="flex items-center gap-1">
                               {hidden}{op("target")}
                               <input type="hidden" name="assignment_id" value={a.id} />
@@ -513,6 +526,19 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           assignable.length === 0 ? (
             <Notice>Create annotator accounts first, on the <Link href="/admin/annotators" className="underline">Annotators</Link> page.</Notice>
           ) : (
+            expert ? (
+              <ActionForm action={addAssignmentAction} className={`${card} grid gap-3 p-5 sm:grid-cols-[1fr_auto] sm:items-end`}>
+                {hidden}
+                <input type="hidden" name="topic" value="open" />
+                <div>
+                  <label className={label} htmlFor="annotator_id">Add an expert</label>
+                  <select id="annotator_id" name="annotator_id" className={select} required>
+                    {assignable.filter((p) => !writerIds.has(p.id)).map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                  </select>
+                </div>
+                <SubmitButton pending="Adding…"><UserPlus className={icon} aria-hidden="true" /> Add</SubmitButton>
+              </ActionForm>
+            ) : (
             <ActionForm action={addAssignmentAction} className={`${card} grid gap-3 p-5 sm:grid-cols-[1fr_2fr_7rem_auto] sm:items-end`}>
               {hidden}
               <div>
@@ -538,9 +564,12 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               </div>
               <SubmitButton pending="Adding…">Assign</SubmitButton>
             </ActionForm>
+            )
           )
         )}
       </section>
+
+      {expert && <Baseline sprint={sprint} rows={baseline} />}
 
       <section className="space-y-3">
         <div>
@@ -701,13 +730,77 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <label className={label}>Name</label>
             <input name="name" defaultValue={sprint.name} className={input} />
           </div>
-          <div>
-            <label className={label}>Model-check sample %</label>
-            <input name="sample_pct" type="number" min={1} max={100} defaultValue={sprint.model_sample_pct} className={input} />
-          </div>
+          {expert ? (
+            <div>
+              <label className={label}>Questions per expert</label>
+              <input name="quota" type="number" min={1} max={100} defaultValue={sprint.expert_quota ?? 5} className={input} />
+            </div>
+          ) : (
+            <div>
+              <label className={label}>Model-check sample %</label>
+              <input name="sample_pct" type="number" min={1} max={100} defaultValue={sprint.model_sample_pct} className={input} />
+            </div>
+          )}
           <SubmitButton>Save</SubmitButton>
         </ActionForm>
       </details>
     </div>
+  );
+}
+
+/**
+ * An expert sprint's price list: what fooling each model on each type is worth, from
+ * how it had done there before writing started (frozen then).
+ */
+function Baseline({ sprint, rows }: { sprint: Sprint; rows: BaselineRow[] }) {
+  const accuracy = expertAccuracy(rows);
+  const models = [...new Map(rows.map((r) => [r.model_id, r.model])).entries()];
+  const types = [...new Map(rows.map((r) => [r.category_id, `${r.category_code}. ${r.category_name}`])).entries()];
+  const cell = new Map(rows.map((r) => [`${r.model_id}:${r.category_id}`, r]));
+  const worth = (m: number, c: number) => Math.round(EXPERT.pointsPerModel * accuracy(m, c) * 10) / 10;
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-medium">What fooling a model is worth</h2>
+        <span className="text-xs text-muted">
+          {sprint.writing_started_at ? `Frozen ${sprint.writing_started_at.toLocaleString()}` : "Frozen when writing starts"}
+        </span>
+      </div>
+      <p className="text-sm text-muted">
+        Points for each model an accepted question fools: {EXPERT.pointsPerModel} × that model&apos;s accuracy on the type in earlier
+        sprints, leaning on its overall accuracy where it had answered few. Types and models not listed are worth the model&apos;s
+        overall accuracy (or the full {EXPERT.pointsPerModel} with no record at all).
+      </p>
+      {!sprint.writing_started_at ? null : rows.length === 0 ? (
+        <Notice>No model had answered an accepted question when writing started, so every model fooled is worth the full {EXPERT.pointsPerModel} points.</Notice>
+      ) : (
+        <div className={`${card} overflow-x-auto`}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr>
+                <th className={th}>Type</th>
+                {models.map(([id, name]) => <th key={id} className={`${th} text-right`}>{name}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {types.map(([c, name]) => (
+                <tr key={c}>
+                  <td className={`${td} whitespace-nowrap`}>{name}</td>
+                  {models.map(([m]) => {
+                    const r = cell.get(`${m}:${c}`);
+                    return (
+                      <td key={m} className={`${td} text-right tabular-nums`} title={r ? `Right on ${r.correct} of ${r.answered} before the sprint` : "No answers on this type before the sprint"}>
+                        {worth(m, c)}
+                        {!r && <span className="text-muted">*</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

@@ -21,15 +21,25 @@ import type { Option } from "./questions";
  * kept in `paused_from`). A paused sprint isn't live, so annotators can't see,
  * write or check in it, and the admin can start another sprint meanwhile.
  * Resuming puts it back in its stage, once no other sprint is live.
+ *
+ * An expert sprint (kind `expert`) runs the same stages, but nobody gets a topic:
+ * each expert gets an open one (no type, no subtype) and writes the sprint's quota of
+ * questions on any subtype. Writing starting freezes how every model has done on every
+ * type so far (expert_baselines): the standings pay for each model a question fools
+ * by that model's accuracy on the question's type.
  */
 
 export type SprintStatus = "setup" | "writing" | "paused" | "verifying" | "closed";
 export type PausableStage = "writing" | "verifying";
+export type SprintKind = "standard" | "expert";
 
 export interface Sprint {
   id: number;
   name: string;
   status: SprintStatus;
+  kind: SprintKind;
+  /** In an expert sprint, how many questions each expert writes; null otherwise. */
+  expert_quota: number | null;
   model_sample_pct: number;
   created_at: Date;
   writing_started_at: Date | null;
@@ -53,9 +63,10 @@ export interface Assignment {
   sprint_id: number;
   annotator_id: string;
   annotator_name: string;
-  category_id: number;
-  category_code: string;
-  category_name: string;
+  /** Null for an expert's open topic: any subtype. */
+  category_id: number | null;
+  category_code: string | null;
+  category_name: string | null;
   subtype_id: number | null;
   subtype_code: string | null;
   subtype_name: string | null;
@@ -123,29 +134,61 @@ export const sprintAssignmentsSql = (sprintId: number, annotatorId?: string): Fr
       count(q.id) filter (where q.status = 'accepted')::int as accepted,
       count(q.id) filter (where q.status = 'flagged')::int as flagged,
       count(q.id) filter (where q.status = 'checking')::int as checking,
-      count(q.id) filter (where q.status <> 'dropped' and not (q.subtype_id = a.subtype_id
+      count(q.id) filter (where q.status <> 'dropped' and not (a.category_id is null or q.subtype_id = a.subtype_id
         or (a.subtype_id is null and qs.category_id = a.category_id)))::int as off_topic
     from assignments a
     join users u on u.id = a.annotator_id
-    join categories c on c.id = a.category_id
+    left join categories c on c.id = a.category_id
     left join subtypes st on st.id = a.subtype_id
     left join questions q on q.assignment_id = a.id
     left join subtypes qs on qs.id = q.subtype_id
     where a.sprint_id = ${sprintId} and ${annotatorId ? sql`a.annotator_id = ${annotatorId}` : sql`true`}
     group by a.id, u.display_name, c.code, c.name, c.sort, st.code, st.name, st.sort
-    order by c.sort, c.code, st.sort nulls first, u.display_name`;
+    order by c.sort nulls first, c.code nulls first, st.sort nulls first, u.display_name`;
 
-export async function createSprint(adminId: string, name: string, samplePct: number): Promise<Result & { id?: number }> {
+const validQuota = (n: number) => Number.isInteger(n) && n >= 1 && n <= 100;
+const quotaError = "Questions per expert is a whole number from 1 to 100.";
+
+/**
+ * A new sprint. An expert sprint has a quota (questions per expert) in place of
+ * targets, and every one of its multiple-choice questions goes to the models (a
+ * 100% sample), since that is all it is scored on.
+ */
+export async function createSprint(
+  adminId: string,
+  name: string,
+  samplePct: number,
+  expert: { quota: number } | null = null,
+): Promise<Result & { id?: number }> {
   if (!name.trim()) return fail("Give the sprint a name.");
-  if (!(samplePct >= 1 && samplePct <= 100)) return fail("The model-check sample is 1–100%.");
+  if (expert && !validQuota(expert.quota)) return fail(quotaError);
+  if (!expert && !(samplePct >= 1 && samplePct <= 100)) return fail("The model-check sample is 1–100%.");
+  const pct = expert ? 100 : Math.round(samplePct);
   const [row] = await sql<{ id: number }[]>`
-    insert into sprints (name, model_sample_pct) values (${name.trim()}, ${Math.round(samplePct)}) returning id`;
-  await audit(adminId, "sprint.create", row.id, { name });
+    insert into sprints (name, model_sample_pct, kind, expert_quota)
+    values (${name.trim()}, ${pct}, ${expert ? "expert" : "standard"}, ${expert?.quota ?? null}) returning id`;
+  await audit(adminId, "sprint.create", row.id, { name, kind: expert ? "expert" : "standard", quota: expert?.quota ?? null });
   return { ok: true, id: row.id };
 }
 
-export async function updateSprint(adminId: string, id: number, name: string, samplePct: number): Promise<Result> {
+/** Renames a sprint and sets its sample, or for an expert sprint its quota, which every expert's target follows. */
+export async function updateSprint(adminId: string, id: number, name: string, samplePct: number, quota?: number): Promise<Result> {
   if (!name.trim()) return fail("Give the sprint a name.");
+  const sprint = await getSprint(id);
+  if (!sprint) return fail("Sprint not found.");
+  if (sprint.kind === "expert") {
+    const q = quota ?? sprint.expert_quota!;
+    if (!validQuota(q)) return fail(quotaError);
+    if (q !== sprint.expert_quota && sprint.status !== "setup" && stageOf(sprint) !== "writing") {
+      return fail("Questions per expert can only change before verification starts.");
+    }
+    await sql.begin(async (tx) => {
+      await tx`update sprints set name = ${name.trim()}, expert_quota = ${q} where id = ${id}`;
+      await tx`update assignments set target = ${q} where sprint_id = ${id}`;
+      await audit(adminId, "sprint.update", id, { name, quota: q }, tx);
+    });
+    return { ok: true };
+  }
   if (!(samplePct >= 1 && samplePct <= 100)) return fail("The model-check sample is 1–100%.");
   await sql`update sprints set name = ${name.trim()}, model_sample_pct = ${Math.round(samplePct)} where id = ${id}`;
   await audit(adminId, "sprint.update", id, { name, samplePct });
@@ -171,18 +214,30 @@ export async function setSprintDeadlines(
 export async function addAssignment(
   adminId: string,
   sprintId: number,
-  input: { annotatorId: string; categoryId: number; subtypeId: number | null; target: number },
+  input: { annotatorId: string; categoryId: number | null; subtypeId: number | null; target: number },
 ): Promise<Result> {
   const sprint = await getSprint(sprintId);
   if (!sprint || !["setup", "writing"].includes(sprint.status)) {
     return fail("Topics can only be assigned while the sprint is being set up or written.");
   }
-  if (!Number.isInteger(input.target) || input.target < 1 || input.target > 10000) return fail("Target is a whole number from 1.");
   const [annotator] = await sql`select 1 from users where id = ${input.annotatorId} and role = 'annotator' and active`;
   if (!annotator) return fail("Pick an active annotator.");
   if (await isGrounder(sprintId, input.annotatorId)) {
     return fail("That person is a grounder in this sprint: they only check, so they can't be given a topic here.");
   }
+  if (sprint.kind === "expert") {
+    // One open topic per expert, with the sprint's quota as its target.
+    const [row] = await sql<{ id: number }[]>`
+      insert into assignments (sprint_id, annotator_id, category_id, subtype_id, target)
+      select ${sprintId}, ${input.annotatorId}, null, null, ${sprint.expert_quota!}
+      where not exists (select 1 from assignments where sprint_id = ${sprintId} and annotator_id = ${input.annotatorId})
+      returning id`;
+    if (!row) return fail("That person is already an expert in this sprint.");
+    await audit(adminId, "assignment.add", row.id, { sprintId, annotatorId: input.annotatorId, expert: true });
+    return { ok: true };
+  }
+  if (!Number.isInteger(input.target) || input.target < 1 || input.target > 10000) return fail("Target is a whole number from 1.");
+  if (input.categoryId === null) return fail("Pick a type.");
   const [category] = await sql`select 1 from categories where id = ${input.categoryId}`;
   if (!category) return fail("Pick a type.");
   if (input.subtypeId) {
@@ -204,7 +259,10 @@ export async function addAssignment(
 
 export async function updateAssignmentTarget(adminId: string, assignmentId: number, target: number): Promise<Result> {
   if (!Number.isInteger(target) || target < 1 || target > 10000) return fail("Target is a whole number from 1.");
-  await sql`update assignments set target = ${target} where id = ${assignmentId}`;
+  const [row] = await sql<{ id: number }[]>`
+    update assignments a set target = ${target} from sprints s
+    where a.id = ${assignmentId} and s.id = a.sprint_id and s.kind = 'standard' returning a.id`;
+  if (!row) return fail("In an expert sprint everyone writes the same number of questions: change it in the sprint's settings.");
   await audit(adminId, "assignment.target", assignmentId, { target });
   return { ok: true };
 }
@@ -222,11 +280,50 @@ export async function startWriting(adminId: string, sprintId: number): Promise<R
   if (sprint?.status !== "setup") return fail("Only a sprint being set up can start writing.");
   if (await liveSprint()) return fail("Another sprint is still live. Close or pause it first.");
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from assignments where sprint_id = ${sprintId}`;
-  if (n === 0) return fail("Assign at least one topic first.");
-  await sql`update sprints set status = 'writing', writing_started_at = now() where id = ${sprintId}`;
-  await audit(adminId, "sprint.start_writing", sprintId);
+  if (n === 0) return fail(sprint.kind === "expert" ? "Add at least one expert first." : "Assign at least one topic first.");
+  await sql.begin(async (tx) => {
+    await tx`update sprints set status = 'writing', writing_started_at = now() where id = ${sprintId}`;
+    if (sprint.kind === "expert") {
+      await tx`delete from expert_baselines where sprint_id = ${sprintId}`;
+      await tx`${expertBaselineInsertSql(sprintId)}`;
+    }
+    await audit(adminId, "sprint.start_writing", sprintId, undefined, tx);
+  });
   return { ok: true };
 }
+
+/**
+ * Freezes how each model has done on each type so far, for an expert sprint: every
+ * accepted multiple-choice question in the other sprints, each model's latest usable
+ * answer (the same answers the standings count).
+ */
+const expertBaselineInsertSql = (sprintId: number): Fragment => sql`
+    insert into expert_baselines (sprint_id, model_id, category_id, answered, correct)
+    select ${sprintId}, a.model_id, st.category_id, count(*)::int,
+      count(*) filter (where a.chosen_option = q.correct_option)::int
+    from questions q
+    join subtypes st on st.id = q.subtype_id
+    join (select distinct on (question_id, model_id) question_id, model_id, chosen_option from model_answers
+          where error is null and chosen_option is not null
+          order by question_id, model_id, created_at desc) a on a.question_id = q.id
+    where q.sprint_id <> ${sprintId} and q.status = 'accepted' and q.question_type <> 'description'
+    group by a.model_id, st.category_id`;
+
+export interface BaselineRow {
+  model_id: number;
+  model: string;
+  category_id: number;
+  category_code: string;
+  category_name: string;
+  answered: number;
+  correct: number;
+}
+
+/** An expert sprint's frozen baseline, with names, for the admin. */
+export const expertBaselineSql = (sprintId: number): Fragment => sql`
+    select b.model_id, m.name as model, b.category_id, c.code as category_code, c.name as category_name, b.answered, b.correct
+    from expert_baselines b join models m on m.id = b.model_id join categories c on c.id = b.category_id
+    where b.sprint_id = ${sprintId} order by c.sort, c.code, m.sort, m.name`;
 
 /**
  * Stops writing now, however many questions are in: setters can no longer write or

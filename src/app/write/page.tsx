@@ -36,11 +36,27 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
 
   const formTopics: FormTopic[] = topics.map((t) => ({
     assignmentId: t.id,
-    label: t.subtype_id ? `${t.subtype_code} ${t.subtype_name}` : `${t.category_code}. ${t.category_name} (whole type)`,
+    label: t.subtype_id
+      ? `${t.subtype_code} ${t.subtype_name}`
+      : t.category_code ? `${t.category_code}. ${t.category_name} (whole type)` : "Any type (expert)",
     written: t.written,
     target: t.target,
+    expert: t.category_code === null,
     subtypes: t.subtypes,
   }));
+  // An expert who has written their whole quota has nothing left to write (they can still edit).
+  const expertTopic = formTopics.find((t) => t.expert);
+  if (expertTopic && formTopics.length === 1 && expertTopic.written >= expertTopic.target) {
+    return (
+      <>
+        <PageHeader title="Write a question" />
+        <Notice>
+          You&apos;ve written all {expertTopic.target} of your questions for this sprint. You can still change them from{" "}
+          <Link href="/questions" className="underline">My questions</Link>.
+        </Notice>
+      </>
+    );
+  }
   const images: FormImage[] = myImages.map((i) => ({
     id: i.id,
     src: imageSrc(i, 900),
@@ -64,7 +80,11 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
     <>
       <PageHeader
         title="Write a question"
-        sub="Pick the subtype, choose or upload the image, then write the question and its answer. The subtype decides the kind of question: multiple choice, true/false or description."
+        sub={
+          sprint.kind === "expert"
+            ? `Expert sprint: write ${sprint.expert_quota} questions the AI models get wrong, on any type. You score only for the models your accepted questions fool, and fooling a model where it's usually right pays most. Make sure your answer is right: checkers verify it first.`
+            : "Pick the subtype, choose or upload the image, then write the question and its answer. The subtype decides the kind of question: multiple choice, true/false or description."
+        }
       />
       <QuestionForm
         mode="create"
