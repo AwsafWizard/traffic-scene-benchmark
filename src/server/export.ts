@@ -5,9 +5,12 @@ import type { Option } from "./questions";
 import { imageSrc } from "./storage";
 
 /**
- * The dataset as files. Image links are signed Cloudinary URLs, so anyone holding
- * an export can open those images: treat exports as private.
+ * The dataset as files. Image links are signed, so anyone holding an export can
+ * open those images: treat exports as private. R2 links stop working after about
+ * six days (R2 signs links for at most seven); export again for fresh ones.
  */
+
+const EXPORT_LINK_SECONDS = 6 * 24 * 60 * 60;
 
 export interface ExportFilters {
   sprintId: number | null;
@@ -67,7 +70,7 @@ export async function exportRecords(f: ExportFilters) {
       setter: q.setter as string,
       image: {
         id: q.image_id as string,
-        url: imageSrc({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version }),
+        url: imageSrc({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version }, undefined, EXPORT_LINK_SECONDS),
         width: q.width as number | null,
         height: q.height as number | null,
         source_repo: q.source_repo as string | null,

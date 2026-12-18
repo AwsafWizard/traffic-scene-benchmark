@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.."
 
 # Build the self-contained server (DATABASE_URL is only needed to import modules, never used).
 rm -rf .next/standalone
-# The CSP is fixed at build time, so it needs the server's R2 account ID (not a secret) to allow R2 videos.
+# The CSP is fixed at build time, so it needs the server's R2 account ID (not a secret) to allow R2 images and videos.
 R2_ACCOUNT_ID="$(ssh "$HOST" "sed -n 's/^R2_ACCOUNT_ID=//p' /etc/dhakadrive-vqa.env 2>/dev/null" || true)"
 DATABASE_URL=postgres://build:build@127.0.0.1:1/build NEXT_OUTPUT=standalone R2_ACCOUNT_ID="$R2_ACCOUNT_ID" npx next build
 cp -r .next/static .next/standalone/.next/static

@@ -10,7 +10,7 @@ ConditionPathExists=/etc/dhakadrive-vqa.env
 User=dhakadrive
 Group=dhakadrive
 WorkingDirectory=/opt/dhakadrive-vqa/current
-# DATABASE_URL, CLOUDINARY_*, HF_TOKEN, ENCRYPTION_KEY: root-only file, never in git.
+# DATABASE_URL, R2_*, CLOUDINARY_*, HF_TOKEN, ENCRYPTION_KEY: root-only file, never in git.
 EnvironmentFile=/etc/dhakadrive-vqa.env
 Environment=NODE_ENV=production
 # Only nginx talks to it; it is not reachable from the internet.

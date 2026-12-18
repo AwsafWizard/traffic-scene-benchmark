@@ -25,17 +25,20 @@ export async function api<T>(url: string, init?: { method?: string; body?: unkno
 }
 
 /**
- * POSTs a form with upload progress (0 to 1), which fetch can't report. Resolves
- * with the status and parsed JSON body; rejects only when the connection fails.
+ * Sends a form (POST) or a file (PUT) with upload progress (0 to 1), which fetch
+ * can't report. Resolves with the status and parsed JSON body, if any; rejects
+ * only when the connection fails.
  */
-export function postWithProgress(
+export function sendWithProgress(
+  method: "POST" | "PUT",
   url: string,
-  form: FormData,
+  body: FormData | Blob,
   onProgress: (fraction: number) => void,
 ): Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
+    xhr.open(method, url);
+    if (body instanceof Blob) xhr.setRequestHeader("Content-Type", body.type);
     xhr.timeout = 180_000;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
@@ -49,13 +52,13 @@ export function postWithProgress(
     };
     xhr.onerror = () => reject(new Error("The upload was interrupted. Check your connection, then retry."));
     xhr.ontimeout = () => reject(new Error("The upload took too long. Check your connection, then retry."));
-    xhr.send(form);
+    xhr.send(body);
   });
 }
 
 // An upload ticket fetched ahead of time, so an image goes straight to storage
-// instead of first asking our server for permission. Tickets are good for an hour;
-// one older than 50 minutes is replaced. Module-level: one per browser tab.
+// instead of first asking our server for permission. Tickets are good for 15
+// minutes; one older than 10 is replaced. Module-level: one per browser tab.
 let heldTicket: { at: number; promise: Promise<UploadTicket | { error: string }> } | null = null;
 
 export function prefetchTicket(): void {
@@ -66,7 +69,7 @@ export function prefetchTicket(): void {
 
 /** The ready ticket (or a fresh one), and starts fetching the next. */
 export async function takeTicket(): Promise<UploadTicket> {
-  const held = heldTicket && Date.now() - heldTicket.at < 50 * 60_000 ? heldTicket : null;
+  const held = heldTicket && Date.now() - heldTicket.at < 10 * 60_000 ? heldTicket : null;
   prefetchTicket();
   let got = held ? await held.promise.catch(() => null) : null;
   if (!got || "error" in got) got = await api<UploadTicket | { error: string }>("/api/write/uploads");

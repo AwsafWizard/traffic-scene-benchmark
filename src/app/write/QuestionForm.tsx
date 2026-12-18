@@ -10,8 +10,8 @@ import CopyQuestion from "../ui/CopyQuestion";
 import { questionText } from "../ui/questionText";
 import { ClipboardPaste, Image as ImageIcon, Plus, RotateCw, Save, Trash2, Upload, X } from "lucide-react";
 import { button, buttonSecondary, card, hint, icon, input, label, select } from "../ui/styles";
-import { api, postWithProgress, prefetchTicket, takeTicket } from "./api";
-import { encodeCanvas, extensionOf, MAX_SIDE } from "./encode";
+import { api, prefetchTicket, sendWithProgress, takeTicket } from "./api";
+import { encodeCanvas, extensionOf, MAX_SIDE, thumbnail } from "./encode";
 import MarkEditor from "./MarkEditor";
 import { PICK_COOKIE } from "./pickCookie";
 import type { LibraryVideo, VideoFrame } from "./VideoFramePicker";
@@ -42,6 +42,8 @@ function byCategory(subtypes: FormTopic["subtypes"]): [string, FormTopic["subtyp
 export interface FormImage {
   id: string;
   src: string;
+  /** A small copy for the picker grid; without one the grid shows `src`. */
+  thumb?: string;
   tagIds: number[];
   /** The video and second a captured frame came from. */
   sourceVideo?: string | null;
@@ -268,39 +270,32 @@ export default function QuestionForm({
         const blob = source ? file : await compress(file);
         if (blob.size > MAX_BYTES) throw new Error("That image is over 10 MB even after compression.");
         const ticket = await takeTicket();
-
-        const form = new FormData();
-        for (const [key, value] of Object.entries(ticket.fields)) form.append(key, value);
-        form.append("file", new File([blob], `scene.${extensionOf(blob)}`, { type: blob.type }));
-        if (ticket.mode === "local" && source) form.append("source", JSON.stringify(source));
         const setProgress = (progress: number) =>
           setImages((list) => list.map((i) => (i.id === tempId ? { ...i, progress } : i)));
-        setProgress(0);
-        const response = await postWithProgress(ticket.url, form, setProgress);
-        // Cloudinary answers {error: {message}}, our local route {error}.
-        const body = (response.body ?? {}) as { error?: { message?: string } | string; id?: string; [key: string]: unknown };
-        if (!response.ok) {
-          const reason = typeof body.error === "string" ? body.error : body.error?.message;
-          throw new Error(reason ?? `Upload failed (${response.status}).`);
-        }
 
         if (ticket.mode === "local") {
+          const form = new FormData();
+          form.append("file", new File([blob], `scene.${extensionOf(blob)}`, { type: blob.type }));
+          if (source) form.append("source", JSON.stringify(source));
+          setProgress(0);
+          const response = await sendWithProgress("POST", ticket.url, form, setProgress);
+          const body = (response.body ?? {}) as { error?: string; id?: string };
+          if (!response.ok) throw new Error(body.error ?? `Upload failed (${response.status}).`);
           id = String(body.id);
         } else {
+          // The image and a small copy for lists go to R2 side by side; then our server checks both arrived.
+          const { thumb, width, height } = await thumbnail(blob);
+          setProgress(0);
+          const [response, thumbResponse] = await Promise.all([
+            sendWithProgress("PUT", ticket.url, blob, setProgress),
+            sendWithProgress("PUT", ticket.thumbUrl, thumb, () => {}),
+          ]);
+          if (!response.ok || !thumbResponse.ok) {
+            throw new Error(`Storage refused the upload (${response.ok ? thumbResponse.status : response.status}).`);
+          }
           const registered = await api<{ id: string; src: string } | { error: string }>("/api/write/uploads", {
             method: "POST",
-            body: {
-              result: {
-                public_id: body.public_id,
-                version: body.version,
-                signature: body.signature,
-                width: body.width,
-                height: body.height,
-                bytes: body.bytes,
-                format: body.format,
-              },
-              source,
-            },
+            body: { upload: { key: ticket.key, width, height }, source },
           });
           if ("error" in registered) throw new Error(registered.error);
           id = registered.id;
@@ -825,7 +820,7 @@ export default function QuestionForm({
                     }`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={i.src} alt="" loading="lazy" className={`h-14 w-full object-cover ${i.status ? "opacity-60" : ""}`} />
+                    <img src={i.thumb ?? i.src} alt="" loading="lazy" className={`h-14 w-full object-cover ${i.status ? "opacity-60" : ""}`} />
                     {i.status === "uploading" && (
                       <>
                         <span className="absolute inset-0 flex items-center justify-center text-white drop-shadow">
