@@ -1,0 +1,149 @@
+[
+  {
+    "slug": "gpt-6-luna",
+    "name": "GPT-6 Luna",
+    "tier": "proprietary-fast",
+    "openrouter": "openai/gpt-6-luna",
+    "options": {
+      "reasoning": {
+        "effort": "minimal"
+      }
+    }
+  },
+  {
+    "slug": "gemini-4-hydrogen",
+    "name": "Gemini 4 Hydrogen (minimal thinking)",
+    "tier": "proprietary-fast",
+    "openrouter": "google/gemini-4-hydrogen",
+    "options": {
+      "reasoning": {
+        "effort": "minimal"
+      },
+      "temperature": 0
+    },
+    "note": "OpenRouter cannot disable reasoning for this model; lowest effort it accepts (decided 12 Dec)."
+  },
+  {
+    "slug": "claude-sonnet-5.5",
+    "name": "Claude Sonnet 5.5 (minimal thinking)",
+    "tier": "proprietary-fast",
+    "openrouter": "anthropic/claude-sonnet-5.5",
+    "options": {
+      "reasoning": {
+        "effort": "minimal"
+      }
+    },
+    "note": "OpenRouter cannot disable reasoning for this model; lowest effort it accepts (decided 12 Dec)."
+  },
+  {
+    "slug": "claude-opus-5.5",
+    "name": "Claude Opus 5.5 (minimal thinking)",
+    "tier": "proprietary-fast",
+    "openrouter": "anthropic/claude-opus-5.5",
+    "options": {
+      "reasoning": {
+        "effort": "minimal"
+      }
+    },
+    "note": "Same settings as Sonnet 5.5: OpenRouter cannot disable reasoning; lowest effort (added 12 Dec)."
+  },
+  {
+    "slug": "qwen4-max",
+    "name": "Qwen4-Max",
+    "tier": "proprietary-reasoning",
+    "openrouter": "qwen/qwen4-max",
+    "options": {
+      "reasoning": {
+        "effort": "high"
+      }
+    }
+  },
+  {
+    "slug": "qwen3.5-9b",
+    "name": "Qwen3.5-9B",
+    "tier": "open-small",
+    "openrouter": "qwen/qwen3.5-9b",
+    "options": {
+      "reasoning": {
+        "enabled": false
+      },
+      "temperature": 0,
+      "provider": {
+        "order": [
+          "DeepInfra"
+        ],
+        "allow_fallbacks": false
+      }
+    }
+  },
+  {
+    "slug": "gemma-4-31b",
+    "name": "Gemma 4 31B",
+    "tier": "open-large",
+    "openrouter": "google/gemma-4-31b-it",
+    "options": {
+      "temperature": 0,
+      "provider": {
+        "order": [
+          "Amazon Bedrock"
+        ],
+        "allow_fallbacks": false
+      }
+    }
+  },
+  {
+    "slug": "glm-5.3-flash",
+    "name": "GLM-5.3-Flash",
+    "tier": "open-large",
+    "openrouter": "z-ai/glm-5.3-flash",
+    "options": {
+      "reasoning": {
+        "effort": "minimal"
+      },
+      "provider": {
+        "order": [
+          "Z.AI"
+        ],
+        "allow_fallbacks": false
+      }
+    },
+    "note": "Z.AI cannot disable reasoning; run at lowest effort (decided 12 Dec)."
+  },
+  {
+    "slug": "mistral-large-4",
+    "name": "Mistral Large 4",
+    "tier": "open-large",
+    "openrouter": "mistralai/mistral-large-4-0",
+    "options": {
+      "reasoning": {
+        "effort": "low"
+      },
+      "temperature": 0,
+      "provider": {
+        "order": [
+          "Mistral"
+        ],
+        "allow_fallbacks": false
+      }
+    },
+    "note": "OpenRouter cannot disable reasoning for this model; lowest effort it accepts (decided 12 Dec). Mistral accepts only low/medium/high."
+  },
+  {
+    "slug": "deepseek-v4.1-flash",
+    "name": "DeepSeek-V4.1-Flash",
+    "tier": "open-reasoning",
+    "openrouter": "deepseek/deepseek-v4.1-flash-1017",
+    "options": {
+      "reasoning": {
+        "effort": "high"
+      },
+      "provider": {
+        "order": [
+          "DeepInfra"
+        ],
+        "allow_fallbacks": false
+      }
+    },
+    "note": "DeepSeek's own API is blocked by the account's no-training guardrail; served by DeepInfra (fp8)."
+  }
+]
