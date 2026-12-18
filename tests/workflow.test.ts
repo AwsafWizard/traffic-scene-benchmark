@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres:postgres@localhost:54329/postgres";
 const TEST_DB = "dhakavqa_test";
@@ -959,5 +959,61 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     const ann = board.players.find((p) => p.id === ids.ann)!;
     expect(ann.entries[0].result.expert).toMatchObject({ questions: 2, fooled: 2 });
     expect(ann.score).toBeGreaterThan(0);
+  });
+
+  it("records an R2 upload only once the image and its thumbnail are there, in the uploader's own folder", async () => {
+    for (const [name, value] of Object.entries({
+      R2_ACCOUNT_ID: "acct", R2_BUCKET: "bucket", R2_ACCESS_KEY_ID: "r", R2_SECRET_ACCESS_KEY: "r",
+      R2_UPLOAD_ACCESS_KEY_ID: "w", R2_UPLOAD_SECRET_ACCESS_KEY: "w",
+    })) vi.stubEnv(name, value);
+    // What "R2" holds, by key; HEADs read it, DELETEs empty it.
+    const objects = new Map<string, { type: string; bytes: number }>();
+    const deleted: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const key = decodeURIComponent(new URL(url).pathname.replace(/^\/bucket\//, ""));
+      if (init?.method === "DELETE") {
+        deleted.push(key);
+        objects.delete(key);
+        return new Response(null, { status: 204 });
+      }
+      const object = objects.get(key);
+      if (!object) return new Response(null, { status: 404 });
+      return new Response(null, { headers: { "content-type": object.type, "content-length": String(object.bytes), etag: '"abc123"' } });
+    });
+    try {
+      const storage = await import("../src/server/storage");
+      const ticket = storage.uploadTicket(ids.ann);
+      if (ticket.mode !== "r2") throw new Error("expected an R2 ticket");
+      expect(ticket.key).toMatch(new RegExp(`^images/${ids.ann}/[0-9a-f-]{36}$`));
+
+      // Nothing uploaded yet, or only the image: refused.
+      await expect(storage.registerR2Upload(ids.ann, { key: ticket.key })).rejects.toThrow(/didn't reach storage/);
+      objects.set(ticket.key, { type: "image/webp", bytes: 200_000 });
+      await expect(storage.registerR2Upload(ids.ann, { key: ticket.key })).rejects.toThrow(/preview didn't reach/);
+
+      // Someone else's key: refused, even with both files there.
+      objects.set(ticket.key, { type: "image/webp", bytes: 200_000 });
+      objects.set(`${ticket.key}-thumb`, { type: "image/webp", bytes: 9_000 });
+      await expect(storage.registerR2Upload(ids.bob, { key: ticket.key })).rejects.toThrow(/doesn't belong to you/);
+
+      // Not an image: refused and removed.
+      objects.set(ticket.key, { type: "text/html", bytes: 100 });
+      await expect(storage.registerR2Upload(ids.ann, { key: ticket.key })).rejects.toThrow(/JPG, PNG or WebP/);
+      expect(deleted).toEqual(expect.arrayContaining([ticket.key, `${ticket.key}-thumb`]));
+
+      // Both there and fine: recorded, shown from R2 (the thumbnail for small widths).
+      objects.set(ticket.key, { type: "image/webp", bytes: 200_000 });
+      objects.set(`${ticket.key}-thumb`, { type: "image/webp", bytes: 9_000 });
+      const id = await storage.registerR2Upload(ids.ann, { key: ticket.key, width: 1920, height: 1080 }, { repo: "r2/bucket", video: "a.mp4", time: 3 });
+      const [row] = await m.sql`select storage, storage_key, version, format, width, height, bytes, source_video from images where id = ${id}`;
+      expect(row).toMatchObject({ storage: "r2", storage_key: ticket.key, version: "abc123", format: "webp", width: 1920, height: 1080, bytes: 200_000, source_video: "a.mp4" });
+      const image = { id, storage: "r2" as const, storage_key: ticket.key, version: null };
+      expect(new URL(storage.imageSrc(image)).pathname).toBe(`/bucket/${ticket.key}`);
+      expect(new URL(storage.imageSrc(image, 300)).pathname).toBe(`/bucket/${ticket.key}-thumb`);
+      expect(new URL(storage.imageSrc(image, 900)).pathname).toBe(`/bucket/${ticket.key}`);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 });

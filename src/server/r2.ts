@@ -1,4 +1,5 @@
 import "server-only";
+import crypto from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { VIDEO_EXTENSIONS, type RepoVideo } from "./hf";
 
@@ -59,6 +60,45 @@ export function encodeKey(key: string): string {
     .split("/")
     .map((part) => encodeURIComponent(part).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`))
     .join("/");
+}
+
+const rfc3986 = (text: string) =>
+  encodeURIComponent(text).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const hmac = (key: crypto.BinaryLike, text: string) => crypto.createHmac("sha256", key).update(text).digest();
+
+/**
+ * A presigned S3 link (SigV4 in the query string), signed synchronously so a page
+ * can build image links while it renders. The same scheme aws4fetch signs video
+ * links with (tests/r2.test.ts checks they agree). Signs only the host header.
+ */
+export function presign(o: {
+  method: "GET" | "PUT" | "HEAD" | "DELETE";
+  bucket: string;
+  key: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  seconds: number;
+  at?: Date;
+}): string {
+  const host = `${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+  const datetime = (o.at ?? new Date()).toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const date = datetime.slice(0, 8);
+  const scope = `${date}/auto/s3/aws4_request`;
+  const path = `/${o.bucket}/${encodeKey(o.key)}`;
+  const query = [
+    ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+    ["X-Amz-Credential", `${o.accessKeyId}/${scope}`],
+    ["X-Amz-Date", datetime],
+    ["X-Amz-Expires", String(o.seconds)],
+    ["X-Amz-SignedHeaders", "host"],
+  ]
+    .map(([k, v]) => `${rfc3986(k)}=${rfc3986(v)}`)
+    .sort()
+    .join("&");
+  const canonical = [o.method, path, query, `host:${host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const toSign = ["AWS4-HMAC-SHA256", datetime, scope, crypto.createHash("sha256").update(canonical).digest("hex")].join("\n");
+  const key = hmac(hmac(hmac(hmac(`AWS4${o.secretAccessKey}`, date), "auto"), "s3"), "aws4_request");
+  return `https://${host}${path}?${query}&X-Amz-Signature=${hmac(key, toSign).toString("hex")}`;
 }
 
 export function r2Error(status: number): string {

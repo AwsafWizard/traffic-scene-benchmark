@@ -149,7 +149,7 @@ type TaskRow = CheckRow & {
 type SecondAnswer = { blind_choice: string | null; blind_note: string | null };
 
 type TaskRowWithImage = TaskRow & {
-  image_id: string; storage: "cloudinary" | "local"; storage_key: string; version: string | null;
+  image_id: string; storage: StoredImage["storage"]; storage_key: string; version: string | null;
   second_choice: string | null; second_note: string | null;
 };
 

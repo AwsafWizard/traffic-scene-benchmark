@@ -60,6 +60,7 @@ export default async function WritePage({ searchParams }: PageProps<"/write">) {
   const images: FormImage[] = myImages.map((i) => ({
     id: i.id,
     src: imageSrc(i, 900),
+    thumb: imageSrc(i, 300),
     tagIds: i.tag_ids,
     sourceVideo: i.source_video,
     sourceTime: i.source_time,
