@@ -16,6 +16,6 @@ export async function GET() {
 /** Records an image the browser has uploaded. */
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
-  if (!body?.result || typeof body.result !== "object") return json({ error: "Bad request." });
-  return json(await registerUploadAction(body.result, body.source ?? null));
+  if (!body?.upload || typeof body.upload !== "object") return json({ error: "Bad request." });
+  return json(await registerUploadAction(body.upload, body.source ?? null));
 }

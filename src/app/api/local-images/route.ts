@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/server/auth";
 import { cleanVideoSource, saveLocalImage, storageMode } from "@/server/storage";
 
-/** Development-only upload endpoint, used when Cloudinary isn't configured. */
+/** Development-only upload endpoint, used when R2 isn't configured. */
 export async function POST(request: Request) {
   const user = await getSessionUser();
   if (!user || user.role !== "annotator") return NextResponse.json({ error: "Not allowed" }, { status: 403 });
-  if (storageMode() !== "local") return NextResponse.json({ error: "Uploads go to Cloudinary" }, { status: 400 });
+  if (storageMode() !== "local") return NextResponse.json({ error: "Uploads go to R2" }, { status: 400 });
 
   const form = await request.formData();
   const file = form.get("file");

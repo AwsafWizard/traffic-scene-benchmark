@@ -4,7 +4,7 @@
 
 A web app for writing and cross-checking the DhakaDrive-VQA benchmark questions. Annotators upload traffic scenes and write multiple-choice questions on the topics they're given; other annotators then check them without seeing the setter's answer first. The admin runs everything: accounts, the taxonomy, sprints, the model check, statistics and export.
 
-It runs as one Next.js app on Vercel, with Postgres on Supabase and images on Cloudinary. Live at `dhakadrivevqa.triips.org`.
+It runs as one Next.js app on Vercel, with Postgres on Supabase and images and videos in a Cloudflare R2 bucket. Live at `dhakadrivevqa.triips.org`.
 
 ---
 
@@ -97,7 +97,7 @@ npm run db:migrate
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in as the admin. With no Cloudinary keys set, images are stored in `.uploads/`.
+Open http://localhost:3000 and sign in as the admin. With no R2 keys set, images are stored in `.uploads/`.
 
 To try the annotator side quickly, seed four sample annotators and a sprint in its writing stage (local databases only):
 
@@ -123,16 +123,12 @@ Create a project. Under **Project Settings → Database → Connection string**,
 
 Only our server talks to the database. Every table has row-level security on with no policies, so Supabase's public API can't read anything even with the anon key.
 
-### 2. Cloudinary (images)
+### 2. Cloudflare R2 (images and videos)
 
-From **Settings → API Keys**: the cloud name, API key and API secret. Images are uploaded as *authenticated* assets — nothing is reachable without a URL our server signed.
-
-### 3. Cloudflare R2 (videos, optional)
-
-The admin adds dashcam videos under **Settings → Videos**, and setters capture full-resolution frames from them on the write page. Videos live in a **private R2 bucket** (folders in the bucket show up as groups). R2 charges nothing for egress, so heavy streaming costs nothing extra; storage is free up to 10 GB, then about $0.015 per GB a month.
+Scene images and the dashcam video library share one **private R2 bucket**. Images sit under `images/<uploader id>/` (each with a ~400 px `-thumb` copy for lists); everything else in the bucket is the video library, where folders show up as groups. The admin adds videos under **Settings → Videos**, and setters capture full-resolution frames from them on the write page. R2 charges nothing for egress, so heavy viewing and streaming cost nothing extra; storage is free up to 10 GB, then about $0.015 per GB a month (images take about 0.2 MB each).
 
 1. **R2 → Create bucket**, e.g. `dhakavqa-videos`. Leave public access and the r2.dev URL off.
-2. **Bucket → Settings → CORS policy**. The browser reads frames off the video through a canvas, which only works when the video is served with CORS headers. PUT and the `ETag` header are for uploads from **Settings → Videos** (step 4):
+2. **Bucket → Settings → CORS policy**. The browser reads frames off the video through a canvas, which only works when the video is served with CORS headers. PUT and the `ETag` header are for setters' image uploads and the admin's video uploads (step 4):
    ```json
    [{
      "AllowedOrigins": ["https://dhakadrivevqa.triips.org", "https://dhakadrivevqa.vercel.app", "https://vqa.factorite.com", "http://localhost:3000"],
@@ -143,9 +139,22 @@ The admin adds dashcam videos under **Settings → Videos**, and setters capture
    }]
    ```
 3. **R2 → Manage API tokens → Create API token** with **Object Read only**, applied to that bucket only. Its access key ID and secret are `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the account ID on the R2 overview page is `R2_ACCOUNT_ID`; the bucket name is `R2_BUCKET`.
-4. Optional, for the **Upload videos** box on **Settings → Videos**: a second token, **Object Read & Write** on that bucket only. Its access key ID and secret are `R2_UPLOAD_ACCESS_KEY_ID` and `R2_UPLOAD_SECRET_ACCESS_KEY`.
+4. A second token, **Object Read & Write** on that bucket only, for setters' image uploads and the **Upload videos** box on **Settings → Videos**. Its access key ID and secret are `R2_UPLOAD_ACCESS_KEY_ID` and `R2_UPLOAD_SECRET_ACCESS_KEY`.
 
-The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. With the upload token set, an admin uploads videos from **Settings → Videos**: the page reads each file's header first and only takes 8-bit H.264 MP4 or MOV (some setters' browsers can't play H.265), then the browser sends the file to R2 in 64 MB parts through signed links (the app's server never handles the video) and adds it to the library. A file already in the bucket is never overwritten. For many files at once, [rclone](https://rclone.org/s3/#cloudflare-r2) with a token that can write works too. (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
+The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. Images are shown through signed links too, signed at the top of each hour so the browser's cache of them keeps working. With the upload token set, an admin uploads videos from **Settings → Videos**: the page reads each file's header first and only takes 8-bit H.264 MP4 or MOV (some setters' browsers can't play H.265), then the browser sends the file to R2 in 64 MB parts through signed links (the app's server never handles the video) and adds it to the library. A file already in the bucket is never overwritten. For many files at once, [rclone](https://rclone.org/s3/#cloudflare-r2) with a token that can write works too (keep them out of `images/`). (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
+
+#### Moving images from Cloudinary
+
+Images used to live on Cloudinary. Rows still marked `cloudinary` keep showing from there while the Cloudinary keys are set, so the move happens without downtime:
+
+1. Deploy with the `R2_*` variables set (both tokens). New uploads now go to R2.
+2. Put the production `DATABASE_URL`, the Cloudinary keys, `R2_ACCOUNT_ID`, `R2_BUCKET` and the upload token in a file you don't commit (e.g. `.env.move`), then copy the rest across. It's safe to stop and rerun; try `--dry-run` and `--limit 5` first:
+   ```bash
+   npx tsx --env-file=.env.move --conditions=react-server scripts/move-images-to-r2.mts
+   ```
+3. Once it reports nothing left on Cloudinary, the Cloudinary keys can go. Nothing is deleted from Cloudinary by the script.
+
+Models get each image at most 1600 px wide as JPEG at quality 90, made with `sharp` now rather than by Cloudinary: the same size and settings, though not byte-for-byte the same file.
 
 #### Moving videos from Hugging Face
 
@@ -156,7 +165,7 @@ Videos used to live in a private Hugging Face dataset repo, read with `HF_TOKEN`
 3. On **Settings → Videos**, find the bucket's videos and add them, then turn off the Hugging Face groups. Questions already written keep their frames, which are saved images, not links into the video; only each setter's count of frames taken per video starts again on the new rows.
 4. Remove `HF_TOKEN` once no video setters can use is on Hugging Face.
 
-### 4. Vercel (the app)
+### 3. Vercel (the app)
 
 Import the GitHub repository. Under **Settings → Environment Variables**, set:
 
@@ -165,23 +174,23 @@ Import the GitHub repository. Under **Settings → Environment Variables**, set:
 | `DATABASE_URL` | the Supabase transaction pooler string |
 | `ADMIN_USERNAME` | the admin's username, e.g. `admin` |
 | `ADMIN_PASSWORD` | the admin's first password (10+ characters) |
-| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | from Cloudinary |
 | `ENCRYPTION_KEY` | 32 random bytes, base64 (command in `.env.example`); encrypts the provider API keys added on the Models page |
-| `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` | optional: the R2 bucket and read token above, for the video library |
-| `R2_UPLOAD_ACCESS_KEY_ID` / `R2_UPLOAD_SECRET_ACCESS_KEY` | optional: the R2 read-and-write token above, for uploading videos from Settings → Videos |
+| `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` | the R2 bucket and read token above |
+| `R2_UPLOAD_ACCESS_KEY_ID` / `R2_UPLOAD_SECRET_ACCESS_KEY` | the R2 read-and-write token above, for image and video uploads |
+| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | only while images are moving off Cloudinary (see above) |
 | `HF_TOKEN` | only while videos are moving off Hugging Face (see above) |
 
 The build runs the database migrations first (`npm run build`), so every deploy brings the schema up to date, and the first one creates the admin account. Under **Settings → Functions**, set the region closest to the Supabase project's region, since every page makes several database queries.
 
-### 5. Domain
+### 4. Domain
 
 In Vercel, **Settings → Domains → Add** `dhakadrivevqa.triips.org`. Vercel shows a CNAME record to create. **Add it in Cloudflare**, which hosts triips.org's DNS (a record added in cPanel has no effect), with the proxy set to *DNS only*.
 
-### 6. Backups
+### 5. Backups
 
 `.github/workflows/backup.yml` dumps the database every night, encrypts it, and keeps it as a workflow artifact for 30 days. Add two repository secrets: `BACKUP_DATABASE_URL` (Supabase's **Session pooler** string, port 5432) and `BACKUP_PASSPHRASE` (keep a copy somewhere safe). Run it once by hand from the Actions tab to check it. Restore instructions are at the top of the workflow file.
 
-Images live on Cloudinary; keep the source footage as the master copy.
+Images live in the R2 bucket; keep the source footage as the master copy.
 
 ### Admin password recovery
 
@@ -197,8 +206,8 @@ npm run db:migrate -- --reset-admin
 
 - Passwords: scrypt hashes; sign-in locks for 15 minutes after 5 failures; sessions are stored in the database, so revoking someone or resetting their password signs them out at once.
 - Every page and server action checks the session and role on the server. Checkers are never sent answers they aren't allowed to see yet.
-- Uploads go straight from the browser to Cloudinary with a short-lived signature (Vercel limits request bodies to 4.5 MB); the server verifies Cloudinary's signed response before recording an image.
-- Admin actions and exports are logged (Admin → account page). Exports contain signed image links: keep them private.
+- Image uploads go straight from the browser to R2 through PUT links valid for 15 minutes, each naming one new key in the uploader's own folder (Vercel limits request bodies to 4.5 MB); before recording an image the server checks the key is theirs and that the image and its thumbnail arrived with an allowed type and size.
+- Admin actions and exports are logged (Admin → account page). Exports contain signed image links, valid for about six days: keep them private.
 - Strict security headers and a Content Security Policy are set in `next.config.ts`.
 
 ## Layout

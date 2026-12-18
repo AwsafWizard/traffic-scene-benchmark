@@ -17,9 +17,9 @@ import type { Result } from "@/server/sprints";
 import {
   cleanVideoSource,
   imageSrc,
-  registerCloudinaryUpload,
+  registerR2Upload,
   uploadTicket,
-  type CloudinaryUploadResult,
+  type R2Upload,
   type UploadTicket,
   type VideoSource,
 } from "@/server/storage";
@@ -46,13 +46,13 @@ export async function getUploadTicketAction(): Promise<UploadTicket | { error: s
 }
 
 export async function registerUploadAction(
-  result: CloudinaryUploadResult,
+  upload: R2Upload,
   source: VideoSource | null = null,
 ): Promise<{ id: string; src: string } | { error: string }> {
   try {
-    const id = await registerCloudinaryUpload(await meQuery(), result, cleanVideoSource(source));
-    // The verified upload result already holds everything the URL needs; no second query.
-    return { id, src: imageSrc({ id, storage: "cloudinary", storage_key: result.public_id, version: String(result.version) }, 900) };
+    const id = await registerR2Upload(await meQuery(), upload, cleanVideoSource(source));
+    // The checked key is everything the URL needs; no second query.
+    return { id, src: imageSrc({ id, storage: "r2", storage_key: upload.key, version: null }, 900) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : "Upload failed." };
   }
