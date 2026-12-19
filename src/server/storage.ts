@@ -229,8 +229,8 @@ export async function imageBytes(image: StoredImage): Promise<{ data: Buffer; ty
 }
 
 /**
- * Who may see an image: the admin, its uploader, and anyone with a check on a
- * question that uses it.
+ * Who may see an image: the admin, its uploader, anyone with a check on a
+ * question that uses it, and a baseliner who has been shown such a question.
  */
 export async function canViewImage(user: { id: string; role: string }, imageId: string): Promise<boolean> {
   if (user.role === "admin") return true;
@@ -238,6 +238,8 @@ export async function canViewImage(user: { id: string; role: string }, imageId: 
     select 1 from images i where i.id = ${imageId} and (
       i.uploader_id = ${user.id}
       or exists (select 1 from questions q join checks c on c.question_id = q.id
-                 where q.image_id = i.id and c.checker_id = ${user.id}))`;
+                 where q.image_id = i.id and c.checker_id = ${user.id})
+      or exists (select 1 from questions q join human_baseline_answers a on a.question_id = q.id
+                 where q.image_id = i.id and a.user_id = ${user.id}))`;
   return Boolean(row);
 }

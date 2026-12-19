@@ -14,7 +14,12 @@ import { hashPassword, normalizeUsername, verifyPassword } from "./password";
  * change for annotators.
  */
 
-export type Role = "admin" | "annotator";
+export type Role = "admin" | "annotator" | "baseliner";
+
+/** Where each kind of account lands after signing in, and when it opens a page that isn't for it. */
+export function homeFor(role: Role): string {
+  return role === "admin" ? "/admin" : role === "baseliner" ? "/baseline" : "/";
+}
 
 export interface SessionUser {
   id: string;
@@ -84,7 +89,7 @@ export function meSql(who: Who): Fragment {
 /** For pages that read `me` in their own statement: the same redirects as requireAnnotator. */
 export function annotatorOr(me: SessionUser | null): SessionUser {
   if (!me) redirect("/login");
-  if (me.role !== "annotator") redirect("/admin");
+  if (me.role !== "annotator") redirect(homeFor(me.role));
   return me;
 }
 
@@ -108,13 +113,13 @@ export async function requireUser(): Promise<SessionUser> {
 
 export async function requireAdmin(): Promise<SessionUser> {
   const user = await requireUser();
-  if (user.role !== "admin") redirect("/");
+  if (user.role !== "admin") redirect(homeFor(user.role));
   return user;
 }
 
 export async function requireAnnotator(): Promise<SessionUser> {
   const user = await requireUser();
-  if (user.role !== "annotator") redirect("/admin");
+  if (user.role !== "annotator") redirect(homeFor(user.role));
   return user;
 }
 

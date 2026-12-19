@@ -109,7 +109,7 @@ export async function exportRecords(f: ExportFilters) {
 
 type Record_ = Awaited<ReturnType<typeof exportRecords>>[number];
 
-function csvCell(value: unknown): string {
+export function csvCell(value: unknown): string {
   const s = value === null || value === undefined ? "" : String(value);
   // Neutralise spreadsheet formulas, then quote.
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;

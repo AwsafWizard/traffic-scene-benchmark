@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
-import { getSessionUser } from "@/server/auth";
+import { getSessionUser, homeFor } from "@/server/auth";
 import LoginForm from "./LoginForm";
 import { Logo } from "../ui/Logo";
 
 export default async function LoginPage() {
   const user = await getSessionUser();
-  if (user) redirect(user.role === "admin" ? "/admin" : "/");
+  if (user) redirect(homeFor(user.role));
 
   return (
     <div className="mx-auto mt-16 max-w-sm">

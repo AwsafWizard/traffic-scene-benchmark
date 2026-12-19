@@ -19,6 +19,8 @@ import { EXPERT, RULES } from "../score";
 export default async function PlayerStanding({ params, searchParams }: PageProps<"/standings/[player]">) {
   const [{ me, facts, version }, { player }, query] = await Promise.all([standingsData(), params, searchParams]);
   if (!me) redirect("/login");
+  // Baseliners only answer the baseline questions; the standings are the annotators'.
+  if (me.role === "baseliner") redirect("/baseline");
   const isAdmin = me.role === "admin";
   const showNames = await showRealNames(me.role);
   const board = buildBoard(facts, pickBoard(facts, query.board))!;

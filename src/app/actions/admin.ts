@@ -45,6 +45,7 @@ import { isR2Repo, listR2Videos, r2Repo } from "@/server/r2";
 import { abortUpload, completeUpload, r2UploadConfigured, startUpload, uploadKey } from "@/server/r2Upload";
 import { addStore } from "@/server/videoStore";
 import { addVideos, deleteVideo, listVideos, setFolderActive, setVideoActive } from "@/server/videos";
+import { createBaseliner, resetBaselinerPassword, setBaselinerActive, updateBaseliner } from "@/server/baseline";
 import {
   changeAdminPassword,
   createAnnotator,
@@ -108,6 +109,54 @@ export async function renameAnnotatorAction(_prev: AdminState, form: FormData): 
     revalidatePath("/admin/annotators");
     return { ok: "Saved." };
   });
+}
+
+// Human baseline -------------------------------------------------------------------------
+
+const categoryIds = (form: FormData) => form.getAll("category_ids").map(Number);
+
+export async function createBaselinerAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const result = await createBaseliner(me.id, {
+      username: text(form, "username"),
+      displayName: text(form, "display_name"),
+      group: text(form, "group"),
+      categoryIds: categoryIds(form),
+    });
+    if (!result.ok) return { error: result.error };
+    revalidatePath("/admin/baseline");
+    return { ok: "Account created.", secret: { username: result.username, password: result.password } };
+  });
+}
+
+export async function updateBaselinerAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const error = await updateBaseliner(me.id, text(form, "user_id"), {
+      displayName: text(form, "display_name"),
+      group: text(form, "group"),
+      categoryIds: categoryIds(form),
+    });
+    if (error) return { error };
+    revalidatePath("/admin/baseline");
+    return { ok: "Saved." };
+  });
+}
+
+export async function resetBaselinerPasswordAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const password = await resetBaselinerPassword(me.id, text(form, "user_id"));
+    if (!password) return { error: "Baseliner not found." };
+    return { ok: "Password reset. They've been signed out everywhere.", secret: { username: text(form, "username"), password } };
+  });
+}
+
+export async function setBaselinerActiveAction(form: FormData): Promise<void> {
+  const me = await admin();
+  await setBaselinerActive(me.id, text(form, "user_id"), flag(form, "active"));
+  revalidatePath("/admin/baseline");
 }
 
 export async function changePasswordAction(_prev: AdminState, form: FormData): Promise<AdminState> {

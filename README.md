@@ -17,6 +17,7 @@ It runs as one Next.js app on Vercel, with Postgres on Supabase and images and v
 | **Admin** (one fixed account) | Creates and revokes annotator accounts and resets their passwords; edits the taxonomy and scene tags; runs sprints; settles flagged questions; runs the model check; sees all statistics; exports. |
 | **Annotator** | Signs in with the username and password the admin issued. Writes questions on assigned topics; checks other people's questions during verification. |
 | **Grounder** (an annotator who only checks, in one sprint) | Added from the sprint's page, at any stage before it closes. In that sprint they can't be given a topic and don't see the Write page; in other sprints they can write as usual. Joins the sprint's grounding team. |
+| **Baseliner** (human baseline) | Only answers questions, for the human baseline (below). Can't see the write, check or standings pages. |
 
 There is no sign-up and annotators can't change their own password. A new password is shown to the admin once, with a copy button, and stored only as a hash.
 
@@ -48,6 +49,14 @@ Only one sprint is live (writing or verifying) at a time. To run another sprint 
 **Moving questions between sprints** — on the Questions page the admin can tick questions (or take every question matching the filters, on all pages) and move them to a sprint that's being set up or written. They start over there: they arrive unchecked in their setter's topic (a topic on that subtype is added if the setter has none), their old checks are cleared and kept in each question's history, and they're assigned checkers and checked with that sprint's team. Codes and model answers stay; rejected questions aren't moved, and neither are questions whose setter is a grounder in the new sprint.
 
 Setters can keep improving their own questions until one is accepted. Editing a question that's being checked or is flagged resubmits it: the answers so far are cleared (and kept in the question's history) and the question's checkers answer it again on fresh tasks (if one was swapped out, their replacement does). After verification has ended, the edit goes to the admin instead. A question the admin sent back or dropped is fixed and then sent back to the admin.
+
+### Human baseline
+
+To see how ordinary people do on the benchmark, the admin creates **baseliner** accounts on the **Baseline** page. Each baseliner is in one of three groups: *has a driving licence and passed HSC*, *passed HSC without a licence*, or *hasn't passed HSC*. The admin can also limit them to some question types. With no type ticked they get every type.
+
+A baseliner signs in and answers one question at a time: accepted multiple-choice and true/false questions only (never descriptions), picked at random from their types, with the options shuffled for them (true/false stays True, False). They see nothing about whether they were right and can't change an answer. A question stays the same if they reload, and the time from showing it to answering is recorded.
+
+The Baseline page shows accuracy for each group and type, each person's progress, score and median time, and each model against the humans on the same questions (the model's latest answer; human accuracy is taken per question, then averaged). Answers on a question that later stops being accepted no longer count. *Answers (CSV)* downloads every answer with the options in the order that person saw them.
 
 ### Question codes
 
