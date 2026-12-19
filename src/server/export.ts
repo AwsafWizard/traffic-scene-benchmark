@@ -14,7 +14,10 @@ const EXPORT_LINK_SECONDS = 6 * 24 * 60 * 60;
 
 export interface ExportFilters {
   sprintId: number | null;
+  /** A status, "all" for every status, or unset for everything except dropped. */
   status?: string;
+  /** A question list's name (question_lists). */
+  list?: string;
 }
 
 export async function exportRecords(f: ExportFilters) {
@@ -27,7 +30,8 @@ export async function exportRecords(f: ExportFilters) {
     from questions q join sprints s on s.id = q.sprint_id join subtypes st on st.id = q.subtype_id
     join categories c on c.id = st.category_id join users u on u.id = q.author_id join images i on i.id = q.image_id
     where ${f.sprintId ? sql`q.sprint_id = ${f.sprintId}` : sql`true`}
-      and ${f.status ? sql`q.status = ${f.status}` : sql`q.status <> 'dropped'`}
+      and ${f.status === "all" ? sql`true` : f.status ? sql`q.status = ${f.status}` : sql`q.status <> 'dropped'`}
+      and ${f.list ? sql`q.id in (select question_id from question_list_items where list = ${f.list})` : sql`true`}
     order by c.sort, st.sort, q.code`;
   const ids = questions.map((q) => q.id as string);
   if (ids.length === 0) return [];

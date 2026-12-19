@@ -66,6 +66,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   // Answers from benchmark runs (scripts/bench/import-answers.mts); this page needs only the database.
   const params = await searchParams;
   const set = /^[\w.-]{1,60}$/.test(one(params.set)) ? one(params.set) : "";
+  const list = /^[a-z0-9_-]{1,60}$/.test(one(params.list)) ? one(params.list) : "";
   const inRun = set ? sql`a.run = ${set}` : sql`a.run is not null`;
   const status = (one(params.status) in STATUS ? one(params.status) : "") as keyof typeof STATUS;
   const kind = (one(params.kind) in KIND ? one(params.kind) : "") as keyof typeof KIND;
@@ -88,6 +89,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
     and ${search ? searchMatch(search) : sql`true`}
     and ${status === "accepted" ? sql`q.status = 'accepted'` : status === "other" ? sql`q.status <> 'accepted'` : sql`true`}
     and ${kind ? sql`q.question_type = ${kind}` : sql`true`}
+    and ${list ? sql`q.id in (select question_id from question_list_items where list = ${list})` : sql`true`}
     and ${showKey ? sql`q.question_type = 'mcq'` : sql`true`}`;
   const isRight = sql`coalesce(a.chosen_option = q.correct_option, false)`;
   // The two models with the best multiple-choice accuracy over every run: "frontier" in the filters.
@@ -111,6 +113,8 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
     sprints: listSprintsSql(),
     runs: sql`select run as name, count(distinct question_id)::int as n from model_answers where run is not null group by run order by min(created_at)`,
     frontier: sql`select name from models where id in ${frontier} order by name`,
+    lists: sql`select l.name, l.description, count(i.question_id)::int as n from question_lists l
+      left join question_list_items i on i.list = l.name group by l.name order by l.created_at`,
     taxonomy: taxonomySql(),
     // The setters with questions in this run.
     setters: sql`
@@ -139,6 +143,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   });
   const sprints = rows.sprints as SprintListRow[];
   const runs = rows.runs as { name: string; n: number }[];
+  const lists = rows.lists as { name: string; description: string; n: number }[];
   const frontierNames = (rows.frontier as { name: string }[]).map((f) => f.name).join(" and ");
   const taxonomy = rows.taxonomy as Category[];
   const setters = rows.setters as { id: string; display_name: string }[];
@@ -152,7 +157,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   const total = questions[0]?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const href = (p: number) =>
-    `/admin/benchmark/answers?${new URLSearchParams({ set, status, kind, show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
+    `/admin/benchmark/answers?${new URLSearchParams({ set, list, status, kind, show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
   const pager = pages > 1 && (
     <div className="flex items-center justify-center gap-3 text-sm">
       {page > 1 && <Link href={href(page - 1)} className={buttonSecondary}>Previous</Link>}
@@ -180,6 +185,10 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         <select name="set" defaultValue={set} className={select} aria-label="Question set">
           <option value="">Every run</option>
           {runs.map((r) => <option key={r.name} value={r.name}>{SET_LABEL[r.name] ?? r.name} ({r.n.toLocaleString()})</option>)}
+        </select>
+        <select name="list" defaultValue={list} className={select} aria-label="Question list">
+          <option value="">Any question list</option>
+          {lists.map((l) => <option key={l.name} value={l.name} title={l.description}>{l.name} ({l.n.toLocaleString()})</option>)}
         </select>
         <select name="kind" defaultValue={kind} className={select} aria-label="Multiple choice or free text">
           {Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
@@ -216,6 +225,11 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         <input name="q" defaultValue={search} placeholder="Code or text" className={input} aria-label="Search" />
         <button type="submit" className={buttonSecondary}>Filter</button>
       </form>
+      {lists.find((l) => l.name === list) && (
+        <p className="text-sm text-muted">
+          <span className="font-medium">{list}:</span> {lists.find((l) => l.name === list)!.description}
+        </p>
+      )}
 
       {mcqShown > 0 && (
         <div className="space-y-1.5">

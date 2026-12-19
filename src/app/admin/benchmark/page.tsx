@@ -43,7 +43,10 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
   const { rows } = await adminStatement({
     users: sql`select id, display_name, username from users`,
     sprints: sql`select id, name from sprints`,
+    lists: sql`select l.name, l.description, coalesce(json_agg(i.question_id) filter (where i.question_id is not null), '[]') as ids
+      from question_lists l left join question_list_items i on i.list = l.name group by l.name order by l.created_at`,
   });
+  const lists = rows.lists as { name: string; description: string; ids: string[] }[];
   if (bench.questions.length === 0) {
     return (
       <div className="space-y-5">
@@ -57,20 +60,33 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
     );
   }
   const set = bench.sets.includes(one(params.set)) ? one(params.set) : "";
-  const status = (one(params.status) in STATUSES ? one(params.status) : "accepted") as ViewParams["status"];
+  const chosenList = lists.find((l) => l.name === one(params.list));
+  const list = chosenList?.name ?? "";
+  // A list is usually wanted whole, so with one chosen the status defaults to every status.
+  const status = (one(params.status) in STATUSES ? one(params.status) : list ? "all" : "accepted") as ViewParams["status"];
   const drop = (one(params.drop) in DROPS ? one(params.drop) : "") as ViewParams["drop"];
   const targetPct = Math.min(100, Math.max(1, Number(one(params.target)) || 65));
-  const v = view({ set, status, drop, target: drop === "mean" || drop === "every" ? targetPct / 100 + 1e-9 : 0 });
+  const v = view(
+    { set, list, status, drop, target: drop === "mean" || drop === "every" ? targetPct / 100 + 1e-9 : 0 },
+    chosenList && new Set(chosenList.ids),
+  );
   const { facts, leaderboard, breakdown, DIMENSIONS, positionBias, agreement, difficulty, ensemble, humanVsModels, checkers, hardest } = v;
   const frontierNames = FRONTIER.map((m) => bench.models[m].short).join(" and ");
   const setCount = (s: string) => bench.questions.filter((q) => q.set === s).length;
   const filters = (
-    <form className={`${card} grid items-end gap-2 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_2fr_auto_auto]`}>
+    <form className={`${card} grid items-end gap-2 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2fr_auto_auto]`}>
       <label className="text-xs text-muted">
         Questions
         <select name="set" defaultValue={set} className={`${select} mt-1`}>
-          <option value="">Both sets ({bench.questions.length.toLocaleString()})</option>
+          <option value="">Every set ({bench.questions.length.toLocaleString()})</option>
           {bench.sets.map((s) => <option key={s} value={s}>{SET_LABEL[s] ?? s} ({setCount(s).toLocaleString()})</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted">
+        Question list
+        <select name="list" defaultValue={list} className={`${select} mt-1`}>
+          <option value="">Any</option>
+          {lists.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.ids.length.toLocaleString()})</option>)}
         </select>
       </label>
       <label className="text-xs text-muted">
@@ -182,9 +198,10 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
         sub={
           <>
             {facts.questions.toLocaleString()} multiple-choice questions on {facts.images.toLocaleString()} images
-            ({set ? SET_LABEL[set] ?? set : "both sets"}, {STATUSES[status].toLowerCase()}
+            ({set ? SET_LABEL[set] ?? set : "every set"}{list ? `, list ${list}` : ""}, {STATUSES[status].toLowerCase()}
             {v.removed ? `, ${v.removed.toLocaleString()} left out` : ""}), {board.length} models, run through OpenRouter,
-            last run finished {bench.frozenAt}. These are stored results: editing or adding questions does not change this
+            last run finished {bench.frozenAt}.
+            {chosenList && <> List {list}: {chosenList.description} Scored on the answer keys as they were when each question was run.</>} These are stored results: editing or adding questions does not change this
             page until the benchmark is run again. Status is the question&apos;s status when it was run.
           </>
         }
@@ -583,7 +600,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
         title="Full set with every model under 60%"
         intro={
           <>
-            Always on all {under60.base.toLocaleString()} multiple-choice questions (both sets, every status), whatever the filters
+            Always on all {under60.base.toLocaleString()} multiple-choice questions (every set, every status), whatever the filters
             above. Leaving out the questions most models got right first, {under60.removed.toLocaleString()} (
             {p1(under60.removed / under60.base)}) have to go before every model is under 60%; {under60.facts.questions.toLocaleString()}{" "}
             are kept. Chance on the kept questions is {p1(under60.facts.chance)}, so check the weaker models against it.

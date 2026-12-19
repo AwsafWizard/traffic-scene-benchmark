@@ -109,6 +109,8 @@ export const DROPS = {
 
 export interface ViewParams {
   set: string;
+  /** A question list (question_lists in the database); the page passes its members to view(). */
+  list?: string;
   status: keyof typeof STATUSES;
   drop: keyof typeof DROPS;
   /** Accuracy target for the "mean" and "every" drops, 0–1. */
@@ -118,18 +120,19 @@ export interface ViewParams {
 const cache = new Map<string, ReturnType<typeof analyse>>();
 
 /** Every breakdown on the questions the params pick; the snapshot never changes, so views are cached. */
-export function view(params: ViewParams) {
+export function view(params: ViewParams, members?: ReadonlySet<string>) {
+  // shortcut: a list's members are cached under its name until the app restarts; key on the members if lists get edited in place.
   const key = JSON.stringify(params);
-  if (!cache.has(key)) cache.set(key, analyse(params));
+  if (!cache.has(key)) cache.set(key, analyse(params, members));
   return cache.get(key)!;
 }
 
-function analyse({ set, status, drop, target }: ViewParams) {
+function analyse({ set, list, status, drop, target }: ViewParams, members?: ReadonlySet<string>) {
   const base = bench.questions
     .map((_, i) => i)
     .filter((i) => {
       const q = bench.questions[i];
-      return (!set || q.set === set) && (status === "all" || (status === "accepted") === (q.status === "accepted"));
+      return (!set || q.set === set) && (!list || members?.has(q.id) === true) && (status === "all" || (status === "accepted") === (q.status === "accepted"));
     });
   const nRight = (i: number) => RIGHT.filter((r) => r[i]).length;
   const nRan = (i: number) => RAN.filter((r) => r[i]).length;

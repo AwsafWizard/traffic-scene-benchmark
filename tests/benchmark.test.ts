@@ -54,6 +54,11 @@ describe.skipIf(bench.questions.length === 0)("benchmark snapshot", () => {
     expect(accepted.facts.questions + other.facts.questions).toBe(all.facts.questions);
   });
 
+  it("keeps only a question list's members", () => {
+    const members = new Set(bench.questions.slice(0, 50).map((q) => q.id));
+    expect(view({ set: "", list: "test-first-50", status: "all", drop: "", target: 0 }, members).facts.questions).toBe(50);
+  });
+
   it("leaves a model out of the questions it was not run on", () => {
     const notRun = bench.models.map((m) => bench.answers[m.slug].filter((a) => a === null).length);
     const k = notRun.findIndex((n) => n > 0);
