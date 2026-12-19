@@ -4,10 +4,12 @@ import { ArrowLeft } from "lucide-react";
 import { adminStatement } from "@/server/adminPages";
 import {
   baselineCategoriesSql,
+  baselineListsSql,
   baselinerTableSql,
   groupByTypeSql,
   groupLabel,
   type BaselineCategory,
+  type BaselineList,
   type BaselinerRow,
   type GroupTypeRow,
 } from "@/server/baseline";
@@ -22,10 +24,11 @@ export default async function BaselinerPage({ params }: PageProps<"/admin/baseli
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   // One statement: the admin check and every read (see server/adminPages).
-  const r = await adminStatement({ person: baselinerTableSql(id), categories: baselineCategoriesSql(), byType: groupByTypeSql(id) });
+  const r = await adminStatement({ person: baselinerTableSql(id), categories: baselineCategoriesSql(), lists: baselineListsSql(), byType: groupByTypeSql(id) });
   const person = r.rows.person[0] as BaselinerRow | undefined;
   if (!person) notFound();
   const categories = r.rows.categories as BaselineCategory[];
+  const lists = r.rows.lists as BaselineList[];
   const byType = r.rows.byType as GroupTypeRow[];
 
   return (
@@ -35,7 +38,7 @@ export default async function BaselinerPage({ params }: PageProps<"/admin/baseli
       </Link>
       <PageHeader
         title={person.display_name}
-        sub={<>@{person.username} · {groupLabel(person.grp)} · {person.active ? "active" : "revoked"} · last sign-in {person.last_login_at ? person.last_login_at.toLocaleString() : "never"}</>}
+        sub={<>@{person.username} · {groupLabel(person.grp)} · {person.list ?? "every question"} · {person.active ? "active" : "revoked"} · last sign-in {person.last_login_at ? person.last_login_at.toLocaleString() : "never"}</>}
       />
 
       <section className="grid gap-3 sm:grid-cols-3">
@@ -52,13 +55,17 @@ export default async function BaselinerPage({ params }: PageProps<"/admin/baseli
       <ActionForm action={updateBaselinerAction} className={`${card} space-y-3 p-5`}>
         <h2 className="font-medium">Details</h2>
         <input type="hidden" name="user_id" value={person.id} />
-        <div>
-          <label className={label} htmlFor="display_name">Name</label>
-          <input id="display_name" name="display_name" required defaultValue={person.display_name} className={input} />
+        {/* Keyed by what's saved: React resets a form after its action, to the defaults it was
+            mounted with, so without a fresh mount the fields would show the old values. */}
+        <div key={JSON.stringify([person.display_name, person.grp, person.list, person.category_ids])} className="space-y-3">
+          <div>
+            <label className={label} htmlFor="display_name">Name</label>
+            <input id="display_name" name="display_name" required defaultValue={person.display_name} className={input} />
+          </div>
+          <BaselinerFields categories={categories} lists={lists} group={person.grp} categoryIds={person.category_ids} list={person.list} />
         </div>
-        <BaselinerFields categories={categories} group={person.grp} categoryIds={person.category_ids} />
         <p className="text-xs text-muted">
-          Changing the types changes which questions they get from now on. Answers already given are kept, and still count.
+          Changing the list or types changes which questions they get from now on. Answers already given are kept, and still count.
         </p>
         <SubmitButton>Save</SubmitButton>
       </ActionForm>

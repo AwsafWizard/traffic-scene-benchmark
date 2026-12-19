@@ -4,11 +4,13 @@ import { adminStatement } from "@/server/adminPages";
 import {
   BASELINE_GROUPS,
   baselineCategoriesSql,
+  baselineListsSql,
   baselinerTableSql,
   groupByTypeSql,
   groupLabel,
   modelsVsHumansSql,
   type BaselineCategory,
+  type BaselineList,
   type BaselinerRow,
   type GroupTypeRow,
   type ModelVsHumanRow,
@@ -26,11 +28,13 @@ export default async function BaselinePage() {
   // One statement: the admin check and every read (see server/adminPages).
   const r = await adminStatement({
     categories: baselineCategoriesSql(),
+    lists: baselineListsSql(),
     people: baselinerTableSql(),
     byType: groupByTypeSql(),
     models: modelsVsHumansSql(),
   });
   const categories = r.rows.categories as BaselineCategory[];
+  const lists = r.rows.lists as BaselineList[];
   const people = r.rows.people as BaselinerRow[];
   const byType = r.rows.byType as GroupTypeRow[];
   const models = r.rows.models as ModelVsHumanRow[];
@@ -79,7 +83,7 @@ export default async function BaselinePage() {
             <input id="username" name="username" required className={input} placeholder="rahim" pattern="[A-Za-z0-9._\-]{3,32}" />
           </div>
         </div>
-        <BaselinerFields categories={categories} />
+        <BaselinerFields categories={categories} lists={lists} />
         <div className="flex items-center gap-3">
           <SubmitButton pending="Creating…">Create account</SubmitButton>
           <p className="text-xs text-muted">The app generates the password and shows it to you once.</p>
@@ -94,7 +98,7 @@ export default async function BaselinePage() {
               <tr>
                 <th className={th}>Baseliner</th>
                 <th className={th}>Group</th>
-                <th className={th}>Types</th>
+                <th className={th}>Questions from</th>
                 <th className={`${th} text-right`}>Answered</th>
                 <th className={`${th} text-right`}>Correct</th>
                 <th className={`${th} text-right`}>Median time</th>
@@ -113,8 +117,14 @@ export default async function BaselinePage() {
                     <span className="ml-2 text-xs text-muted">@{p.username}{!p.active && " · revoked"}</span>
                   </td>
                   <td className={td}>{groupLabel(p.grp)}</td>
-                  <td className={`${td} font-mono text-xs`}>
-                    {p.category_ids ? p.category_ids.map((id) => codeOf.get(id) ?? "?").join(", ") : <span className="font-sans text-muted">All</span>}
+                  <td className={td}>
+                    {p.list ? <span className="font-mono text-xs">{p.list}</span> : <span className="text-muted">Every question</span>}
+                    <span className="text-muted"> · </span>
+                    {p.category_ids ? (
+                      <span className="font-mono text-xs">types {p.category_ids.map((id) => codeOf.get(id) ?? "?").join(", ")}</span>
+                    ) : (
+                      <span className="text-muted">all types</span>
+                    )}
                   </td>
                   <td className={`${td} text-right tabular-nums`}>{p.answered}/{p.pool}</td>
                   <td className={`${td} text-right tabular-nums`}><Score right={p.correct} of={p.answered} /></td>

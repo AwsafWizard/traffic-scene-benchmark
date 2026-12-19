@@ -52,7 +52,7 @@ Setters can keep improving their own questions until one is accepted. Editing a 
 
 ### Human baseline
 
-To see how ordinary people do on the benchmark, the admin creates **baseliner** accounts on the **Baseline** page. Each baseliner is in one of three groups: *has a driving licence and passed HSC*, *passed HSC without a licence*, or *hasn't passed HSC*. The admin can also limit them to some question types. With no type ticked they get every type.
+To see how ordinary people do on the benchmark, the admin creates **baseliner** accounts on the **Baseline** page. Each baseliner is in one of three groups: *has a driving licence and passed HSC*, *passed HSC without a licence*, or *hasn't passed HSC*. The admin can limit them to one **question list**, such as `hard_1124` (the final dataset), and to some question types. With no list they get every accepted question, and with no type ticked, every type.
 
 A baseliner signs in and answers one question at a time: accepted multiple-choice and true/false questions only (never descriptions), picked at random from their types, with the options shuffled for them (true/false stays True, False). They see nothing about whether they were right and can't change an answer. A question stays the same if they reload, and the time from showing it to answering is recorded.
 

@@ -38,13 +38,32 @@ export interface BaselineCategory {
 }
 
 /**
+ * The question lists a baseliner can be limited to (see 0032_question_lists.sql), such as
+ * hard_1124, the final dataset. `questions` is how many of each are open to a baseliner:
+ * accepted multiple choice or true/false.
+ */
+export const baselineListsSql = (): Fragment => sql`
+  select l.name, l.description, (
+    select count(*) from question_list_items i join questions q on q.id = i.question_id
+    where i.list = l.name and q.status = 'accepted' and q.question_type in ('mcq', 'true_false'))::int as questions
+  from question_lists l order by l.created_at desc, l.name`;
+
+export interface BaselineList {
+  name: string;
+  description: string;
+  questions: number;
+}
+
+/**
  * The questions open to the baseliner in `b` (a row of human_baseliners): accepted,
- * multiple choice or true/false, in one of their types. Aliases q (questions) and
- * st (subtypes).
+ * multiple choice or true/false, in one of their types and on their question list if
+ * they have one. Aliases q (questions) and st (subtypes).
  */
 function poolWhere(b: Fragment): Fragment {
   return sql`q.status = 'accepted' and q.question_type in ('mcq', 'true_false')
-    and (${b}.category_ids is null or st.category_id = any(${b}.category_ids))`;
+    and (${b}.category_ids is null or st.category_id = any(${b}.category_ids))
+    and (${b}.list is null or exists (
+      select 1 from question_list_items li where li.list = ${b}.list and li.question_id = q.id))`;
 }
 
 // Accounts -----------------------------------------------------------------------------------
@@ -54,9 +73,16 @@ function cleanCategories(ids: number[]): number[] | null {
   return clean.length ? clean : null;
 }
 
+/** The list's name, null for none, or false when no such list exists. */
+async function cleanList(name: string): Promise<string | null | false> {
+  if (!name) return null;
+  const [row] = await sql`select 1 from question_lists where name = ${name}`;
+  return row ? name : false;
+}
+
 export async function createBaseliner(
   adminId: string,
-  input: { username: string; displayName: string; group: string; categoryIds: number[] },
+  input: { username: string; displayName: string; group: string; categoryIds: number[]; list: string },
 ): Promise<{ ok: true; username: string; password: string } | { ok: false; error: string }> {
   const username = normalizeUsername(input.username);
   const name = input.displayName.trim();
@@ -65,6 +91,8 @@ export async function createBaseliner(
   }
   if (!name || name.length > 80) return { ok: false, error: "Give a display name (up to 80 characters)." };
   if (!isGroup(input.group)) return { ok: false, error: "Pick a group." };
+  const list = await cleanList(input.list);
+  if (list === false) return { ok: false, error: "That question list no longer exists." };
   const [taken] = await sql`select 1 from users where username = ${username}`;
   if (taken) return { ok: false, error: `"${username}" is already taken.` };
 
@@ -75,9 +103,9 @@ export async function createBaseliner(
     const [row] = await tx<{ id: string }[]>`
       insert into users (username, display_name, role, password_hash)
       values (${username}, ${name}, 'baseliner', ${hash}) returning id`;
-    await tx`insert into human_baseliners (user_id, grp, category_ids)
-             values (${row.id}, ${input.group}, ${categories}::int[])`;
-    await audit(adminId, "baseliner.create", row.id, { username, group: input.group, categories }, tx);
+    await tx`insert into human_baseliners (user_id, grp, category_ids, list)
+             values (${row.id}, ${input.group}, ${categories}::int[], ${list})`;
+    await audit(adminId, "baseliner.create", row.id, { username, group: input.group, categories, list }, tx);
   });
   return { ok: true, username, password };
 }
@@ -85,22 +113,25 @@ export async function createBaseliner(
 export async function updateBaseliner(
   adminId: string,
   userId: string,
-  input: { displayName: string; group: string; categoryIds: number[] },
+  input: { displayName: string; group: string; categoryIds: number[]; list: string },
 ): Promise<string | null> {
   const name = input.displayName.trim();
   if (!name || name.length > 80) return "Give a display name (up to 80 characters).";
   if (!isGroup(input.group)) return "Pick a group.";
+  const list = await cleanList(input.list);
+  if (list === false) return "That question list no longer exists.";
   const categories = cleanCategories(input.categoryIds);
   const done = await sql.begin(async (tx) => {
-    const [row] = await tx`update human_baseliners set grp = ${input.group}, category_ids = ${categories}::int[]
+    const [row] = await tx`update human_baseliners set grp = ${input.group}, category_ids = ${categories}::int[], list = ${list}
                            where user_id = ${userId} returning 1`;
     if (!row) return false;
     await tx`update users set display_name = ${name} where id = ${userId} and role = 'baseliner'`;
-    // A question shown but not answered that's now outside their types goes back to the pool.
-    await tx`delete from human_baseline_answers a using questions q join subtypes st on st.id = q.subtype_id
-             where a.user_id = ${userId} and a.chosen_option is null and q.id = a.question_id
-               and ${categories}::int[] is not null and st.category_id <> all(${categories}::int[])`;
-    await audit(adminId, "baseliner.update", userId, { display_name: name, group: input.group, categories }, tx);
+    // A question shown but not answered that's now outside their types or list goes back to the pool.
+    await tx`delete from human_baseline_answers a using human_baseliners b
+             where b.user_id = ${userId} and a.user_id = b.user_id and a.chosen_option is null and not exists (
+               select 1 from questions q join subtypes st on st.id = q.subtype_id
+               where q.id = a.question_id and ${poolWhere(sql`b`)})`;
+    await audit(adminId, "baseliner.update", userId, { display_name: name, group: input.group, categories, list }, tx);
     return true;
   });
   return done ? null : "Baseliner not found.";
@@ -240,6 +271,7 @@ export interface BaselinerRow {
   created_at: Date;
   grp: BaselineGroup;
   category_ids: number[] | null;
+  list: string | null;
   pool: number;
   answered: number;
   correct: number;
@@ -248,7 +280,7 @@ export interface BaselinerRow {
 
 /** Every baseliner with their progress and score. Pass an id for one person. */
 export const baselinerTableSql = (id?: string): Fragment => sql`
-  select u.id, u.username, u.display_name, u.active, u.last_login_at, u.created_at, hb.grp, hb.category_ids,
+  select u.id, u.username, u.display_name, u.active, u.last_login_at, u.created_at, hb.grp, hb.category_ids, hb.list,
     (select count(*) from questions q join subtypes st on st.id = q.subtype_id where ${poolWhere(sql`hb`)})::int as pool,
     coalesce(s.answered, 0) as answered, coalesce(s.correct, 0) as correct, s.median_seconds
   from users u join human_baseliners hb on hb.user_id = u.id
