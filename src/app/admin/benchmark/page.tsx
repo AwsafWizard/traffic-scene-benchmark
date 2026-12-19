@@ -183,7 +183,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
           <>
             {facts.questions.toLocaleString()} multiple-choice questions on {facts.images.toLocaleString()} images
             ({set ? SET_LABEL[set] ?? set : "both sets"}, {STATUSES[status].toLowerCase()}
-            {v.removed ? `, ${v.removed.toLocaleString()} left out` : ""}), {bench.models.length} models, run through OpenRouter,
+            {v.removed ? `, ${v.removed.toLocaleString()} left out` : ""}), {board.length} models, run through OpenRouter,
             last run finished {bench.frozenAt}. These are stored results: editing or adding questions does not change this
             page until the benchmark is run again. Status is the question&apos;s status when it was run.
           </>
@@ -463,7 +463,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
             </tr>
           </thead>
           <tbody>
-            {positionBias().sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
+            {positionBias().filter((r) => rowOf.has(r.model.slug)).sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
               <tr key={r.model.slug}>
                 <td className={`${td} font-medium`}>{r.model.name}</td>
                 {r.byLetter.map((h, i) => (
