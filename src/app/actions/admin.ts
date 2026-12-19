@@ -123,6 +123,7 @@ export async function createBaselinerAction(_prev: AdminState, form: FormData): 
       displayName: text(form, "display_name"),
       group: text(form, "group"),
       categoryIds: categoryIds(form),
+      list: text(form, "list"),
     });
     if (!result.ok) return { error: result.error };
     revalidatePath("/admin/baseline");
@@ -137,6 +138,7 @@ export async function updateBaselinerAction(_prev: AdminState, form: FormData): 
       displayName: text(form, "display_name"),
       group: text(form, "group"),
       categoryIds: categoryIds(form),
+      list: text(form, "list"),
     });
     if (error) return { error };
     revalidatePath("/admin/baseline");

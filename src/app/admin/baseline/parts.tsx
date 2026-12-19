@@ -1,16 +1,20 @@
-import { BASELINE_GROUPS, type BaselineCategory, type GroupTypeRow } from "@/server/baseline";
+import { BASELINE_GROUPS, type BaselineCategory, type BaselineList, type GroupTypeRow } from "@/server/baseline";
 import { pct } from "../../ui/components";
 import { card, hint, input, label, td, th } from "../../ui/styles";
 
-/** A baseliner's group and question types, for the create and edit forms. */
+/** A baseliner's group, question list and question types, for the create and edit forms. */
 export function BaselinerFields({
   categories,
+  lists,
   group,
   categoryIds,
+  list,
 }: {
   categories: BaselineCategory[];
+  lists: BaselineList[];
   group?: string;
   categoryIds?: number[] | null;
+  list?: string | null;
 }) {
   return (
     <>
@@ -22,6 +26,20 @@ export function BaselinerFields({
             <option key={g.id} value={g.id}>{g.long}</option>
           ))}
         </select>
+      </div>
+      <div>
+        <label className={label} htmlFor="list">Questions from</label>
+        <select id="list" name="list" className={input} defaultValue={list ?? ""}>
+          <option value="">Every accepted question</option>
+          {lists.map((l) => (
+            <option key={l.name} value={l.name} title={l.description}>
+              {l.name} ({l.questions.toLocaleString()} accepted multiple-choice questions)
+            </option>
+          ))}
+        </select>
+        <p className={hint}>
+          Pick a question list, such as the final dataset, to give them only the questions on it. The types below narrow it further.
+        </p>
       </div>
       <fieldset>
         <legend className={label}>Question types</legend>
