@@ -21,6 +21,8 @@ const PLACES = [
 export default async function Standings({ searchParams }: PageProps<"/standings">) {
   const [{ me, facts, version }, params] = await Promise.all([standingsData(), searchParams]);
   if (!me) redirect("/login");
+  // Baseliners only answer the baseline questions; the standings are the annotators'.
+  if (me.role === "baseliner") redirect("/baseline");
   // Real names leave the server only for an admin who asks for them.
   const isAdmin = me.role === "admin";
   const showNames = await showRealNames(me.role);

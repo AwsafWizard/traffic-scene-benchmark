@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { login, logout } from "@/server/auth";
+import { homeFor, login, logout } from "@/server/auth";
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
@@ -11,7 +11,7 @@ export async function loginAction(_prev: FormState, form: FormData): Promise<For
   if (!username || !password) return { error: "Enter your username and password." };
   const result = await login(username, password);
   if (!result.ok) return { error: result.error };
-  redirect(result.role === "admin" ? "/admin" : "/");
+  redirect(homeFor(result.role));
 }
 
 export async function logoutAction(): Promise<void> {

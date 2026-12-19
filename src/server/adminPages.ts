@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import type { Fragment } from "postgres";
-import { meQuery, meSql, type SessionUser } from "./auth";
+import { homeFor, meQuery, meSql, type SessionUser } from "./auth";
 import { sql } from "./db";
 import { oneStatement, type Row } from "./one";
 
@@ -41,7 +41,7 @@ export async function adminStatement<K extends string>(parts: Record<K, Fragment
   );
   const me = r.admin_me[0] as SessionUser | undefined;
   if (!me) redirect("/login");
-  if (me.role !== "admin") redirect("/");
+  if (me.role !== "admin") redirect(homeFor(me.role));
   const scopeId = value === "all" ? null : ((r.admin_scope[0]?.id as number | null) ?? null);
   return {
     rows: r as Record<K, Row[]>,

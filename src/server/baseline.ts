@@ -1,0 +1,336 @@
+import "server-only";
+import type { Fragment } from "postgres";
+import { audit } from "./audit";
+import { endAllSessions, meSql, type SessionUser, type Who } from "./auth";
+import { sql } from "./db";
+import type { Mark } from "./marks";
+import { generatePassword, hashPassword, normalizeUsername, USERNAME_PATTERN } from "./password";
+import type { StoredImage } from "./storage";
+
+/**
+ * The human baseline: ordinary people ("baseliners") answer the benchmark's
+ * multiple-choice questions so the models can be compared with humans. A baseliner
+ * only answers: one accepted MCQ or true/false question at a time, picked at random
+ * from the types the admin gave them, options shuffled for them, no feedback, and
+ * no changing an answer once it's in. See db/migrations/0032_human_baseline.sql.
+ */
+
+export const BASELINE_GROUPS = [
+  { id: "licensed_hsc", label: "Licence + HSC", long: "Has a driving licence and passed HSC" },
+  { id: "hsc", label: "HSC, no licence", long: "Passed HSC, no driving licence" },
+  { id: "below_hsc", label: "Below HSC", long: "Hasn't passed HSC" },
+] as const;
+
+export type BaselineGroup = (typeof BASELINE_GROUPS)[number]["id"];
+
+export const groupLabel = (id: string) => BASELINE_GROUPS.find((g) => g.id === id)?.label ?? id;
+
+const isGroup = (id: string): id is BaselineGroup => BASELINE_GROUPS.some((g) => g.id === id);
+
+/** The question types a baseliner can be limited to: every type but the hidden Uncategorised one. */
+export const baselineCategoriesSql = (): Fragment => sql`
+  select id, code, name from categories where not system order by sort, code`;
+
+export interface BaselineCategory {
+  id: number;
+  code: string;
+  name: string;
+}
+
+/**
+ * The questions open to the baseliner in `b` (a row of human_baseliners): accepted,
+ * multiple choice or true/false, in one of their types. Aliases q (questions) and
+ * st (subtypes).
+ */
+function poolWhere(b: Fragment): Fragment {
+  return sql`q.status = 'accepted' and q.question_type in ('mcq', 'true_false')
+    and (${b}.category_ids is null or st.category_id = any(${b}.category_ids))`;
+}
+
+// Accounts -----------------------------------------------------------------------------------
+
+function cleanCategories(ids: number[]): number[] | null {
+  const clean = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))];
+  return clean.length ? clean : null;
+}
+
+export async function createBaseliner(
+  adminId: string,
+  input: { username: string; displayName: string; group: string; categoryIds: number[] },
+): Promise<{ ok: true; username: string; password: string } | { ok: false; error: string }> {
+  const username = normalizeUsername(input.username);
+  const name = input.displayName.trim();
+  if (!USERNAME_PATTERN.test(username)) {
+    return { ok: false, error: "Usernames are 3–32 characters: letters, digits, dot, dash or underscore." };
+  }
+  if (!name || name.length > 80) return { ok: false, error: "Give a display name (up to 80 characters)." };
+  if (!isGroup(input.group)) return { ok: false, error: "Pick a group." };
+  const [taken] = await sql`select 1 from users where username = ${username}`;
+  if (taken) return { ok: false, error: `"${username}" is already taken.` };
+
+  const password = generatePassword();
+  const hash = await hashPassword(password);
+  const categories = cleanCategories(input.categoryIds);
+  await sql.begin(async (tx) => {
+    const [row] = await tx<{ id: string }[]>`
+      insert into users (username, display_name, role, password_hash)
+      values (${username}, ${name}, 'baseliner', ${hash}) returning id`;
+    await tx`insert into human_baseliners (user_id, grp, category_ids)
+             values (${row.id}, ${input.group}, ${categories}::int[])`;
+    await audit(adminId, "baseliner.create", row.id, { username, group: input.group, categories }, tx);
+  });
+  return { ok: true, username, password };
+}
+
+export async function updateBaseliner(
+  adminId: string,
+  userId: string,
+  input: { displayName: string; group: string; categoryIds: number[] },
+): Promise<string | null> {
+  const name = input.displayName.trim();
+  if (!name || name.length > 80) return "Give a display name (up to 80 characters).";
+  if (!isGroup(input.group)) return "Pick a group.";
+  const categories = cleanCategories(input.categoryIds);
+  const done = await sql.begin(async (tx) => {
+    const [row] = await tx`update human_baseliners set grp = ${input.group}, category_ids = ${categories}::int[]
+                           where user_id = ${userId} returning 1`;
+    if (!row) return false;
+    await tx`update users set display_name = ${name} where id = ${userId} and role = 'baseliner'`;
+    // A question shown but not answered that's now outside their types goes back to the pool.
+    await tx`delete from human_baseline_answers a using questions q join subtypes st on st.id = q.subtype_id
+             where a.user_id = ${userId} and a.chosen_option is null and q.id = a.question_id
+               and ${categories}::int[] is not null and st.category_id <> all(${categories}::int[])`;
+    await audit(adminId, "baseliner.update", userId, { display_name: name, group: input.group, categories }, tx);
+    return true;
+  });
+  return done ? null : "Baseliner not found.";
+}
+
+export async function resetBaselinerPassword(adminId: string, userId: string): Promise<string | null> {
+  const password = generatePassword();
+  const [row] = await sql`update users set password_hash = ${await hashPassword(password)}, failed_logins = 0,
+                          locked_until = null, password_changed_at = now()
+                          where id = ${userId} and role = 'baseliner' returning 1`;
+  if (!row) return null;
+  await endAllSessions(userId);
+  await audit(adminId, "baseliner.reset_password", userId);
+  return password;
+}
+
+export async function setBaselinerActive(adminId: string, userId: string, active: boolean): Promise<void> {
+  await sql`update users set active = ${active} where id = ${userId} and role = 'baseliner'`;
+  if (!active) await endAllSessions(userId);
+  await audit(adminId, active ? "baseliner.restore" : "baseliner.revoke", userId);
+}
+
+// Answering ------------------------------------------------------------------------------------
+
+export interface BaselineTask {
+  question_id: string;
+  prompt: string;
+  question_type: "mcq" | "true_false";
+  /** In the order this person sees them. */
+  options: { id: string; text: string }[];
+  marks: Mark[];
+  image: StoredImage;
+}
+
+export interface BaselinePage {
+  me: SessionUser | null;
+  group: BaselineGroup | null;
+  task: BaselineTask | null;
+  answered: number;
+  /** Questions in their pool they haven't answered yet, the one on screen included. */
+  left: number;
+}
+
+/**
+ * The baseliner's page in one statement: who they are, their progress, and the question
+ * to answer. The question waiting for them stays the same until they answer it; when
+ * none is waiting, a random one from their pool is picked and recorded with a freshly
+ * shuffled option order (true/false keeps True, False).
+ */
+export async function baselinePageData(who: Who): Promise<BaselinePage> {
+  const [row] = await sql<
+    {
+      me: SessionUser | null; grp: BaselineGroup | null; answered: number; left: number;
+      task: (Omit<BaselineTask, "options"> & { options: { id: string; text: string }[]; option_order: string[] }) | null;
+    }[]
+  >`
+    with me as (${meSql(who)}),
+    b as (select hb.* from human_baseliners hb join me on me.id = hb.user_id where me.role = 'baseliner'),
+    waiting as (
+      select a.question_id, a.option_order from human_baseline_answers a join b on b.user_id = a.user_id
+      join questions q on q.id = a.question_id join subtypes st on st.id = q.subtype_id
+      where a.chosen_option is null and ${poolWhere(sql`b`)}),
+    picked as (
+      insert into human_baseline_answers (user_id, question_id, option_order)
+      select b.user_id, q.id,
+        (select jsonb_agg(o.value -> 'id' order by case when q.question_type = 'true_false' then o.n else random() end)
+         from jsonb_array_elements(q.options) with ordinality o(value, n))
+      from b, questions q join subtypes st on st.id = q.subtype_id
+      where not exists (select 1 from waiting) and ${poolWhere(sql`b`)}
+        and not exists (select 1 from human_baseline_answers x where x.user_id = b.user_id and x.question_id = q.id)
+      order by random() limit 1
+      on conflict do nothing
+      returning question_id, option_order),
+    current as (select * from waiting union all select * from picked limit 1)
+    select (select row_to_json(me) from me) as me, (select grp from b) as grp,
+      (select count(*) from human_baseline_answers a join b on b.user_id = a.user_id
+       where a.chosen_option is not null)::int as answered,
+      (select count(*) from b, questions q join subtypes st on st.id = q.subtype_id
+       where ${poolWhere(sql`b`)} and not exists (
+         select 1 from human_baseline_answers x where x.user_id = b.user_id and x.question_id = q.id and x.chosen_option is not null)
+      )::int as left,
+      (select json_build_object(
+         'question_id', q.id, 'prompt', q.prompt, 'question_type', q.question_type, 'options', q.options,
+         'option_order', c.option_order, 'marks', q.marks,
+         'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
+       from current c join questions q on q.id = c.question_id join images i on i.id = q.image_id) as task`;
+
+  const task = row.task
+    ? {
+        question_id: row.task.question_id,
+        prompt: row.task.prompt,
+        question_type: row.task.question_type,
+        marks: row.task.marks ?? [],
+        image: row.task.image,
+        options: row.task.option_order
+          .map((id) => row.task!.options.find((o) => o.id === id))
+          .filter((o): o is { id: string; text: string } => Boolean(o)),
+      }
+    : null;
+  return { me: row.me, group: row.grp, task, answered: row.answered, left: row.left };
+}
+
+/** Records the answer to the question waiting for them. An answer is final. */
+export async function submitBaselineAnswer(who: Who, questionId: string, choice: string): Promise<string | null> {
+  const [row] = await sql<{ signed_in: boolean; saved: boolean }[]>`
+    with me as (${meSql(who)}),
+    saved as (
+      update human_baseline_answers a set chosen_option = ${choice}, answered_at = now()
+      from me where me.role = 'baseliner' and a.user_id = me.id and a.question_id = ${questionId}
+        and a.chosen_option is null and a.option_order ? ${choice}
+      returning 1)
+    select exists (select 1 from me where role = 'baseliner') as signed_in, exists (select 1 from saved) as saved`;
+  if (!row.signed_in) return "Your session has ended. Sign in again.";
+  if (!row.saved) return "This question was already answered or has changed. Carry on with the next one.";
+  return null;
+}
+
+// Results ----------------------------------------------------------------------------------------
+
+/**
+ * Answers that count, one row each: given, on a question that is still an accepted
+ * MCQ or true/false. Use as a subquery: from (${counted()}) x.
+ */
+const counted = (): Fragment => sql`
+  select a.user_id, a.question_id, b.grp, st.category_id, a.chosen_option = q.correct_option as is_right,
+    extract(epoch from a.answered_at - a.shown_at)::float as seconds
+  from human_baseline_answers a join human_baseliners b on b.user_id = a.user_id
+  join questions q on q.id = a.question_id join subtypes st on st.id = q.subtype_id
+  where a.chosen_option is not null and q.status = 'accepted' and q.question_type in ('mcq', 'true_false')`;
+
+export interface BaselinerRow {
+  id: string;
+  username: string;
+  display_name: string;
+  active: boolean;
+  last_login_at: Date | null;
+  created_at: Date;
+  grp: BaselineGroup;
+  category_ids: number[] | null;
+  pool: number;
+  answered: number;
+  correct: number;
+  median_seconds: number | null;
+}
+
+/** Every baseliner with their progress and score. Pass an id for one person. */
+export const baselinerTableSql = (id?: string): Fragment => sql`
+  select u.id, u.username, u.display_name, u.active, u.last_login_at, u.created_at, hb.grp, hb.category_ids,
+    (select count(*) from questions q join subtypes st on st.id = q.subtype_id where ${poolWhere(sql`hb`)})::int as pool,
+    coalesce(s.answered, 0) as answered, coalesce(s.correct, 0) as correct, s.median_seconds
+  from users u join human_baseliners hb on hb.user_id = u.id
+  left join lateral (
+    select count(*)::int as answered, count(*) filter (where x.is_right)::int as correct,
+      percentile_cont(0.5) within group (order by x.seconds)::float as median_seconds
+    from (${counted()}) x where x.user_id = u.id) s on true
+  where u.role = 'baseliner' and ${id ? sql`u.id = ${id}` : sql`true`}
+  order by u.active desc, hb.grp, u.display_name`;
+
+export interface GroupTypeRow {
+  grp: BaselineGroup;
+  category_id: number;
+  code: string;
+  name: string;
+  people: number;
+  answered: number;
+  correct: number;
+}
+
+/** Answers and correct answers per group and question type. Pass a person's id for just theirs. */
+export const groupByTypeSql = (userId?: string): Fragment => sql`
+  select x.grp, c.id as category_id, c.code, c.name, count(distinct x.user_id)::int as people,
+    count(*)::int as answered, count(*) filter (where x.is_right)::int as correct
+  from (${counted()}) x join categories c on c.id = x.category_id
+  where ${userId ? sql`x.user_id = ${userId}` : sql`true`}
+  group by x.grp, c.id, c.code, c.name, c.sort
+  order by c.sort, c.code`;
+
+export interface ModelVsHumanRow {
+  model: string;
+  questions: number;
+  model_acc: number;
+  human_acc: number;
+  licensed_hsc: number | null;
+  hsc: number | null;
+  below_hsc: number | null;
+}
+
+/**
+ * Each model against the humans on the same questions: every question at least one
+ * baseliner answered and the model has an answer to (its latest; one it didn't give
+ * counts as wrong). Human accuracy is per question, then averaged, so each question
+ * weighs the same for both.
+ */
+export const modelsVsHumansSql = (): Fragment => sql`
+  with hq as (
+    select x.question_id, avg(x.is_right::int)::float as h,
+      avg(x.is_right::int) filter (where x.grp = 'licensed_hsc')::float as licensed_hsc,
+      avg(x.is_right::int) filter (where x.grp = 'hsc')::float as hsc,
+      avg(x.is_right::int) filter (where x.grp = 'below_hsc')::float as below_hsc
+    from (${counted()}) x group by x.question_id),
+  ma as (
+    select distinct on (ma.model_id, ma.question_id) ma.model_id, ma.question_id, ma.chosen_option
+    from model_answers ma join hq on hq.question_id = ma.question_id
+    where ma.error is null
+    order by ma.model_id, ma.question_id, ma.created_at desc)
+  select m.name as model, count(*)::int as questions,
+    avg((ma.chosen_option is not distinct from q.correct_option)::int)::float as model_acc,
+    avg(hq.h)::float as human_acc, avg(hq.licensed_hsc)::float as licensed_hsc,
+    avg(hq.hsc)::float as hsc, avg(hq.below_hsc)::float as below_hsc
+  from ma join hq on hq.question_id = ma.question_id join questions q on q.id = ma.question_id
+  join models m on m.id = ma.model_id
+  where m.active
+  group by m.id, m.name
+  order by model_acc desc, m.name`;
+
+/** Every answer given, for the CSV download. */
+export async function baselineAnswerRecords() {
+  return sql<
+    {
+      username: string; name: string; grp: string; code: string; category: string; subtype: string; question_type: string;
+      status: string; prompt: string; options: { id: string; text: string }[]; option_order: string[];
+      chosen_option: string; correct_option: string; shown_at: Date; answered_at: Date;
+    }[]
+  >`
+    select u.username, u.display_name as name, b.grp, q.code, c.code || '. ' || c.name as category,
+      st.code || ' ' || st.name as subtype, q.question_type, q.status, q.prompt, q.options, a.option_order,
+      a.chosen_option, q.correct_option, a.shown_at, a.answered_at
+    from human_baseline_answers a join human_baseliners b on b.user_id = a.user_id join users u on u.id = a.user_id
+    join questions q on q.id = a.question_id join subtypes st on st.id = q.subtype_id
+    join categories c on c.id = st.category_id
+    where a.chosen_option is not null
+    order by u.username, a.answered_at`;
+}
