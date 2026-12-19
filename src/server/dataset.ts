@@ -133,14 +133,14 @@ function buildSplits(questions: Question[], right: Map<string, Map<string, boole
     mcq_all: ids(mcq),
     mcq_accepted: ids(mcq.filter((q) => q.status === "accepted")),
     mcq_not_accepted: ids(mcq.filter((q) => q.status !== "accepted")),
-    set1_mcq: ids(mcq.filter((q) => q.set === "set1")),
-    set2_mcq: ids(mcq.filter((q) => q.set === "set2")),
+    ...Object.fromEntries([...new Set(mcq.map((q) => q.set))].sort().map((s) => [`${s}_mcq`, ids(mcq.filter((q) => q.set === s))])),
     free_text_all: ids(free),
     free_text_accepted: ids(free.filter((q) => q.status === "accepted")),
   };
   const models = published.map((p) => p.slug).filter((s) => right.has(s));
   const proprietary = published.filter((p) => p.tier.startsWith("proprietary") && right.has(p.slug)).map((p) => p.slug);
-  const base = plain.mcq_all;
+  // The hard splits use only the questions every published model answered.
+  const base = plain.mcq_all.filter((id) => models.every((m) => right.get(m)!.has(id)));
   const r = Object.fromEntries(models.map((m) => [m, base.map((id) => right.get(m)!.get(id) === true)]));
   const nRight = base.map((_, k) => models.filter((m) => r[m][k]).length);
   const hits = Object.fromEntries(models.map((m) => [m, r[m].filter(Boolean).length]));

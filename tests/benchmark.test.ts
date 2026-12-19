@@ -53,4 +53,18 @@ describe.skipIf(bench.questions.length === 0)("benchmark snapshot", () => {
     const other = view({ set: "", status: "other", drop: "", target: 0 });
     expect(accepted.facts.questions + other.facts.questions).toBe(all.facts.questions);
   });
+
+  it("leaves a model out of the questions it was not run on", () => {
+    const notRun = bench.models.map((m) => bench.answers[m.slug].filter((a) => a === null).length);
+    const k = notRun.findIndex((n) => n > 0);
+    if (k < 0) return;
+    const slug = bench.models[k].slug;
+    const ranOn = bench.questions.map((_, i) => i).filter((i) => bench.answers[slug][i] !== null);
+    const expected = ranOn.filter((i) => bench.answers[slug][i]![0] === bench.questions[i].correct).length / ranOn.length;
+    const row = view({ set: "", status: "all", drop: "", target: 0 }).leaderboard().find((r) => r.model.slug === slug)!;
+    expect(row.notRun).toBe(notRun[k]);
+    expect(row.accuracy).toBeCloseTo(expected, 10);
+    // The leave-out filters never divide by the questions it was not run on.
+    for (const r of view({ set: "", status: "all", drop: "every", target: 0.6 }).leaderboard()) expect(r.accuracy).toBeLessThan(0.6);
+  });
 });

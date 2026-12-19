@@ -28,8 +28,7 @@ def plain_splits(questions):
         "mcq_all": ids(mcq),
         "mcq_accepted": ids(q for q in mcq if q["status"] == "accepted"),
         "mcq_not_accepted": ids(q for q in mcq if q["status"] != "accepted"),
-        "set1_mcq": ids(q for q in mcq if q["set"] == "set1"),
-        "set2_mcq": ids(q for q in mcq if q["set"] == "set2"),
+        **{f"{s}_mcq": ids(q for q in mcq if q["set"] == s) for s in sorted({q["set"] for q in mcq})},
         "free_text_all": ids(free),
         "free_text_accepted": ids(q for q in free if q["status"] == "accepted"),
     }
@@ -81,7 +80,9 @@ def build(root=ROOT):
     proprietary = [m["slug"] for m in published if m["tier"].startswith("proprietary")]
     outputs = load_outputs(root=root)
     splits = plain_splits(questions)
-    frontier, hard = hard_splits(questions, outputs, models, proprietary, splits["mcq_all"])
+    # The hard splits use only the questions every published model answered.
+    base = [i for i in splits["mcq_all"] if all(i in outputs[m] for m in models)]
+    frontier, hard = hard_splits(questions, outputs, models, proprietary, base)
     return questions, outputs, models, frontier, {**splits, **hard}
 
 
@@ -94,7 +95,8 @@ def main():
     print(f"Frontier (two best on mcq_all): {', '.join(frontier)}")
     for name, ids in splits.items():
         mcq = [i for i in ids if by_id[i]["type"] == "mcq"]
-        accs = [sum(bool(is_right(by_id[i], outputs[m][i])) for i in mcq) / len(mcq) for m in models] if mcq else []
+        ran = {m: [i for i in mcq if i in outputs[m]] for m in models}
+        accs = [sum(bool(is_right(by_id[i], outputs[m][i])) for i in ran[m]) / len(ran[m]) for m in models if ran[m]]
         extra = f"  models' mean {sum(accs) / len(accs):.1%}, best {max(accs):.1%}" if accs else ""
         print(f"{name:30} {len(ids):5}{extra}")
         if args.write:

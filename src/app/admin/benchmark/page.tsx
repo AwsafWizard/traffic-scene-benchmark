@@ -34,7 +34,7 @@ function heat(acc: number, chance: number) {
 }
 
 /** The question sets, by run folder. */
-const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set" };
+const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set", "benchmark-3": "Third set" };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/benchmark">) {
@@ -105,7 +105,8 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
   const sprintNames = new Map(rows.sprints.map((s) => [s.id as number, s.name as string]));
   const person = (id: string) => people.get(id) ?? `Unknown user ${id.slice(0, 8)}`;
 
-  const board = leaderboard();
+  // A model that was not run on any question in this view has no row (and no column below).
+  const board = leaderboard().filter((r) => r.notRun < facts.questions || facts.questions === 0);
   // Model columns everywhere follow the leaderboard, best first.
   const order = board.map((r) => bench.models.indexOf(r.model));
   const cols = order.map((m) => bench.models[m]);
@@ -299,6 +300,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
                 <td className={`${td} min-w-56`}>
                   <div className="font-medium">{r.model.name}</div>
                   <div className="text-xs text-muted">{TIER[r.model.tier] ?? r.model.tier}</div>
+                  {r.notRun > 0 && <div className="text-xs text-muted">Not run on {r.notRun} questions, left out of its scores</div>}
                 </td>
                 <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
                 <td className={`${td} align-middle`}><Meter value={r.accuracy} max={1} /></td>

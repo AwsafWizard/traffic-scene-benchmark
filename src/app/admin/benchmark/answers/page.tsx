@@ -18,7 +18,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 const edit = (id: string) => `/admin/questions/${id}?fix=1`;
 
 /** The run folders, by name. */
-const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set" };
+const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set", "benchmark-3": "Third set" };
 /** Which questions to show, by which models got them right. Each picks multiple-choice questions only. */
 const SHOW = {
   "": { label: "All questions", where: sql`true` },
@@ -243,7 +243,9 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
       )}
 
       {questions.map((q) => {
-        const pickedBy = (id: string | null) => models.filter((m) => (q.answers[m.id]?.[0] ?? null) === id);
+        // A model with no answer here was not run on this question; it is neither right, wrong nor "no option".
+        const ranOn = models.filter((m) => q.answers[m.id] !== undefined);
+        const pickedBy = (id: string | null) => ranOn.filter((m) => q.answers[m.id][0] === id);
         const correctText = q.options.find((o) => o.id === q.correct_option)?.text ?? "";
         const free = q.question_type === "description";
         const noAnswer = free ? [] : pickedBy(null);
@@ -334,8 +336,8 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
                 <summary className="cursor-pointer text-xs text-accent">Each model&apos;s full reply</summary>
                 <table className="mt-2 w-full text-xs">
                   <tbody>
-                    {models.map((m) => {
-                      const [chosen, reply] = q.answers[m.id] ?? [null, null];
+                    {ranOn.map((m) => {
+                      const [chosen, reply] = q.answers[m.id];
                       const i = q.options.findIndex((o) => o.id === chosen);
                       return (
                         <tr key={m.id} className="border-t border-line align-top">

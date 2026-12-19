@@ -1,6 +1,6 @@
 """Freezes finished benchmark runs into the JSON the admin Benchmark page reads:
 
-  mkdir -p data && python3 -I scripts/bench/site-data.py ../benchmark-all ../benchmark-2 > data/benchmark-results.json
+  mkdir -p data && python3 -I scripts/bench/site-data.py ../benchmark-all ../benchmark-2 ../benchmark-3 > data/benchmark-results.json
 
 Each folder is one set of questions (named after the folder); the page can show them apart or
 together. Only multiple-choice questions go in: free-text replies are on the answers page.
@@ -64,7 +64,12 @@ for root in roots:
         q.setdefault("status", "accepted")
     qs += here
     ids = {q["id"] for q in here}
+    # skipped.json names models that were not run on this folder's questions; they get no answer (null) there.
+    skipped = json.load(open(os.path.join(root, "skipped.json"))) if os.path.exists(os.path.join(root, "skipped.json")) else {}
+    assert set(skipped) <= set(rows), f"{root}: skipped.json names an unknown model"
     for slug in rows:
+        if slug in skipped:
+            continue
         latest = {}
         for line in open(os.path.join(root, "runs", f"{slug}.jsonl")):
             a = json.loads(line)
@@ -84,10 +89,12 @@ for m in roster:
         "ranAt": [min(a["at"] for a in r.values()), max(a["at"] for a in r.values())],
     })
     assert all(len(o) == 1 for a in r.values() for o in a["option_order"]), "option ids must be single characters"
-    # [chosen option id or null, the option ids in the order shown, cost in USD, tokens in, tokens out, ms]
+    # [chosen option id or null, the option ids in the order shown, cost in USD, tokens in, tokens out, ms],
+    # or null where the model was not run on that question (skipped.json).
     answers[m["slug"]] = [
         [a["chosen_option"], "".join(a["option_order"]), a["cost"] or 0, a["tokens_in"] or 0, a["tokens_out"] or 0, a["latency_ms"]]
-        for a in (r[q["id"]] for q in qs)
+        if a else None
+        for a in (r.get(q["id"]) for q in qs)
     ]
 
 questions = []

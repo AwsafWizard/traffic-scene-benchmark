@@ -96,7 +96,7 @@ Sizes as of 2026-12-18.
 | `mcq_all` | 2,791 | Every multiple-choice question, any status. |
 | `mcq_accepted` | 2,710 | Accepted MCQs. **Use this for headline numbers.** |
 | `mcq_not_accepted` | 81 | Flagged, dropped or unchecked MCQs. Many have a disputed key: blind checkers agree with it only 26.9% of the time. |
-| `set1_mcq`, `set2_mcq` | 1,378 / 1,413 | The two question sets. |
+| `set1_mcq`, `set2_mcq`, … | 1,378 / 1,413 / … | One split per question set, in the order the sets were run. A model not run on a set has no answers there, and the hard splits use only questions every model answered. |
 | `free_text_all`, `free_text_accepted` | 260 / 256 | Free-text questions. |
 | `hard_no_all_right` | 1,631 | `mcq_all` without the questions all ten models got right. |
 | `hard_no_proprietary_all_right` | 1,119 | Without those all five proprietary models got right. |
