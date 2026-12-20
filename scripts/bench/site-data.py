@@ -1,34 +1,32 @@
-"""Freezes a finished benchmark run into the JSON the admin Benchmark page reads:
+"""Freezes finished benchmark runs into the JSON the admin Benchmark page reads:
 
-  mkdir -p data && python3 -I scripts/bench/site-data.py ../benchmark-all > data/benchmark-results.json
+  mkdir -p data && python3 -I scripts/bench/site-data.py ../benchmark-all ../benchmark-2 ../benchmark-3 > data/benchmark-results.json
 
+Each folder is one set of questions (named after the folder); the page can show them apart or
+together. Only multiple-choice questions go in: free-text replies are on the answers page.
 The output holds every question's answer key, so data/ is gitignored (the repo is public);
 the build traces it into each release.
 
-Needs, in the benchmark folder: questions.raw.jsonl, models.json, runs/*.jsonl (from run.mts) and
-questions.people.jsonl (author, sprint and checks per question, exported read-only):
+Needs, in each folder: questions.raw.jsonl, models.json (the same models in every folder),
+runs/*.jsonl (from run.mts) and questions.people.jsonl (author, sprint and checks per question,
+exported read-only):
 
   \\copy (select row_to_json(t) from (select q.id, q.author_id, q.sprint_id, q.created_at,
     coalesce((select json_agg(json_build_object('checker_id', k.checker_id, 'role', k.role,
     'blind_choice', k.blind_choice) order by k.created_at) from checks k where k.question_id = q.id), '[]')
-    as checks from questions q where q.status = 'accepted' and q.question_type = 'mcq') t) to 'people.csv' csv
+    as checks from questions q where q.id = any('{…question ids…}'::uuid[])) t) to 'people.csv' csv
 
-Only ids go in (names are looked up live). Overall 95% CIs use the same bootstrap as analyze.py
-(over images, seed 0, 1000 resamples), so the page and results.md agree.
+Only ids go in (names are looked up live). Confidence intervals are computed by the page for
+whatever questions it shows.
 """
 import collections
-import glob
 import json
 import os
-import random
 import statistics
 import sys
 
-root = sys.argv[1]
-qs = [json.loads(l) for l in open(os.path.join(root, "questions.raw.jsonl"))]
-people = {p["id"]: p for p in map(json.loads, open(os.path.join(root, "questions.people.jsonl")))}
-roster = json.load(open(os.path.join(root, "models.json")))
-assert set(people) == {q["id"] for q in qs}, "people export doesn't match the questions"
+roots = sys.argv[1:]
+assert roots, "Pass one or more benchmark folders."
 
 SHORT = {
     "gpt-6-luna": "GPT-6 Luna", "gemini-4-hydrogen": "Gemini 4 H", "claude-sonnet-5.5": "Sonnet 5.5",
@@ -52,51 +50,58 @@ def settings(options):
     return ", ".join(out)
 
 
-latest = {}
-for path in glob.glob(os.path.join(root, "runs", "*.jsonl")):
-    rows = {}
-    for line in open(path):
-        a = json.loads(line)
-        rows[a["question_id"]] = a
-    latest[os.path.basename(path)[:-6]] = rows
+roster = json.load(open(os.path.join(roots[0], "models.json")))
+qs, rows = [], {m["slug"]: {} for m in roster}
+for root in roots:
+    assert [m["slug"] for m in json.load(open(os.path.join(root, "models.json")))] == list(rows), f"{root} has other models"
+    sets = os.path.basename(os.path.abspath(root))
+    people = {p["id"]: p for p in map(json.loads, open(os.path.join(root, "questions.people.jsonl")))}
+    here = [q for q in map(json.loads, open(os.path.join(root, "questions.raw.jsonl"))) if q["question_type"] == "mcq"]
+    assert all(q["id"] in people for q in here), f"{root}: people export doesn't cover the questions"
+    for q in here:
+        q["set"], q["people"] = sets, people[q["id"]]
+        # The first set was all accepted when it was frozen; later folders record each question's status.
+        q.setdefault("status", "accepted")
+    qs += here
+    ids = {q["id"] for q in here}
+    # skipped.json names models that were not run on this folder's questions; they get no answer (null) there.
+    skipped = json.load(open(os.path.join(root, "skipped.json"))) if os.path.exists(os.path.join(root, "skipped.json")) else {}
+    assert set(skipped) <= set(rows), f"{root}: skipped.json names an unknown model"
+    for slug in rows:
+        if slug in skipped:
+            continue
+        latest = {}
+        for line in open(os.path.join(root, "runs", f"{slug}.jsonl")):
+            a = json.loads(line)
+            if a["question_id"] in ids:
+                latest[a["question_id"]] = a
+        assert set(latest) == ids, f"{root}: {slug} hasn't answered every question"
+        assert not any(a["error"] and a["error"] != "no-letter" for a in latest.values()), f"{root}: {slug} has failed calls"
+        rows[slug].update(latest)
 
-# Bootstrap exactly as analyze.py does (same question order, same seed).
-by_image = collections.defaultdict(list)
-for q in qs:
-    by_image[q["image_id"]].append(q["id"])
-images = list(by_image)
-rng = random.Random(0)
-boots = [[qid for img in (rng.choice(images) for _ in images) for qid in by_image[img]] for _ in range(1000)]
-
-models = []
-answers = {}
+models, answers = [], {}
 for m in roster:
-    rows = latest[m["slug"]]
-    assert set(rows) == set(people), f"{m['slug']} hasn't answered every question"
-    assert not any(a["error"] and a["error"] != "no-letter" for a in rows.values()), f"{m['slug']} has failed calls"
-    correct = {k: bool(a["correct"]) for k, a in rows.items()}
-    vals = sorted(sum(correct[i] for i in b) / len(b) for b in boots)
-    lat = [a["latency_ms"] for a in rows.values()]
+    r = rows[m["slug"]]
     models.append({
         "slug": m["slug"], "name": m["name"], "short": SHORT.get(m["slug"], m["name"]), "tier": m["tier"],
         "openrouter": m["openrouter"], "settings": settings(m["options"]), "note": m.get("note"),
-        "providers": [p for p, _ in collections.Counter(a["provider"] for a in rows.values() if a["provider"]).most_common()],
-        "ci": [vals[25], vals[974]],
-        "cost": round(sum(a["cost"] or 0 for a in rows.values()), 4),
-        "tokensIn": round(statistics.mean(a["tokens_in"] or 0 for a in rows.values())),
-        "tokensOut": round(statistics.mean(a["tokens_out"] or 0 for a in rows.values())),
-        "latencyMs": round(statistics.median(lat)),
-        "ranAt": [min(a["at"] for a in rows.values()), max(a["at"] for a in rows.values())],
+        "providers": [p for p, _ in collections.Counter(a["provider"] for a in r.values() if a["provider"]).most_common()],
+        "ranAt": [min(a["at"] for a in r.values()), max(a["at"] for a in r.values())],
     })
-    # [chosen option id or null, the option ids in the order this model was shown them]
-    answers[m["slug"]] = [[rows[q["id"]]["chosen_option"], "".join(rows[q["id"]]["option_order"])] for q in qs]
-    assert all(len(o) == 1 for q in qs for o in rows[q["id"]]["option_order"]), "option ids must be single characters"
+    assert all(len(o) == 1 for a in r.values() for o in a["option_order"]), "option ids must be single characters"
+    # [chosen option id or null, the option ids in the order shown, cost in USD, tokens in, tokens out, ms],
+    # or null where the model was not run on that question (skipped.json).
+    answers[m["slug"]] = [
+        [a["chosen_option"], "".join(a["option_order"]), a["cost"] or 0, a["tokens_in"] or 0, a["tokens_out"] or 0, a["latency_ms"]]
+        if a else None
+        for a in (r.get(q["id"]) for q in qs)
+    ]
 
 questions = []
 for q in qs:
-    p = people[q["id"]]
+    p = q["people"]
     questions.append({
-        "id": q["id"], "code": q["code"], "prompt": q["prompt"],
+        "id": q["id"], "code": q["code"], "prompt": q["prompt"], "set": q["set"], "status": q["status"],
         "options": [[o["id"], o["text"]] for o in q["options"]], "correct": q["correct_option"],
         "cat": q["category"], "catName": q["category_name"], "sub": q["subtype"], "subName": q["subtype_name"],
         "v": q["verifiability"], "marks": sorted({mk["kind"] for mk in q["marks"]}), "tags": q["tags"],
@@ -107,7 +112,8 @@ for q in qs:
     })
 
 json.dump({
-    "name": os.path.basename(os.path.abspath(root)),
+    "name": " + ".join(os.path.basename(os.path.abspath(r)) for r in roots),
+    "sets": [os.path.basename(os.path.abspath(r)) for r in roots],
     "frozenAt": max(m["ranAt"][1] for m in models)[:10],
     "models": models, "questions": questions, "answers": answers,
 }, sys.stdout, ensure_ascii=False, separators=(",", ":"))

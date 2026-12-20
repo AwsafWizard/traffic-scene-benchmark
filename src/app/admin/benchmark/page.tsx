@@ -1,15 +1,12 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { adminStatement } from "@/server/adminPages";
-import {
-  agreement, bench, breakdown, checkers, difficulty, DIMENSIONS, ensemble, facts, hardest, humanVsModels, leaderboard,
-  positionBias, type GroupRow,
-} from "@/server/benchmark";
+import { bench, DROPS, FRONTIER, STATUSES, view, type GroupRow, type ViewParams } from "@/server/benchmark";
 import { sql } from "@/server/db";
 import { buildPrompt } from "@/server/models";
 import { Meter } from "../../ui/charts";
 import { PageHeader, Stat } from "../../ui/components";
-import { card, link, td, th } from "../../ui/styles";
+import { button, card, input, link, select, td, th } from "../../ui/styles";
 
 /** Below this many questions a group's numbers swing by ±10 points or more, so its row is faded. */
 const SMALL = 30;
@@ -36,12 +33,20 @@ function heat(acc: number, chance: number) {
     : { backgroundColor: `rgb(239 68 68 / ${(0.12 + 0.4 * Math.min(1, -t)).toFixed(2)})` };
 }
 
-export default async function BenchmarkPage() {
+/** The question sets, by run folder. */
+const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set", "benchmark-3": "Third set" };
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/benchmark">) {
+  const params = await searchParams;
   // One statement: the admin check plus names for the people and sprints in the snapshot.
   const { rows } = await adminStatement({
     users: sql`select id, display_name, username from users`,
     sprints: sql`select id, name from sprints`,
+    lists: sql`select l.name, l.description, coalesce(json_agg(i.question_id) filter (where i.question_id is not null), '[]') as ids
+      from question_lists l left join question_list_items i on i.list = l.name group by l.name order by l.created_at`,
   });
+  const lists = rows.lists as { name: string; description: string; ids: string[] }[];
   if (bench.questions.length === 0) {
     return (
       <div className="space-y-5">
@@ -54,19 +59,83 @@ export default async function BenchmarkPage() {
       </div>
     );
   }
+  const set = bench.sets.includes(one(params.set)) ? one(params.set) : "";
+  const chosenList = lists.find((l) => l.name === one(params.list));
+  const list = chosenList?.name ?? "";
+  // A list is usually wanted whole, so with one chosen the status defaults to every status.
+  const status = (one(params.status) in STATUSES ? one(params.status) : list ? "all" : "accepted") as ViewParams["status"];
+  const drop = (one(params.drop) in DROPS ? one(params.drop) : "") as ViewParams["drop"];
+  const targetPct = Math.min(100, Math.max(1, Number(one(params.target)) || 65));
+  const v = view(
+    { set, list, status, drop, target: drop === "mean" || drop === "every" ? targetPct / 100 + 1e-9 : 0 },
+    chosenList && new Set(chosenList.ids),
+  );
+  const { facts, leaderboard, breakdown, DIMENSIONS, positionBias, agreement, difficulty, ensemble, humanVsModels, checkers, hardest } = v;
+  const frontierNames = FRONTIER.map((m) => bench.models[m].short).join(" and ");
+  const setCount = (s: string) => bench.questions.filter((q) => q.set === s).length;
+  const filters = (
+    <form className={`${card} grid items-end gap-2 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2fr_auto_auto]`}>
+      <label className="text-xs text-muted">
+        Questions
+        <select name="set" defaultValue={set} className={`${select} mt-1`}>
+          <option value="">Every set ({bench.questions.length.toLocaleString()})</option>
+          {bench.sets.map((s) => <option key={s} value={s}>{SET_LABEL[s] ?? s} ({setCount(s).toLocaleString()})</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted">
+        Question list
+        <select name="list" defaultValue={list} className={`${select} mt-1`}>
+          <option value="">Any</option>
+          {lists.map((l) => <option key={l.name} value={l.name}>{l.name} ({l.ids.length.toLocaleString()})</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted">
+        Status when run
+        <select name="status" defaultValue={status} className={`${select} mt-1`}>
+          {Object.entries(STATUSES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted">
+        Leave out
+        <select name="drop" defaultValue={drop} className={`${select} mt-1`}>
+          {Object.entries(DROPS).map(([k, l]) => <option key={k} value={k}>{l.replace("both frontier", `both frontier (${frontierNames})`).replace("either frontier", `either frontier (${frontierNames})`)}</option>)}
+        </select>
+      </label>
+      <label className="text-xs text-muted">
+        Target %
+        <input name="target" type="number" min={1} max={100} defaultValue={targetPct} className={`${input} mt-1 w-24`} />
+      </label>
+      <button className={button}>Show</button>
+    </form>
+  );
+  if (facts.questions === 0) {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Benchmark results" />
+        {filters}
+        <p className={`${card} p-6 text-sm text-muted`}>No questions match these filters.</p>
+      </div>
+    );
+  }
   const people = new Map(rows.users.map((u) => [u.id as string, `${u.display_name} (@${u.username})`]));
   const sprintNames = new Map(rows.sprints.map((s) => [s.id as number, s.name as string]));
   const person = (id: string) => people.get(id) ?? `Unknown user ${id.slice(0, 8)}`;
 
-  const board = leaderboard();
+  // A model that was not run on any question in this view has no row (and no column below).
+  const board = leaderboard().filter((r) => r.notRun < facts.questions || facts.questions === 0);
   // Model columns everywhere follow the leaderboard, best first.
   const order = board.map((r) => bench.models.indexOf(r.model));
   const cols = order.map((m) => bench.models[m]);
   const best = board[0];
+  const rowOf = new Map(board.map((r) => [r.model.slug, r]));
   const ens = ensemble();
   const hvm = humanVsModels();
   const agree = agreement();
   const hard = hardest(1);
+  // Fixed, whatever the filters: the full set with the fewest questions left out to put every model under 60%.
+  const under60 = view({ set: "", status: "all", drop: "every", target: 0.6 });
+  const under60Rows = under60.leaderboard();
+  const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
 
   const sections: { id: string; title: string; groups: GroupRow[]; label?: (key: string) => string; intro?: ReactNode }[] = [
     ...DIMENSIONS.map((d) => {
@@ -81,6 +150,17 @@ export default async function BenchmarkPage() {
       label: (key: string) => sprintNames.get(Number(key)) ?? bench.questions.find((q) => String(q.sprint) === key)!.sprintName,
     },
     {
+      id: "set",
+      title: "Question set",
+      groups: breakdown((q) => q.set).sort((a, b) => bench.sets.indexOf(a.key) - bench.sets.indexOf(b.key)),
+      label: (key: string) => SET_LABEL[key] ?? key,
+    },
+    {
+      id: "status",
+      title: "Status when run",
+      groups: breakdown((q) => q.status).sort((a, b) => b.n - a.n),
+    },
+    {
       id: "author",
       title: "Annotator (who wrote the question)",
       groups: breakdown((q) => q.author).sort((a, b) => b.n - a.n),
@@ -88,13 +168,15 @@ export default async function BenchmarkPage() {
       intro: (
         <>
           Low model accuracy on someone&apos;s questions means their questions are harder for models, not that they are wrong:
-          every question here was accepted by checkers. Compare the Human column to see whether people found them hard too.
+          with the default filter every question here was accepted by checkers. Compare the Human column to see whether people
+          found them hard too.
         </>
       ),
     },
   ];
 
   const toc: [string, string][] = [
+    ...(drop ? [["removal", "Effect of leaving questions out"] as [string, string]] : []),
     ["glossary", "What each column means"],
     ["leaderboard", "Leaderboard"],
     ["models", "Models and settings"],
@@ -106,6 +188,7 @@ export default async function BenchmarkPage() {
     ["agreement", "Model agreement"],
     ["difficulty", "Question difficulty"],
     ["hardest", "Hardest questions"],
+    ["under60", "Full set with every model under 60%"],
   ];
 
   return (
@@ -114,13 +197,69 @@ export default async function BenchmarkPage() {
         title="Benchmark results"
         sub={
           <>
-            {facts.questions.toLocaleString()} accepted multiple-choice questions on {facts.images.toLocaleString()} images,{" "}
-            {bench.models.length} models, run through OpenRouter and frozen on {bench.frozenAt} ({bench.name}). These are stored
-            results: editing or adding questions does not change this page until the benchmark is run again.
+            {facts.questions.toLocaleString()} multiple-choice questions on {facts.images.toLocaleString()} images
+            ({set ? SET_LABEL[set] ?? set : "every set"}{list ? `, list ${list}` : ""}, {STATUSES[status].toLowerCase()}
+            {v.removed ? `, ${v.removed.toLocaleString()} left out` : ""}), {board.length} models, run through OpenRouter,
+            last run finished {bench.frozenAt}.
+            {chosenList && <> List {list}: {chosenList.description} Scored on the answer keys as they were when each question was run.</>} These are stored results: editing or adding questions does not change this
+            page until the benchmark is run again. Status is the question&apos;s status when it was run.
           </>
         }
         actions={<Link href="/admin/benchmark/answers" className={link}>Every question and answer</Link>}
       />
+
+      {filters}
+
+      {drop && (
+        <Section
+          id="removal"
+          title="Effect of leaving questions out"
+          intro={
+            <>
+              {DROPS[drop].replace("the target", `${targetPct}%`).replace("frontier models", `frontier models (${frontierNames})`)}:{" "}
+              {v.removed.toLocaleString()} of {v.base.toLocaleString()} questions left out ({p1(v.removed / v.base)}),{" "}
+              {facts.questions.toLocaleString()} kept. Everything below is on the kept questions only.
+              {(drop === "mean" || drop === "every") &&
+                " The questions most models got right go first (those both frontier models got right break ties)."}
+              {drop === "every" && " That is a greedy answer: a cleverer pick might need a few fewer."}
+              {" "}Leaving out questions because these models got them right flatters the drop: a model that wasn&apos;t in the run
+              would fall less. Report it as a filtered hard subset, next to the full set.
+            </>
+          }
+        >
+          <Table>
+            <thead>
+              <tr>
+                <th className={th}>Model</th>
+                <th className={`${th} text-right`}>Before ({v.base.toLocaleString()})</th>
+                <th className={`${th} text-right`}>After ({facts.questions.toLocaleString()})</th>
+                <th className={`${th} text-right`}>Change (points)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {board.map((r) => {
+                const before = v.baseAccs[bench.models.indexOf(r.model)];
+                return (
+                  <tr key={r.model.slug}>
+                    <td className={`${td} font-medium`}>{r.model.name}</td>
+                    <td className={`${td} ${num}`}>{p1(before)}</td>
+                    <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
+                    <td className={`${td} ${num}`}>{((r.accuracy - before) * 100).toFixed(1)}</td>
+                  </tr>
+                );
+              })}
+              <tr className="font-medium">
+                <td className={td}>Models&apos; mean</td>
+                <td className={`${td} ${num}`}>{p1(v.baseAccs.reduce((a, b) => a + b, 0) / v.baseAccs.length)}</td>
+                <td className={`${td} ${num}`}>{p1(board.reduce((a, r) => a + r.accuracy, 0) / board.length)}</td>
+                <td className={`${td} ${num}`}>
+                  {(((board.reduce((a, r) => a + r.accuracy, 0) - v.baseAccs.reduce((a, b) => a + b, 0)) / board.length) * 100).toFixed(1)}
+                </td>
+              </tr>
+            </tbody>
+          </Table>
+        </Section>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat label="Questions" value={facts.questions.toLocaleString()} sub={`${facts.marked} with marks drawn in`} />
@@ -128,7 +267,7 @@ export default async function BenchmarkPage() {
         <Stat label="Chance" value={p1(facts.chance)} sub="random guessing" />
         <Stat label="Human" value={p1(facts.human)} sub={`blind, on ${facts.humanQuestions} questions`} />
         <Stat label="Best model" value={p1(best.accuracy)} sub={best.model.name} />
-        <Stat label="API cost" value={usd(facts.cost)} sub="all models, all questions" />
+        <Stat label="API cost" value={usd(facts.cost)} sub="all models, these questions" />
       </div>
 
       <nav aria-label="On this page" className={`${card} p-4 text-sm`}>
@@ -178,19 +317,20 @@ export default async function BenchmarkPage() {
                 <td className={`${td} min-w-56`}>
                   <div className="font-medium">{r.model.name}</div>
                   <div className="text-xs text-muted">{TIER[r.model.tier] ?? r.model.tier}</div>
+                  {r.notRun > 0 && <div className="text-xs text-muted">Not run on {r.notRun} questions, left out of its scores</div>}
                 </td>
                 <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
                 <td className={`${td} align-middle`}><Meter value={r.accuracy} max={1} /></td>
-                <td className={`${td} ${num} whitespace-nowrap text-muted`}>{p1(r.model.ci[0])}–{p1(r.model.ci[1])}</td>
+                <td className={`${td} ${num} whitespace-nowrap text-muted`}>{p1(r.ci[0])}–{p1(r.ci[1])}</td>
                 <td className={`${td} ${num}`}>{p1(r.adjusted)}</td>
                 <td className={`${td} ${num}`}>{p1(r.onHuman)}</td>
                 <td className={`${td} ${num} ${r.onHuman >= facts.human ? "text-emerald-600 dark:text-emerald-400" : "text-muted"}`}>
                   {r.onHuman >= facts.human ? "+" : "−"}{(Math.abs(r.onHuman - facts.human) * 100).toFixed(1)}
                 </td>
                 <td className={`${td} ${num}`}>{r.noAnswer}</td>
-                <td className={`${td} ${num}`}>{r.model.tokensOut.toLocaleString()}</td>
-                <td className={`${td} ${num}`}>{(r.model.latencyMs / 1000).toFixed(1)}s</td>
-                <td className={`${td} ${num}`}>{usd(r.model.cost)}</td>
+                <td className={`${td} ${num}`}>{r.tokensOut.toLocaleString()}</td>
+                <td className={`${td} ${num}`}>{(r.latencyMs / 1000).toFixed(1)}s</td>
+                <td className={`${td} ${num}`}>{usd(r.cost)}</td>
               </tr>
             ))}
             <tr className="font-medium">
@@ -234,7 +374,7 @@ export default async function BenchmarkPage() {
                 <td className={`${td} font-mono text-xs`}>{m.openrouter}</td>
                 <td className={td}>{m.providers.join(", ")}</td>
                 <td className={td}>{m.settings}</td>
-                <td className={`${td} ${num}`}>{m.tokensIn.toLocaleString()}</td>
+                <td className={`${td} ${num}`}>{rowOf.get(m.slug)!.tokensIn.toLocaleString()}</td>
                 <td className={`${td} text-muted`}>{m.note ?? "—"}</td>
               </tr>
             ))}
@@ -340,7 +480,7 @@ export default async function BenchmarkPage() {
             </tr>
           </thead>
           <tbody>
-            {positionBias().sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
+            {positionBias().filter((r) => rowOf.has(r.model.slug)).sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
               <tr key={r.model.slug}>
                 <td className={`${td} font-medium`}>{r.model.name}</td>
                 {r.byLetter.map((h, i) => (
@@ -455,9 +595,46 @@ export default async function BenchmarkPage() {
         </details>
       </Section>
 
+      <Section
+        id="under60"
+        title="Full set with every model under 60%"
+        intro={
+          <>
+            Always on all {under60.base.toLocaleString()} multiple-choice questions (every set, every status), whatever the filters
+            above. Leaving out the questions most models got right first, {under60.removed.toLocaleString()} (
+            {p1(under60.removed / under60.base)}) have to go before every model is under 60%; {under60.facts.questions.toLocaleString()}{" "}
+            are kept. Chance on the kept questions is {p1(under60.facts.chance)}, so check the weaker models against it.
+          </>
+        }
+      >
+        <Table>
+          <thead>
+            <tr>
+              <th className={th}>Model</th>
+              <th className={`${th} text-right`}>Full set ({under60.base.toLocaleString()})</th>
+              <th className={`${th} text-right`}>After leaving out ({under60.facts.questions.toLocaleString()})</th>
+            </tr>
+          </thead>
+          <tbody>
+            {under60Rows.map((r) => (
+              <tr key={r.model.slug}>
+                <td className={`${td} font-medium`}>{r.model.name}</td>
+                <td className={`${td} ${num}`}>{p1(under60.baseAccs[bench.models.indexOf(r.model)])}</td>
+                <td className={`${td} ${num} font-medium`} title={`${(r.accuracy * 100).toFixed(2)}%`}>{p1(r.accuracy)}</td>
+              </tr>
+            ))}
+            <tr className="font-medium">
+              <td className={td}>Models&apos; mean</td>
+              <td className={`${td} ${num}`}>{p1(avg(under60.baseAccs))}</td>
+              <td className={`${td} ${num}`}>{p1(avg(under60Rows.map((r) => r.accuracy)))}</td>
+            </tr>
+          </tbody>
+        </Table>
+      </Section>
+
       <p className="text-xs text-muted">
-        Source: <span className="font-mono">src/server/benchmarkResults.json</span>, written by{" "}
-        <span className="font-mono">scripts/bench/site-data.py</span> from the run folder. Writing a new run means
+        Source: <span className="font-mono">data/benchmark-results.json</span> ({bench.name}), written by{" "}
+        <span className="font-mono">scripts/bench/site-data.py</span> from the run folders. Adding a run means
         regenerating that file and deploying.
       </p>
     </div>
