@@ -14,7 +14,6 @@ import { PageHeader, TypeBadge, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, hint, input, label, select } from "../../ui/styles";
 import ActionForm from "../ActionForm";
-import SettingsTabs from "../SettingsTabs";
 
 export default async function TaxonomyPage() {
   // One statement: the admin check and every read (see server/adminPages).
@@ -28,7 +27,6 @@ export default async function TaxonomyPage() {
 
   return (
     <div className="space-y-8">
-      <SettingsTabs />
       <PageHeader
         title="Taxonomy"
         sub="Types, subtypes and scene tags. Each subtype sets how its questions are checked (verifiability) and what kind of question annotators write in it: multiple choice, true/false or description. Changes apply to new questions; existing questions keep the verifiability and question type they were written with. Deleting a subtype moves its questions to Uncategorised, where you can file them again."
