@@ -3,7 +3,7 @@ import { adminStatement, scopeRef } from "@/server/adminPages";
 import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { annotatorTableSql, type AnnotatorRow } from "@/server/stats";
 import { createAnnotatorAction } from "../../actions/admin";
-import { PageHeader, pct } from "../../ui/components";
+import { PageHeader, pct, Reveal } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { card, input, label, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
@@ -25,21 +25,22 @@ export default async function AnnotatorsPage({ searchParams }: PageProps<"/admin
         actions={sprints.length > 0 ? <ScopePicker path="/admin/annotators" sprints={sprints} value={value} /> : undefined}
       />
 
-      <ActionForm action={createAnnotatorAction} className={`${card} p-5`}>
-        <h2 className="mb-3 font-medium">New annotator</h2>
-        <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-          <div>
-            <label className={label} htmlFor="display_name">Name</label>
-            <input id="display_name" name="display_name" required className={input} placeholder="Muttakin Morshed" />
+      <Reveal label="New annotator">
+        <ActionForm action={createAnnotatorAction} className={`${card} p-5`}>
+          <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+            <div>
+              <label className={label} htmlFor="display_name">Name</label>
+              <input id="display_name" name="display_name" required className={input} placeholder="Muttakin Morshed" />
+            </div>
+            <div>
+              <label className={label} htmlFor="username">Username</label>
+              <input id="username" name="username" required className={input} placeholder="muttakin" pattern="[A-Za-z0-9._\-]{3,32}" />
+            </div>
+            <SubmitButton pending="Creating…">Create account</SubmitButton>
           </div>
-          <div>
-            <label className={label} htmlFor="username">Username</label>
-            <input id="username" name="username" required className={input} placeholder="muttakin" pattern="[A-Za-z0-9._\-]{3,32}" />
-          </div>
-          <SubmitButton pending="Creating…">Create account</SubmitButton>
-        </div>
-        <p className="mt-2 text-xs text-muted">The app generates the password and shows it to you once.</p>
-      </ActionForm>
+          <p className="mt-2 text-xs text-muted">The app generates the password and shows it to you once.</p>
+        </ActionForm>
+      </Reveal>
 
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-sm">

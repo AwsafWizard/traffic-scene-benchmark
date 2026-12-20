@@ -48,8 +48,9 @@ function PendingBar({ inset = "inset-x-3" }: { inset?: string }) {
 }
 
 /**
- * The top bar. On wide screens the tabs sit in a row; on phones they fold into
- * a menu behind a hamburger button. The tab whose group holds this page shows
+ * The top bar. On wide screens the tabs sit in a row; below 1024px they fold
+ * into a menu behind a hamburger button, since five tabs and a long name don't
+ * fit on one line there. The tab whose group holds this page shows
  * that group's pages as a row of sub-tabs underneath, on every screen size.
  */
 export default function NavBar({
@@ -69,11 +70,11 @@ export default function NavBar({
   const active = activeNav(nav, pathname);
 
   const name = accountHref ? (
-    <Link href={accountHref} onClick={close} className="text-muted hover:text-foreground">
+    <Link href={accountHref} onClick={close} title={displayName} className="max-w-40 truncate text-muted hover:text-foreground">
       {displayName}
     </Link>
   ) : (
-    <span className="text-muted">{displayName}</span>
+    <span title={displayName} className="max-w-40 truncate text-muted">{displayName}</span>
   );
   const signOut = (
     <form action={logoutAction}>
@@ -93,7 +94,7 @@ export default function NavBar({
         <Link href={homeHref} onClick={close} className="mr-4 shrink-0">
           <Logo />
         </Link>
-        <div className="hidden items-center gap-1 md:flex">
+        <div className="hidden items-center gap-1 lg:flex">
           {nav.map((item) => {
             const on = item === active.item;
             return (
@@ -112,7 +113,7 @@ export default function NavBar({
             );
           })}
         </div>
-        <span className="ml-auto hidden items-center gap-3 whitespace-nowrap text-sm md:flex">
+        <span className="ml-auto hidden min-w-0 items-center gap-3 whitespace-nowrap text-sm lg:flex">
           {name}
           {signOut}
         </span>
@@ -122,13 +123,13 @@ export default function NavBar({
           aria-expanded={open}
           aria-controls="mobile-nav"
           aria-label={open ? "Close menu" : "Open menu"}
-          className="ml-auto rounded-md p-2 text-muted hover:bg-background hover:text-foreground md:hidden"
+          className="ml-auto rounded-md p-2 text-muted hover:bg-background hover:text-foreground lg:hidden"
         >
           {open ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
         </button>
       </nav>
       {open && (
-        <div id="mobile-nav" className="border-t border-line px-6 py-3 md:hidden">
+        <div id="mobile-nav" className="border-t border-line px-6 py-3 lg:hidden">
           <div className="flex flex-col gap-1">
             {nav.map((item) => {
               const on = item === active.item;

@@ -16,7 +16,7 @@ import {
   type ModelVsHumanRow,
 } from "@/server/baseline";
 import { createBaselinerAction } from "../../actions/admin";
-import { PageHeader, pct, Stat } from "../../ui/components";
+import { PageHeader, pct, Reveal, Stat } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonSecondary, card, icon, input, label, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
@@ -71,27 +71,28 @@ export default async function BaselinePage() {
         />
       </section>
 
-      <ActionForm action={createBaselinerAction} className={`${card} space-y-3 p-5`}>
-        <h2 className="font-medium">New baseliner</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className={label} htmlFor="display_name">Name</label>
-            <input id="display_name" name="display_name" required className={input} placeholder="Rahim Uddin" />
-          </div>
-          <div>
-            <label className={label} htmlFor="username">Username</label>
-            <input id="username" name="username" required className={input} placeholder="rahim" pattern="[A-Za-z0-9._\-]{3,32}" />
-          </div>
-        </div>
-        <BaselinerFields categories={categories} lists={lists} />
-        <div className="flex items-center gap-3">
-          <SubmitButton pending="Creating…">Create account</SubmitButton>
-          <p className="text-xs text-muted">The app generates the password and shows it to you once.</p>
-        </div>
-      </ActionForm>
 
       <section className="space-y-3">
         <h2 className="font-medium">People</h2>
+        <Reveal label="New baseliner">
+          <ActionForm action={createBaselinerAction} className={`${card} space-y-3 p-5`}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className={label} htmlFor="display_name">Name</label>
+                <input id="display_name" name="display_name" required className={input} placeholder="Rahim Uddin" />
+              </div>
+              <div>
+                <label className={label} htmlFor="username">Username</label>
+                <input id="username" name="username" required className={input} placeholder="rahim" pattern="[A-Za-z0-9._\-]{3,32}" />
+              </div>
+            </div>
+            <BaselinerFields categories={categories} lists={lists} />
+            <div className="flex items-center gap-3">
+              <SubmitButton pending="Creating…">Create account</SubmitButton>
+              <p className="text-xs text-muted">The app generates the password and shows it to you once.</p>
+            </div>
+          </ActionForm>
+        </Reveal>
         <div className={`${card} overflow-x-auto`}>
           <table className="w-full text-sm">
             <thead>

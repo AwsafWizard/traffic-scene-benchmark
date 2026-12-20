@@ -10,7 +10,7 @@ import { EXPERT, expertAccuracy } from "../../../standings/score";
 import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
-import { Notice, pct, Progress, Stat } from "../../../ui/components";
+import { Help, Notice, pct, Progress, Stat } from "../../../ui/components";
 import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
 import { PenLine, Play, RotateCcw, Save, Shuffle, Square, UserPlus, Users } from "lucide-react";
@@ -289,8 +289,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             ) : (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-background p-3 text-sm">
                 <p className="min-w-48 flex-1 text-muted">
-                  Stop writing at any time, however many questions are in. The count at that moment is kept, setters can&apos;t write any more,
-                  and you can still set up checking before starting verification.
+                  Stop writing at any time, however many questions are in. You can still set up checking afterwards.
                 </p>
                 <ActionForm action={sprintOpAction}>
                   {hidden}{op("stop_writing")}
@@ -304,12 +303,13 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
                 </ActionForm>
               </div>
             )}
-            <p className="text-sm text-muted">
-              When writing is done, pick the grounding team below and assign the questions: each C and I question gets two checkers from
-              the team at random, never its own setter. Check and change them on the{" "}
-              <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page, then start verification. Starting
-              verification stops writing too, if it hasn&apos;t been already.
-            </p>
+            <Help lead="When writing is done: pick the grounding team below, assign checkers, then start verification.">
+              <p>
+                Each C and I question gets two checkers from the team at random, never its own setter. Check and change them on the{" "}
+                <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> tab, then start verification. Starting
+                verification stops writing too, if it hasn&apos;t been already.
+              </p>
+            </Help>
             {counts.stale > 0 && (
               <ActionForm action={sprintOpAction} className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                 {hidden}{op("sync_verifiability")}
@@ -371,11 +371,13 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
           <>
             <h2 className="font-medium">Verifying — {counts.checks_done} of {counts.checks_total} checks done</h2>
             <Progress value={counts.checks_done} max={counts.checks_total} />
-            <p className="text-sm text-muted">
-              To bring in someone new, add them to the grounding team below, then give them questions on the{" "}
-              <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> page. A check the old checker hasn&apos;t
-              answered yet moves to them.
-            </p>
+            <Help label="Bringing in a new checker">
+              <p>
+                Add them to the grounding team below, then give them questions on the{" "}
+                <Link href={`/admin/sprints/${id}/grounding`} className="underline">Checkers</Link> tab. A check the old checker hasn&apos;t
+                answered yet moves to them.
+              </p>
+            </Help>
             <div className="flex flex-wrap gap-2">
               <Link href={`/admin/sprints/${id}/grounding`} className={buttonSecondary}>Checkers</Link>
               <ActionForm action={sprintOpAction}>
@@ -575,11 +577,13 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
       <section className="space-y-3">
         <div>
           <h2 className="font-medium">Grounding team</h2>
-          <p className="text-sm text-muted">
-            The people who check this sprint&apos;s C and I questions. Anyone can be on it, writers included: nobody is ever given their own
-            questions to check. {sprint.status === "writing" && "Taking someone off the team before verification takes them off the questions they had."}
-            {(sprint.status === "verifying" || sprint.paused_from === "verifying") && "Someone with checks still to answer can't be taken off: give those questions to someone else first."}
-          </p>
+          <Help lead="The people who check this sprint's C and I questions.">
+            <p>
+              Anyone can be on it, writers included: nobody is ever given their own questions to check.{" "}
+              {sprint.status === "writing" && "Taking someone off the team before verification takes them off the questions they had."}
+              {(sprint.status === "verifying" || sprint.paused_from === "verifying") && "Someone with checks still to answer can't be taken off: give those questions to someone else first."}
+            </p>
+          </Help>
         </div>
         <ActionForm action={sprintOpAction} className={`${card} space-y-3 p-5`}>
           {hidden}{op("set_team")}
@@ -607,10 +611,12 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
       <section className="space-y-3">
         <div>
           <h2 className="font-medium">People</h2>
-          <p className="text-sm text-muted">
-            Everyone writing or checking in this sprint. Grounders only check: they can&apos;t be given a topic here and don&apos;t see the
-            Write page while this sprint is live. Add one at any stage, even during verification: they join the grounding team.
-          </p>
+          <Help lead="Everyone writing or checking in this sprint.">
+            <p>
+              Grounders only check: they can&apos;t be given a topic here and don&apos;t see the Write page while this sprint is live. Add
+              one at any stage, even during verification: they join the grounding team.
+            </p>
+          </Help>
         </div>
         <div className={`${card} overflow-x-auto`}>
           <table className="w-full text-sm">
@@ -767,11 +773,13 @@ function Baseline({ sprint, rows }: { sprint: Sprint; rows: BaselineRow[] }) {
           {sprint.writing_started_at ? `Frozen ${sprint.writing_started_at.toLocaleString()}` : "Frozen when writing starts"}
         </span>
       </div>
-      <p className="text-sm text-muted">
-        Points for each model an accepted question fools: {EXPERT.pointsPerModel} × that model&apos;s accuracy on the type in earlier
-        sprints, leaning on its overall accuracy where it had answered few. Types and models not listed are worth the model&apos;s
-        overall accuracy (or the full {EXPERT.pointsPerModel} with no record at all).
-      </p>
+      <Help label="How the points work">
+        <p>
+          Points for each model an accepted question fools: {EXPERT.pointsPerModel} × that model&apos;s accuracy on the type in earlier
+          sprints, leaning on its overall accuracy where it had answered few. Types and models not listed are worth the model&apos;s
+          overall accuracy (or the full {EXPERT.pointsPerModel} with no record at all).
+        </p>
+      </Help>
       {!sprint.writing_started_at ? null : rows.length === 0 ? (
         <Notice>No model had answered an accepted question when writing started, so every model fooled is worth the full {EXPERT.pointsPerModel} points.</Notice>
       ) : (

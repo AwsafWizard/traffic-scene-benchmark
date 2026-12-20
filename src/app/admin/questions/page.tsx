@@ -8,7 +8,7 @@ import { imageSrc } from "@/server/storage";
 import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { transferQuestionsAction } from "../../actions/admin";
-import { PageHeader, StatusBadge, VBadge } from "../../ui/components";
+import { PageHeader, Reveal, StatusBadge, VBadge } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonSecondary, card, input, select } from "../../ui/styles";
 import ActionForm from "../ActionForm";
@@ -105,47 +105,48 @@ export default async function AdminQuestionsPage({ searchParams }: PageProps<"/a
       </form>
 
       {total > 0 && (
-        <ActionForm id="transfer" action={transferQuestionsAction} className={`${card} space-y-2 p-4`}>
-          <input type="hidden" name="f_sprint" value={sprintId ?? ""} />
-          <input type="hidden" name="f_status" value={status} />
-          <input type="hidden" name="f_subtype" value={subtype} />
-          <input type="hidden" name="f_v" value={v} />
-          <input type="hidden" name="f_author" value={author} />
-          <input type="hidden" name="f_q" value={search} />
-          <input type="hidden" name="f_starred" value={starred} />
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-medium">Move to another sprint</span>
-            {targets.length === 0 ? (
-              <span className="text-sm text-muted">No sprint is being set up or written right now. Create one on the Sprints page first.</span>
-            ) : (
-              <>
-                <select name="target_sprint" required defaultValue="" className={`${select} w-auto`} aria-label="Sprint to move to">
-                  <option value="" disabled>Pick a sprint…</option>
-                  {targets.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.status === "paused" ? "paused, writing" : s.status})</option>
-                  ))}
-                </select>
-                <SubmitButton className={buttonSecondary} name="scope" value="selected" pending="Moving…" confirm={`Move the ticked questions to this sprint? ${restart}`}>
-                  Move ticked
-                </SubmitButton>
-                <SubmitButton
-                  className={buttonSecondary}
-                  name="scope"
-                  value="all"
-                  pending="Moving…"
-                  confirm={`Move all ${total} question${total === 1 ? "" : "s"} matching these filters, on every page? ${restart}`}
-                >
-                  Move all {total} matching
-                </SubmitButton>
-                <span className="ml-auto"><SelectPage form="transfer" /></span>
-              </>
-            )}
-          </div>
-          <p className="text-xs text-muted">
-            Moved questions arrive unchecked in their setter&apos;s topic there (a topic is added if the setter has none on that subtype), keep
-            their codes and model answers, and leave the old sprint&apos;s model-check sample. Rejected questions stay where they are.
-          </p>
-        </ActionForm>
+        <Reveal label="Move to another sprint">
+          <ActionForm id="transfer" action={transferQuestionsAction} className={`${card} space-y-2 p-4`}>
+            <input type="hidden" name="f_sprint" value={sprintId ?? ""} />
+            <input type="hidden" name="f_status" value={status} />
+            <input type="hidden" name="f_subtype" value={subtype} />
+            <input type="hidden" name="f_v" value={v} />
+            <input type="hidden" name="f_author" value={author} />
+            <input type="hidden" name="f_q" value={search} />
+            <input type="hidden" name="f_starred" value={starred} />
+            <div className="flex flex-wrap items-center gap-2">
+              {targets.length === 0 ? (
+                <span className="text-sm text-muted">No sprint is being set up or written right now. Create one on the Sprints page first.</span>
+              ) : (
+                <>
+                  <select name="target_sprint" required defaultValue="" className={`${select} w-auto`} aria-label="Sprint to move to">
+                    <option value="" disabled>Pick a sprint…</option>
+                    {targets.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.status === "paused" ? "paused, writing" : s.status})</option>
+                    ))}
+                  </select>
+                  <SubmitButton className={buttonSecondary} name="scope" value="selected" pending="Moving…" confirm={`Move the ticked questions to this sprint? ${restart}`}>
+                    Move ticked
+                  </SubmitButton>
+                  <SubmitButton
+                    className={buttonSecondary}
+                    name="scope"
+                    value="all"
+                    pending="Moving…"
+                    confirm={`Move all ${total} question${total === 1 ? "" : "s"} matching these filters, on every page? ${restart}`}
+                  >
+                    Move all {total} matching
+                  </SubmitButton>
+                  <span className="ml-auto"><SelectPage form="transfer" /></span>
+                </>
+              )}
+            </div>
+            <p className="text-xs text-muted">
+              Moved questions arrive unchecked in their setter&apos;s topic there (a topic is added if the setter has none on that subtype), keep
+              their codes and model answers, and leave the old sprint&apos;s model-check sample. Rejected questions stay where they are.
+            </p>
+          </ActionForm>
+        </Reveal>
       )}
 
       <ul className="space-y-2">
