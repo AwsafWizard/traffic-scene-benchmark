@@ -54,7 +54,12 @@ const questionIds = new Set(
   fs.readFileSync(path.join(root, "questions.raw.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l).id as string),
 );
 
-const runs = roster.map((m) => {
+// skipped.json, if present, names models that were not run on this folder's questions, with the reason.
+const skippedFile = path.join(root, "skipped.json");
+const skipped: Record<string, string> = fs.existsSync(skippedFile) ? JSON.parse(fs.readFileSync(skippedFile, "utf8")) : {};
+for (const slug of Object.keys(skipped)) console.warn(`Skipping ${slug}: ${skipped[slug]}`);
+
+const runs = roster.filter((m) => !(m.slug in skipped)).map((m) => {
   if (!CATALOGUE[m.slug]) throw new Error(`No catalogue name for ${m.slug}`);
   const latest = new Map<string, Line>();
   for (const l of fs.readFileSync(path.join(root, "runs", `${m.slug}.jsonl`), "utf8").trim().split("\n")) {

@@ -3,6 +3,9 @@
  * questions.raw.jsonl, images/<id>.jpg (marks already drawn) and models.json.
  * Prompt, option shuffling and letter parsing are the app's own (src/server/models.ts),
  * so answers match what the app would record. Never touches the database.
+ * Description (free-text) questions get the same opening and the question, and their
+ * reply is kept as is, ungraded: rubric grading comes later. Every request asks
+ * providers not to log or train on it (provider.data_collection: "deny").
  *
  * One JSONL line per answer in <dir>/runs/<slug>.jsonl. Resumable: a question
  * already answered without error is skipped, so just rerun after a failure.
@@ -15,9 +18,9 @@ import path from "node:path";
 
 // db.ts insists on a URL at import; point it at a closed port so nothing can reach a real database.
 process.env.DATABASE_URL = "postgres://offline@127.0.0.1:1/none";
-const { buildPrompt, newOrder, parseLetter, openAIBody, openAIText } = await import("../../src/server/models");
+const { buildPrompt, sceneIntro, newOrder, parseLetter, openAIBody, openAIText } = await import("../../src/server/models");
 
-interface Question { id: string; code: string; prompt: string; options: { id: string; text: string }[]; correct_option: string; marks: unknown[] }
+interface Question { id: string; code: string; question_type: string; status?: string; prompt: string; options: { id: string; text: string }[]; correct_option: string; marks: unknown[] }
 interface Model { slug: string; name: string; openrouter: string; options: Record<string, unknown> }
 
 const [dir, which = "all", ...rest] = process.argv.slice(2);
@@ -43,10 +46,15 @@ if (models.length === 0) throw new Error(`No model matches "${which}".`);
 await fs.mkdir(path.join(dir, "runs"), { recursive: true });
 
 async function ask(model: Model, q: Question) {
-  const order = newOrder(q.options);
-  const prompt = buildPrompt(q.prompt, q.options, order, q.marks.length > 0);
+  const free = q.question_type === "description";
+  const order = free ? [] : newOrder(q.options);
+  const prompt = free
+    ? `${sceneIntro(q.marks.length > 0)}\n\nQuestion: ${q.prompt}\n\nAnswer in one or two sentences.`
+    : buildPrompt(q.prompt, q.options, order, q.marks.length > 0);
   const image = { data: (await fs.readFile(path.join(dir, "images", `${q.id}.jpg`))).toString("base64"), type: "image/jpeg" };
-  const body = { max_tokens: 16000, ...openAIBody(model.openrouter, prompt, image, model.options), usage: { include: true } };
+  const sent = openAIBody(model.openrouter, prompt, image, model.options);
+  const routing = { ...(sent as { provider?: object }).provider, data_collection: "deny" };
+  const body = { max_tokens: 16000, ...sent, provider: routing, usage: { include: true } };
   const started = Date.now();
   let text = "", error: string | null = null, usage: Record<string, number> = {}, provider: string | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -69,11 +77,12 @@ async function ask(model: Model, q: Question) {
       await new Promise((r) => setTimeout(r, 5000 * (attempt + 1)));
     }
   }
-  const chosen = error ? null : parseLetter(text, order);
-  if (!error && !chosen) error = "no-letter";
+  const chosen = error || free ? null : parseLetter(text, order);
+  if (!error && !free && !chosen) error = "no-letter";
+  if (!error && free && !text.trim()) error = "empty reply";
   return {
-    question_id: q.id, code: q.code, model: model.slug, openrouter: model.openrouter, provider,
-    option_order: order, chosen_option: chosen, correct_option: q.correct_option, correct: chosen === q.correct_option,
+    question_id: q.id, code: q.code, question_type: q.question_type, status: q.status ?? null, model: model.slug, openrouter: model.openrouter, provider,
+    option_order: order, chosen_option: chosen, correct_option: q.correct_option, correct: free ? null : chosen === q.correct_option,
     error, raw_output: text.slice(0, 20000),
     tokens_in: usage.prompt_tokens ?? null, tokens_out: usage.completion_tokens ?? null, cost: usage.cost ?? null,
     latency_ms: Date.now() - started, at: new Date().toISOString(),
