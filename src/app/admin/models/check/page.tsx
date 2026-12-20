@@ -6,6 +6,7 @@ import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { Notice, PageHeader, pct, StatusBadge } from "../../../ui/components";
 import { card, td, th } from "../../../ui/styles";
 import { ScopePicker } from "../../scope";
+import SprintHeader from "../../sprints/SprintHeader";
 import Runner from "./Runner";
 
 // Server actions started from this page may wait on a slow model.
@@ -46,7 +47,8 @@ export default async function ModelCheckPage({ searchParams }: PageProps<"/admin
   const models = listModelsFrom(r.rows.models as Parameters<typeof listModelsFrom>[0]);
   const spend = modelSpendFrom(r.rows.spend as Parameters<typeof modelSpendFrom>[0]);
 
-  if (!sprintId) {
+  const sprint = sprints.find((s) => s.id === sprintId);
+  if (!sprint) {
     return (
       <>
         <PageHeader title="Model check" actions={<ScopePicker path="/admin/models/check" sprints={sprints} value={value} />} />
@@ -59,13 +61,14 @@ export default async function ModelCheckPage({ searchParams }: PageProps<"/admin
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Model check"
-        sub={`${rows.length} questions in this sprint's sample. The models see the options in a fresh random order every time.`}
-        actions={<ScopePicker path="/admin/models/check" sprints={sprints} value={value} />}
-      />
+      <SprintHeader sprint={sprint} sprints={sprints} tab="model-check" />
+      {rows.length > 0 && (
+        <p className="text-sm text-muted">
+          {rows.length} questions in this sprint&apos;s sample. The models see the options in a fresh random order every time.
+        </p>
+      )}
       {rows.length === 0 && (
-        <Notice>No sample drawn for this sprint yet. Draw it from the <Link href={`/admin/sprints/${sprintId}`} className="underline">sprint page</Link> once verification has started.</Notice>
+        <Notice>No sample drawn for this sprint yet. Draw it on the <Link href={`/admin/sprints/${sprintId}`} className="underline">Manage</Link> tab once verification has started.</Notice>
       )}
       {models.length === 0 && <Notice>Add models on the <Link href="/admin/models" className="underline">Models</Link> page.</Notice>}
 

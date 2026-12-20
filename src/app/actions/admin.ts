@@ -451,6 +451,7 @@ export async function setDeadlinesAction(_prev: AdminState, form: FormData): Pro
     const date = (key: string) => (text(form, key) ? new Date(text(form, key)) : null);
     const result = await setSprintDeadlines(me.id, id, date("writing_deadline"), date("checking_deadline"));
     if (!result.ok) return { error: result.error };
+    revalidatePath(`/admin/sprints/${id}`);
     revalidatePath("/admin");
     revalidatePath("/");
     return { ok: "Deadlines saved." };

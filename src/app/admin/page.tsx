@@ -5,13 +5,12 @@ import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { standingsFrom, standingsParts } from "@/server/pages";
 import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { overviewFrom, overviewParts } from "@/server/stats";
-import Countdown from "../ui/Countdown";
 import { Notice, PageHeader, pct, Stat, VBadge } from "../ui/components";
 import { card, icon, link } from "../ui/styles";
 import { Meter, STATUS_COLOR, STATUS_NAME, StackedBar, type StatusKey } from "../ui/charts";
 import Coverage from "./Coverage";
-import DeadlineForm from "./DeadlineForm";
 import { ScopePicker } from "./scope";
+import SprintHeader from "./sprints/SprintHeader";
 import { buildBoard } from "../standings/board";
 import Leaderboard from "../standings/Leaderboard";
 import { showRealNames } from "../standings/realNames";
@@ -33,7 +32,7 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
   if (sprints.length === 0) {
     return (
       <>
-        <PageHeader title="Overview" />
+        <PageHeader title="Sprints" />
         <Notice>
           No sprints yet. Start by <Link href="/admin/annotators" className="underline">creating annotator accounts</Link>, then{" "}
           <Link href="/admin/sprints" className="underline">set up a sprint</Link>.
@@ -57,40 +56,17 @@ export default async function AdminOverview({ searchParams }: PageProps<"/admin"
     else tagGroups.push([t.group, [t]]);
   }
   const sprint = sprints.find((x) => x.id === sprintId);
-  const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
   return (
     <div className="space-y-8">
-      <PageHeader title="Overview" actions={<ScopePicker path="/admin" sprints={sprints} value={value} />} />
-
-      {sprint && (
-        <section className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Countdown
-              label="Writing questions"
-              deadline={iso(sprint.writing_deadline)}
-              endedAt={iso(sprint.writing_ended_at ?? sprint.verification_started_at)}
-              endedLabel="writing ended"
-            />
-            <Countdown
-              label="Grounding (checking)"
-              deadline={iso(sprint.checking_deadline)}
-              endedAt={iso(sprint.closed_at)}
-              endedLabel="sprint closed"
-            />
-          </div>
-          {sprint.status !== "closed" && (
-            <details className={card} open={!sprint.writing_deadline && !sprint.checking_deadline}>
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Set deadlines</summary>
-              <div className="border-t border-line p-4">
-                <DeadlineForm sprintId={sprint.id} writing={iso(sprint.writing_deadline)} checking={iso(sprint.checking_deadline)} />
-                <p className="mt-2 text-xs text-muted">
-                  Times are in your time zone. Leave one empty to clear it. Annotators see the deadline for the stage they&apos;re in on their home page.
-                </p>
-              </div>
-            </details>
-          )}
-        </section>
+      {sprint ? (
+        <SprintHeader sprint={sprint} sprints={sprints} tab="stats" />
+      ) : (
+        <PageHeader
+          title="Statistics"
+          sub="Every sprint together."
+          actions={<ScopePicker path="/admin" sprints={sprints} value={value} />}
+        />
       )}
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
