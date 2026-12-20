@@ -2,7 +2,7 @@
 
 import {
   ChartColumnIncreasing,
-  Trophy, CircleCheckBig, UsersRound, MousePointerClick, Download, FileQuestion, FlaskConical, Flag, House, LayoutDashboard, ListChecks, LogOut, Menu, PenLine, Settings, X,
+  Trophy, CircleCheckBig, UsersRound, MousePointerClick, FileQuestion, FlaskConical, Flag, House, ListChecks, LogOut, Menu, PenLine, Settings, X,
   type LucideIcon,
 } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
@@ -10,11 +10,10 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { logoutAction } from "../actions/auth";
 import { Logo } from "./Logo";
+import { activeNav, type NavItem } from "./nav";
 import SubmitButton from "./SubmitButton";
 
-type NavItem = { href: string; label: string };
-
-/** Each tab's icon, by its link. The layout (a server component) can't pass components, so they're looked up here. */
+/** Each top tab's icon, by its link. The layout (a server component) can't pass components, so they're looked up here. */
 const ICONS: Record<string, LucideIcon> = {
   "/": House,
   "/write": PenLine,
@@ -22,13 +21,11 @@ const ICONS: Record<string, LucideIcon> = {
   "/check": CircleCheckBig,
   "/progress": ChartColumnIncreasing,
   "/standings": Trophy,
-  "/admin": LayoutDashboard,
-  "/admin/sprints": Flag,
+  "/baseline": MousePointerClick,
+  "/admin": Flag,
   "/admin/questions": FileQuestion,
   "/admin/benchmark": FlaskConical,
-  "/admin/baseline": UsersRound,
-  "/baseline": MousePointerClick,
-  "/admin/export": Download,
+  "/admin/annotators": UsersRound,
   "/admin/settings": Settings,
 };
 
@@ -37,19 +34,13 @@ function TabIcon({ href }: { href: string }) {
   return Icon ? <Icon className="h-4 w-4 shrink-0" aria-hidden="true" /> : null;
 }
 
-/** "/" and "/admin" match only themselves; other tabs also own their sub-pages. */
-function isActive(pathname: string, href: string): boolean {
-  if (href === "/" || href === "/admin") return pathname === href;
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
-
 /** A thin bar under the clicked tab while its page is on the way. Always rendered, so nothing shifts. */
-function PendingBar() {
+function PendingBar({ inset = "inset-x-3" }: { inset?: string }) {
   const { pending } = useLinkStatus();
   return (
     <span
       aria-hidden="true"
-      className={`absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-accent transition-opacity duration-150 ${
+      className={`absolute ${inset} -bottom-px h-0.5 rounded-full bg-accent transition-opacity duration-150 ${
         pending ? "animate-pulse opacity-100" : "opacity-0"
       }`}
     />
@@ -57,8 +48,9 @@ function PendingBar() {
 }
 
 /**
- * The top bar. On wide screens the links sit in a row; on phones they fold
- * into a menu behind a hamburger button.
+ * The top bar. On wide screens the tabs sit in a row; on phones they fold into
+ * a menu behind a hamburger button. The tab whose group holds this page shows
+ * that group's pages as a row of sub-tabs underneath, on every screen size.
  */
 export default function NavBar({
   nav,
@@ -74,6 +66,7 @@ export default function NavBar({
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const pathname = usePathname();
+  const active = activeNav(nav, pathname);
 
   const name = accountHref ? (
     <Link href={accountHref} onClick={close} className="text-muted hover:text-foreground">
@@ -86,7 +79,7 @@ export default function NavBar({
     <form action={logoutAction}>
       <SubmitButton
         pending="Signing out…"
-        className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1 text-xs hover:bg-background disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-xs hover:bg-background disabled:opacity-50"
       >
         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
         Sign out
@@ -96,20 +89,20 @@ export default function NavBar({
 
   return (
     <header className="border-b border-line bg-surface">
-      <nav className="mx-auto flex max-w-6xl items-center gap-1 px-6 py-3">
-        <Link href={homeHref} onClick={close} className="mr-4">
+      <nav className="mx-auto flex max-w-6xl items-center gap-1 px-6 py-3" aria-label="Main">
+        <Link href={homeHref} onClick={close} className="mr-4 shrink-0">
           <Logo />
         </Link>
-        <div className="hidden flex-wrap items-center gap-1 md:flex">
+        <div className="hidden items-center gap-1 md:flex">
           {nav.map((item) => {
-            const active = isActive(pathname, item.href);
+            const on = item === active.item;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition hover:bg-background hover:text-foreground ${
-                  active ? "bg-background font-medium text-foreground" : "text-muted"
+                aria-current={on && !item.sub ? "page" : undefined}
+                className={`relative inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition hover:bg-background hover:text-foreground ${
+                  on ? "bg-background font-medium text-foreground" : "text-muted"
                 }`}
               >
                 <TabIcon href={item.href} />
@@ -119,7 +112,7 @@ export default function NavBar({
             );
           })}
         </div>
-        <span className="ml-auto hidden items-center gap-3 text-sm md:flex">
+        <span className="ml-auto hidden items-center gap-3 whitespace-nowrap text-sm md:flex">
           {name}
           {signOut}
         </span>
@@ -138,15 +131,14 @@ export default function NavBar({
         <div id="mobile-nav" className="border-t border-line px-6 py-3 md:hidden">
           <div className="flex flex-col gap-1">
             {nav.map((item) => {
-              const active = isActive(pathname, item.href);
+              const on = item === active.item;
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   onClick={close}
-                  aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition hover:bg-background hover:text-foreground ${
-                    active ? "bg-background font-medium text-foreground" : "text-muted"
+                    on ? "bg-background font-medium text-foreground" : "text-muted"
                   }`}
                 >
                   <TabIcon href={item.href} />
@@ -160,6 +152,30 @@ export default function NavBar({
             {signOut}
           </div>
         </div>
+      )}
+      {active.item?.sub && (
+        <nav
+          aria-label={active.item.label}
+          className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-6"
+        >
+          {active.item.sub.map((link) => {
+            const on = link === active.sub;
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={close}
+                aria-current={on ? "page" : undefined}
+                className={`relative whitespace-nowrap border-b-2 px-3 pb-2 pt-1 text-sm transition ${
+                  on ? "border-accent font-medium text-foreground" : "border-transparent text-muted hover:text-foreground"
+                }`}
+              >
+                {link.label}
+                <PendingBar inset="inset-x-0" />
+              </Link>
+            );
+          })}
+        </nav>
       )}
     </header>
   );

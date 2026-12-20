@@ -8,7 +8,6 @@ import { Notice, PageHeader } from "../../ui/components";
 import SubmitButton from "../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, td, th } from "../../ui/styles";
 import ActionForm from "../ActionForm";
-import SettingsTabs from "../SettingsTabs";
 import AddVideos from "./AddVideos";
 import UploadVideos from "./UploadVideos";
 
@@ -47,7 +46,6 @@ export default async function VideosPage() {
 
   return (
     <div className="space-y-8">
-      <SettingsTabs />
       <PageHeader
         title="Videos"
         sub={`${videos.length} in the library · ${on} on · ${frames} frames captured. Setters capture frames from the videos that are on.`}
