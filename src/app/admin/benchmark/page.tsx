@@ -36,6 +36,14 @@ function heat(acc: number, chance: number) {
 /** The question sets, by run folder. */
 const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set", "benchmark-3": "Third set" };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+/** The page's tabs. The filters above them apply to every tab and carry over when switching. */
+const BENCH_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "breakdowns", label: "Breakdowns" },
+  { key: "analysis", label: "Analysis" },
+  { key: "method", label: "Method" },
+] as const;
+type BenchTab = (typeof BENCH_TABS)[number]["key"];
 
 export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/benchmark">) {
   const params = await searchParams;
@@ -60,6 +68,14 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
     );
   }
   const set = bench.sets.includes(one(params.set)) ? one(params.set) : "";
+  const tab: BenchTab = BENCH_TABS.find((t) => t.key === one(params.tab))?.key ?? "overview";
+  // A tab link keeps the filters; the default tab is left out of the address.
+  const tabHref = (key: BenchTab) => {
+    const q = new URLSearchParams();
+    for (const k of ["set", "list", "status", "drop", "target"]) if (one(params[k])) q.set(k, one(params[k]));
+    if (key !== "overview") q.set("tab", key);
+    return q.size ? `/admin/benchmark?${q}` : "/admin/benchmark";
+  };
   const chosenList = lists.find((l) => l.name === one(params.list));
   const list = chosenList?.name ?? "";
   // A list is usually wanted whole, so with one chosen the status defaults to every status.
@@ -75,6 +91,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
   const setCount = (s: string) => bench.questions.filter((q) => q.set === s).length;
   const filters = (
     <form className={`${card} grid items-end gap-2 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2fr_auto_auto]`}>
+      {tab !== "overview" && <input type="hidden" name="tab" value={tab} />}
       <label className="text-xs text-muted">
         Questions
         <select name="set" defaultValue={set} className={`${select} mt-1`}>
@@ -175,22 +192,6 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
     },
   ];
 
-  const toc: [string, string][] = [
-    ...(drop ? [["removal", "Effect of leaving questions out"] as [string, string]] : []),
-    ["glossary", "What each column means"],
-    ["leaderboard", "Leaderboard"],
-    ["models", "Models and settings"],
-    ["prompt", "Prompt"],
-    ["tiers", "Tiers"],
-    ...sections.map((s): [string, string] => [s.id, `By ${s.title.toLowerCase()}`]),
-    ["checkers", "Checkers against models"],
-    ["position", "Letter position bias"],
-    ["agreement", "Model agreement"],
-    ["difficulty", "Question difficulty"],
-    ["hardest", "Hardest questions"],
-    ["under60", "Full set with every model under 60%"],
-  ];
-
   return (
     <div className="space-y-10">
       <PageHeader
@@ -201,8 +202,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
             ({set ? SET_LABEL[set] ?? set : "every set"}{list ? `, list ${list}` : ""}, {STATUSES[status].toLowerCase()}
             {v.removed ? `, ${v.removed.toLocaleString()} left out` : ""}), {board.length} models, run through OpenRouter,
             last run finished {bench.frozenAt}.
-            {chosenList && <> List {list}: {chosenList.description} Scored on the answer keys as they were when each question was run.</>} These are stored results: editing or adding questions does not change this
-            page until the benchmark is run again. Status is the question&apos;s status when it was run.
+            {chosenList && <> List {list}: {chosenList.description}</>}
           </>
         }
         actions={<Link href="/admin/benchmark/answers" className={link}>Every question and answer</Link>}
@@ -210,433 +210,462 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
 
       {filters}
 
-      {drop && (
-        <Section
-          id="removal"
-          title="Effect of leaving questions out"
-          intro={
-            <>
-              {DROPS[drop].replace("the target", `${targetPct}%`).replace("frontier models", `frontier models (${frontierNames})`)}:{" "}
-              {v.removed.toLocaleString()} of {v.base.toLocaleString()} questions left out ({p1(v.removed / v.base)}),{" "}
-              {facts.questions.toLocaleString()} kept. Everything below is on the kept questions only.
-              {(drop === "mean" || drop === "every") &&
-                " The questions most models got right go first (those both frontier models got right break ties)."}
-              {drop === "every" && " That is a greedy answer: a cleverer pick might need a few fewer."}
-              {" "}Leaving out questions because these models got them right flatters the drop: a model that wasn&apos;t in the run
-              would fall less. Report it as a filtered hard subset, next to the full set.
-            </>
-          }
-        >
-          <Table>
-            <thead>
-              <tr>
-                <th className={th}>Model</th>
-                <th className={`${th} text-right`}>Before ({v.base.toLocaleString()})</th>
-                <th className={`${th} text-right`}>After ({facts.questions.toLocaleString()})</th>
-                <th className={`${th} text-right`}>Change (points)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {board.map((r) => {
-                const before = v.baseAccs[bench.models.indexOf(r.model)];
-                return (
-                  <tr key={r.model.slug}>
-                    <td className={`${td} font-medium`}>{r.model.name}</td>
-                    <td className={`${td} ${num}`}>{p1(before)}</td>
-                    <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
-                    <td className={`${td} ${num}`}>{((r.accuracy - before) * 100).toFixed(1)}</td>
-                  </tr>
-                );
-              })}
-              <tr className="font-medium">
-                <td className={td}>Models&apos; mean</td>
-                <td className={`${td} ${num}`}>{p1(v.baseAccs.reduce((a, b) => a + b, 0) / v.baseAccs.length)}</td>
-                <td className={`${td} ${num}`}>{p1(board.reduce((a, r) => a + r.accuracy, 0) / board.length)}</td>
-                <td className={`${td} ${num}`}>
-                  {(((board.reduce((a, r) => a + r.accuracy, 0) - v.baseAccs.reduce((a, b) => a + b, 0)) / board.length) * 100).toFixed(1)}
-                </td>
-              </tr>
-            </tbody>
-          </Table>
-        </Section>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Questions" value={facts.questions.toLocaleString()} sub={`${facts.marked} with marks drawn in`} />
-        <Stat label="Images" value={facts.images.toLocaleString()} />
-        <Stat label="Chance" value={p1(facts.chance)} sub="random guessing" />
-        <Stat label="Human" value={p1(facts.human)} sub={`blind, on ${facts.humanQuestions} questions`} />
-        <Stat label="Best model" value={p1(best.accuracy)} sub={best.model.name} />
-        <Stat label="API cost" value={usd(facts.cost)} sub="all models, these questions" />
-      </div>
-
-      <nav aria-label="On this page" className={`${card} p-4 text-sm`}>
-        <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">On this page</div>
-        <ul className="columns-2 gap-6 sm:columns-3 lg:columns-4">
-          {toc.map(([id, title]) => (
-            <li key={id} className="break-inside-avoid py-0.5">
-              <a href={`#${id}`} className={link}>{title}</a>
-            </li>
-          ))}
-        </ul>
+      <nav aria-label="Benchmark" className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
+        {BENCH_TABS.map((t) => (
+          <Link
+            key={t.key}
+            href={tabHref(t.key)}
+            aria-current={t.key === tab ? "page" : undefined}
+            className={`whitespace-nowrap border-b-2 px-3 py-2 text-sm transition ${
+              t.key === tab ? "border-accent font-medium text-foreground" : "border-transparent text-muted hover:text-foreground"
+            }`}
+          >
+            {t.label}
+          </Link>
+        ))}
       </nav>
 
-      <Section id="glossary" title="What each column means">
-        <dl className={`${card} grid gap-x-8 gap-y-3 p-5 text-sm sm:grid-cols-2`}>
-          {GLOSSARY.map(([term, text]) => (
-            <div key={term}>
-              <dt className="font-medium">{term}</dt>
-              <dd className="text-muted">{text}</dd>
+      {tab === "overview" && (
+        <>
+          {drop && (
+            <Section
+              id="removal"
+              title="Effect of leaving questions out"
+              intro={
+                <>
+                  {DROPS[drop].replace("the target", `${targetPct}%`).replace("frontier models", `frontier models (${frontierNames})`)}:{" "}
+                  {v.removed.toLocaleString()} of {v.base.toLocaleString()} questions left out ({p1(v.removed / v.base)}),{" "}
+                  {facts.questions.toLocaleString()} kept. Everything below is on the kept questions only.
+                  {(drop === "mean" || drop === "every") &&
+                    " The questions most models got right go first (those both frontier models got right break ties)."}
+                  {drop === "every" && " That is a greedy answer: a cleverer pick might need a few fewer."}
+                  {" "}Leaving out questions because these models got them right flatters the drop: a model that wasn&apos;t in the run
+                  would fall less. Report it as a filtered hard subset, next to the full set.
+                </>
+              }
+            >
+              <Table>
+                <thead>
+                  <tr>
+                    <th className={th}>Model</th>
+                    <th className={`${th} text-right`}>Before ({v.base.toLocaleString()})</th>
+                    <th className={`${th} text-right`}>After ({facts.questions.toLocaleString()})</th>
+                    <th className={`${th} text-right`}>Change (points)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {board.map((r) => {
+                    const before = v.baseAccs[bench.models.indexOf(r.model)];
+                    return (
+                      <tr key={r.model.slug}>
+                        <td className={`${td} font-medium`}>{r.model.name}</td>
+                        <td className={`${td} ${num}`}>{p1(before)}</td>
+                        <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
+                        <td className={`${td} ${num}`}>{((r.accuracy - before) * 100).toFixed(1)}</td>
+                      </tr>
+                    );
+                  })}
+                  <tr className="font-medium">
+                    <td className={td}>Models&apos; mean</td>
+                    <td className={`${td} ${num}`}>{p1(v.baseAccs.reduce((a, b) => a + b, 0) / v.baseAccs.length)}</td>
+                    <td className={`${td} ${num}`}>{p1(board.reduce((a, r) => a + r.accuracy, 0) / board.length)}</td>
+                    <td className={`${td} ${num}`}>
+                      {(((board.reduce((a, r) => a + r.accuracy, 0) - v.baseAccs.reduce((a, b) => a + b, 0)) / board.length) * 100).toFixed(1)}
+                    </td>
+                  </tr>
+                </tbody>
+              </Table>
+            </Section>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Stat label="Questions" value={facts.questions.toLocaleString()} sub={`${facts.marked} with marks drawn in`} />
+            <Stat label="Images" value={facts.images.toLocaleString()} />
+            <Stat label="Chance" value={p1(facts.chance)} sub="random guessing" />
+            <Stat label="Human" value={p1(facts.human)} sub={`blind, on ${facts.humanQuestions} questions`} />
+            <Stat label="Best model" value={p1(best.accuracy)} sub={best.model.name} />
+            <Stat label="API cost" value={usd(facts.cost)} sub="all models, these questions" />
+          </div>
+
+          <Section id="leaderboard" title="Leaderboard" intro="All questions, best accuracy first.">
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>#</th>
+                  <th className={th}>Model</th>
+                  <th className={`${th} text-right`}>Accuracy</th>
+                  <th className={`${th} min-w-24`}><span className="sr-only">Accuracy bar</span></th>
+                  <th className={`${th} text-right`}>95% CI</th>
+                  <th className={`${th} text-right`}>Above chance</th>
+                  <th className={`${th} text-right`}>On human subset</th>
+                  <th className={`${th} text-right`}>vs human</th>
+                  <th className={`${th} text-right`}>No answer</th>
+                  <th className={`${th} text-right`}>Avg tokens out</th>
+                  <th className={`${th} text-right`}>Median time</th>
+                  <th className={`${th} text-right`}>Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {board.map((r, i) => (
+                  <tr key={r.model.slug}>
+                    <td className={`${td} ${num} text-muted`}>{i + 1}</td>
+                    <td className={`${td} min-w-56`}>
+                      <div className="font-medium">{r.model.name}</div>
+                      <div className="text-xs text-muted">{TIER[r.model.tier] ?? r.model.tier}</div>
+                      {r.notRun > 0 && <div className="text-xs text-muted">Not run on {r.notRun} questions, left out of its scores</div>}
+                    </td>
+                    <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
+                    <td className={`${td} align-middle`}><Meter value={r.accuracy} max={1} /></td>
+                    <td className={`${td} ${num} whitespace-nowrap text-muted`}>{p1(r.ci[0])}–{p1(r.ci[1])}</td>
+                    <td className={`${td} ${num}`}>{p1(r.adjusted)}</td>
+                    <td className={`${td} ${num}`}>{p1(r.onHuman)}</td>
+                    <td className={`${td} ${num} ${r.onHuman >= facts.human ? "text-emerald-600 dark:text-emerald-400" : "text-muted"}`}>
+                      {r.onHuman >= facts.human ? "+" : "−"}{(Math.abs(r.onHuman - facts.human) * 100).toFixed(1)}
+                    </td>
+                    <td className={`${td} ${num}`}>{r.noAnswer}</td>
+                    <td className={`${td} ${num}`}>{r.tokensOut.toLocaleString()}</td>
+                    <td className={`${td} ${num}`}>{(r.latencyMs / 1000).toFixed(1)}s</td>
+                    <td className={`${td} ${num}`}>{usd(r.cost)}</td>
+                  </tr>
+                ))}
+                <tr className="font-medium">
+                  <td className={td} />
+                  <td className={td}>Human (blind checkers)</td>
+                  <td className={`${td} ${num} text-muted`}>—</td>
+                  <td className={td} />
+                  <td className={`${td} ${num} text-muted`}>—</td>
+                  <td className={`${td} ${num}`}>{p1(facts.humanAdjusted)}</td>
+                  <td className={`${td} ${num}`}>{p1(facts.human)}</td>
+                  <td className={`${td} ${num} text-muted`}>0.0</td>
+                  <td className={`${td} ${num} text-muted`} colSpan={4}>
+                    {facts.humanQuestions} consensus and inferential questions
+                  </td>
+                </tr>
+              </tbody>
+            </Table>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Stat label="Majority vote of all models" value={p1(ens.vote)} sub="the most-picked option; a tie counts as wrong" />
+              <Stat label="At least one model right" value={p1(ens.any)} sub="upper bound if you could pick the right model per question" />
+              <Stat label="Every model right" value={p1(ens.all)} sub="questions no model gets wrong" />
             </div>
-          ))}
-        </dl>
-      </Section>
+          </Section>
 
-      <Section id="leaderboard" title="Leaderboard" intro="All questions, best accuracy first.">
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>#</th>
-              <th className={th}>Model</th>
-              <th className={`${th} text-right`}>Accuracy</th>
-              <th className={`${th} min-w-24`}><span className="sr-only">Accuracy bar</span></th>
-              <th className={`${th} text-right`}>95% CI</th>
-              <th className={`${th} text-right`}>Above chance</th>
-              <th className={`${th} text-right`}>On human subset</th>
-              <th className={`${th} text-right`}>vs human</th>
-              <th className={`${th} text-right`}>No answer</th>
-              <th className={`${th} text-right`}>Avg tokens out</th>
-              <th className={`${th} text-right`}>Median time</th>
-              <th className={`${th} text-right`}>Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {board.map((r, i) => (
-              <tr key={r.model.slug}>
-                <td className={`${td} ${num} text-muted`}>{i + 1}</td>
-                <td className={`${td} min-w-56`}>
-                  <div className="font-medium">{r.model.name}</div>
-                  <div className="text-xs text-muted">{TIER[r.model.tier] ?? r.model.tier}</div>
-                  {r.notRun > 0 && <div className="text-xs text-muted">Not run on {r.notRun} questions, left out of its scores</div>}
-                </td>
-                <td className={`${td} ${num} font-medium`}>{p1(r.accuracy)}</td>
-                <td className={`${td} align-middle`}><Meter value={r.accuracy} max={1} /></td>
-                <td className={`${td} ${num} whitespace-nowrap text-muted`}>{p1(r.ci[0])}–{p1(r.ci[1])}</td>
-                <td className={`${td} ${num}`}>{p1(r.adjusted)}</td>
-                <td className={`${td} ${num}`}>{p1(r.onHuman)}</td>
-                <td className={`${td} ${num} ${r.onHuman >= facts.human ? "text-emerald-600 dark:text-emerald-400" : "text-muted"}`}>
-                  {r.onHuman >= facts.human ? "+" : "−"}{(Math.abs(r.onHuman - facts.human) * 100).toFixed(1)}
-                </td>
-                <td className={`${td} ${num}`}>{r.noAnswer}</td>
-                <td className={`${td} ${num}`}>{r.tokensOut.toLocaleString()}</td>
-                <td className={`${td} ${num}`}>{(r.latencyMs / 1000).toFixed(1)}s</td>
-                <td className={`${td} ${num}`}>{usd(r.cost)}</td>
-              </tr>
-            ))}
-            <tr className="font-medium">
-              <td className={td} />
-              <td className={td}>Human (blind checkers)</td>
-              <td className={`${td} ${num} text-muted`}>—</td>
-              <td className={td} />
-              <td className={`${td} ${num} text-muted`}>—</td>
-              <td className={`${td} ${num}`}>{p1(facts.humanAdjusted)}</td>
-              <td className={`${td} ${num}`}>{p1(facts.human)}</td>
-              <td className={`${td} ${num} text-muted`}>0.0</td>
-              <td className={`${td} ${num} text-muted`} colSpan={4}>
-                {facts.humanQuestions} consensus and inferential questions
-              </td>
-            </tr>
-          </tbody>
-        </Table>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Stat label="Majority vote of all models" value={p1(ens.vote)} sub="the most-picked option; a tie counts as wrong" />
-          <Stat label="At least one model right" value={p1(ens.any)} sub="upper bound if you could pick the right model per question" />
-          <Stat label="Every model right" value={p1(ens.all)} sub="questions no model gets wrong" />
-        </div>
-      </Section>
-
-      <Section id="models" title="Models and settings" intro="Exactly how each model was called. Settings that differ from the plan say why.">
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Model</th>
-              <th className={th}>OpenRouter id</th>
-              <th className={th}>Served by</th>
-              <th className={th}>Settings</th>
-              <th className={`${th} text-right`}>Avg tokens in</th>
-              <th className={th}>Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cols.map((m) => (
-              <tr key={m.slug}>
-                <td className={`${td} font-medium`}>{m.name}</td>
-                <td className={`${td} font-mono text-xs`}>{m.openrouter}</td>
-                <td className={td}>{m.providers.join(", ")}</td>
-                <td className={td}>{m.settings}</td>
-                <td className={`${td} ${num}`}>{rowOf.get(m.slug)!.tokensIn.toLocaleString()}</td>
-                <td className={`${td} text-muted`}>{m.note ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-        <p className="text-sm text-muted">
-          Every model got the same prompt and the same image (1,600 px wide, marks drawn in), with the options shuffled
-          separately for each model and question. Output was capped at 16,000 tokens. A reply with no answer letter counts as
-          wrong and was not asked again; failed calls (rate limits, provider errors) were retried until answered.
-        </p>
-      </Section>
-
-      <Section id="prompt" title="Prompt" intro="The exact text sent with each image. The second form is used when the setter drew marks.">
-        <div className="grid gap-3 lg:grid-cols-2">
-          {[false, true].map((marked) => (
-            <pre key={String(marked)} className={`${card} whitespace-pre-wrap p-4 text-xs leading-relaxed`}>
-              {buildPrompt("<question>", [{ id: "a", text: "<option>" }, { id: "b", text: "<option>" }, { id: "c", text: "<option>" }], ["a", "b", "c"], marked)}
-            </pre>
-          ))}
-        </div>
-      </Section>
-
-      <Section id="tiers" title="Tiers" intro="Models grouped by kind. Mean is the plain average of the models in the tier.">
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Tier</th>
-              <th className={th}>Models</th>
-              <th className={`${th} text-right`}>Mean accuracy</th>
-              <th className={`${th} text-right`}>Best</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Object.keys(TIER).map((tier) => {
-              const rs = board.filter((r) => r.model.tier === tier);
-              if (rs.length === 0) return null;
-              return (
-                <tr key={tier}>
-                  <td className={`${td} font-medium`}>{TIER[tier]}</td>
-                  <td className={td}>{rs.map((r) => r.model.name).join(", ")}</td>
-                  <td className={`${td} ${num}`}>{p1(rs.reduce((a, r) => a + r.accuracy, 0) / rs.length)}</td>
-                  <td className={`${td} ${num}`}>{p1(rs[0].accuracy)}</td>
+          <Section id="tiers" title="Tiers" intro="Models grouped by kind. Mean is the plain average of the models in the tier.">
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Tier</th>
+                  <th className={th}>Models</th>
+                  <th className={`${th} text-right`}>Mean accuracy</th>
+                  <th className={`${th} text-right`}>Best</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </Table>
-      </Section>
+              </thead>
+              <tbody>
+                {Object.keys(TIER).map((tier) => {
+                  const rs = board.filter((r) => r.model.tier === tier);
+                  if (rs.length === 0) return null;
+                  return (
+                    <tr key={tier}>
+                      <td className={`${td} font-medium`}>{TIER[tier]}</td>
+                      <td className={td}>{rs.map((r) => r.model.name).join(", ")}</td>
+                      <td className={`${td} ${num}`}>{p1(rs.reduce((a, r) => a + r.accuracy, 0) / rs.length)}</td>
+                      <td className={`${td} ${num}`}>{p1(rs[0].accuracy)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </Table>
+          </Section>
+        </>
+      )}
 
-      {sections.map((s) => (
-        <Section key={s.id} id={s.id} title={`By ${s.title.toLowerCase()}`} intro={s.intro}>
-          <Breakdown groups={s.groups} label={s.label} order={order} cols={cols} />
-        </Section>
-      ))}
+      {tab === "breakdowns" && (
+        <>
+      <nav aria-label="Breakdowns" className="flex flex-wrap gap-2 text-sm">
+        {sections.map((s) => (
+          <a key={s.id} href={`#${s.id}`} className="rounded-full border border-line px-3 py-1 text-muted hover:text-foreground">{s.title}</a>
+        ))}
+      </nav>
 
-      <Section
-        id="checkers"
-        title="Checkers against models"
-        intro="Each checker's blind answers (given before seeing the setter's answer), next to the models on exactly the same questions."
-      >
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Checker</th>
-              <th className={`${th} text-right`}>Blind answers</th>
-              <th className={`${th} text-right`}>Blind accuracy</th>
-              <th className={`${th} text-right`}>Models&apos; mean, same questions</th>
-              <th className={`${th} text-right`}>Best model, same questions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {checkers().sort((a, b) => b.n - a.n).map((c) => (
-              <tr key={c.id} className={c.n < SMALL ? "opacity-60" : ""}>
-                <td className={td}>{person(c.id)}</td>
-                <td className={`${td} ${num}`}>{c.n}</td>
-                <td className={`${td} ${num} font-medium`}>{p1(c.accuracy)}</td>
-                <td className={`${td} ${num}`}>{p1(c.modelsMean)}</td>
-                <td className={`${td} ${num}`}>{p1(c.modelsBest)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-        <div className="grid gap-3 sm:grid-cols-4">
-          <Stat label="Checkers and models both right" value={hvm.both} sub={`of ${hvm.n}: over half the blind answers right, most models right`} />
-          <Stat label="Only checkers right" value={hvm.humanOnly} sub="over half the blind answers right, most models wrong" />
-          <Stat label="Only models right" value={hvm.modelsOnly} sub="most models right, half or fewer blind answers right" />
-          <Stat label="Both wrong" value={hvm.neither} sub="half or fewer blind answers right, most models wrong" />
-        </div>
-      </Section>
+          {sections.map((s) => (
+            <Section key={s.id} id={s.id} title={`By ${s.title.toLowerCase()}`} intro={s.intro}>
+              <Breakdown groups={s.groups} label={s.label} order={order} cols={cols} />
+            </Section>
+          ))}
+        </>
+      )}
 
-      <Section
-        id="position"
-        title="Letter position bias"
-        intro="Accuracy by the letter the correct option was shown under. Options were shuffled, so an unbiased model scores about the same under every letter."
-      >
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Model</th>
-              {"ABCDE".split("").map((l) => <th key={l} className={`${th} text-right`}>Correct is {l}</th>)}
-              <th className={`${th} text-right`}>Picked A (2 options)</th>
-              <th className={`${th} text-right`}>A was correct (2 options)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {positionBias().filter((r) => rowOf.has(r.model.slug)).sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
-              <tr key={r.model.slug}>
-                <td className={`${td} font-medium`}>{r.model.name}</td>
-                {r.byLetter.map((h, i) => (
-                  <td key={i} className={`${td} ${num} ${h.n < SMALL ? "opacity-60" : ""}`} title={`${h.right} of ${h.n}`}>
-                    {p0(h.right / h.n)} <span className="text-xs text-muted">({h.n})</span>
-                  </td>
-                ))}
-                <td className={`${td} ${num} font-medium`}>{p1(r.pickedA)}</td>
-                <td className={`${td} ${num} text-muted`}>{p1(r.correctA)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
-
-      <Section
-        id="agreement"
-        title="Model agreement"
-        intro="Share of questions on which two models chose the same option. High agreement between weak models means they make the same mistakes."
-      >
-        <Table>
-          <thead>
-            <tr>
-              <th className={th} />
-              {cols.map((m) => <th key={m.slug} className={`${th} text-right`} title={m.name}>{m.short}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {order.map((a) => (
-              <tr key={a}>
-                <td className={`${td} whitespace-nowrap font-medium`}>{bench.models[a].short}</td>
-                {order.map((b) => (
-                  <td key={b} className={`${td} ${num} ${a === b ? "text-muted" : ""}`}
-                    style={a === b ? undefined : { backgroundColor: `rgb(99 102 241 / ${((agree[a][b] - 0.5) * 0.9).toFixed(2)})` }}>
-                    {a === b ? "—" : p0(agree[a][b])}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
-
-      <Section
-        id="difficulty"
-        title="Question difficulty"
-        intro={`How many of the ${bench.models.length} models got each question right, and how the checkers did on those questions.`}
-      >
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Models right</th>
-              <th className={`${th} text-right`}>Questions</th>
-              <th className={`${th} min-w-32`}><span className="sr-only">Share bar</span></th>
-              <th className={`${th} text-right`}>Share</th>
-              <th className={`${th} text-right`}>Human (n)</th>
-              <th className={`${th} text-right`}>Chance</th>
-            </tr>
-          </thead>
-          <tbody>
-            {difficulty().map((d) => (
-              <tr key={d.k}>
-                <td className={`${td} ${num} font-medium`}>{d.k} of {bench.models.length}</td>
-                <td className={`${td} ${num}`}>{d.n}</td>
-                <td className={`${td} align-middle`}><Meter value={d.n} max={facts.questions} /></td>
-                <td className={`${td} ${num}`}>{p1(d.n / facts.questions)}</td>
-                <td className={`${td} ${num}`}>{p0(d.human)} <span className="text-xs text-muted">({d.humanN})</span></td>
-                <td className={`${td} ${num} text-muted`}>{p0(d.chance)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      </Section>
-
-      <Section
-        id="hardest"
-        title="Hardest questions"
-        intro={`The ${hard.length} questions that no model, or only one, got right. Worth a second look: some are genuinely hard, some may have a debatable answer.`}
-      >
-        <details className={card}>
-          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Show {hard.length} questions</summary>
-          <Table bare>
-            <thead>
-              <tr>
-                <th className={th}>Question</th>
-                <th className={th}>Subtype</th>
-                <th className={th}>Correct answer</th>
-                <th className={th}>Models picked instead</th>
-                <th className={`${th} text-right`}>Models right</th>
-                <th className={`${th} text-right`}>Human</th>
-              </tr>
-            </thead>
-            <tbody>
-              {hard.map((h) => (
-                <tr key={h.q.id}>
-                  <td className={td}>
-                    <Link href={`/admin/questions/${h.q.id}`} className={`${link} font-mono text-xs`}>{h.q.code}</Link>
-                    <div className="mt-0.5 max-w-md">{h.q.prompt}</div>
-                  </td>
-                  <td className={`${td} text-muted`}>{h.q.sub} · {h.q.v}</td>
-                  <td className={td}>{h.q.options.find(([id]) => id === h.q.correct)?.[1]}</td>
-                  <td className={td}>
-                    {h.topWrong ? <>{h.topWrong.text} <span className="text-muted">({h.topWrong.n})</span></> : "—"}
-                    {h.noAnswer > 0 && <div className="text-xs text-muted">{h.noAnswer} gave no answer</div>}
-                  </td>
-                  <td className={`${td} ${num}`}>{h.right}</td>
-                  <td className={`${td} ${num}`}>{h.human === null ? "—" : p0(h.human)}</td>
+      {tab === "analysis" && (
+        <>
+          <Section
+            id="checkers"
+            title="Checkers against models"
+            intro="Each checker's blind answers (given before seeing the setter's answer), next to the models on exactly the same questions."
+          >
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Checker</th>
+                  <th className={`${th} text-right`}>Blind answers</th>
+                  <th className={`${th} text-right`}>Blind accuracy</th>
+                  <th className={`${th} text-right`}>Models&apos; mean, same questions</th>
+                  <th className={`${th} text-right`}>Best model, same questions</th>
                 </tr>
+              </thead>
+              <tbody>
+                {checkers().sort((a, b) => b.n - a.n).map((c) => (
+                  <tr key={c.id} className={c.n < SMALL ? "opacity-60" : ""}>
+                    <td className={td}>{person(c.id)}</td>
+                    <td className={`${td} ${num}`}>{c.n}</td>
+                    <td className={`${td} ${num} font-medium`}>{p1(c.accuracy)}</td>
+                    <td className={`${td} ${num}`}>{p1(c.modelsMean)}</td>
+                    <td className={`${td} ${num}`}>{p1(c.modelsBest)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Stat label="Checkers and models both right" value={hvm.both} sub={`of ${hvm.n}: over half the blind answers right, most models right`} />
+              <Stat label="Only checkers right" value={hvm.humanOnly} sub="over half the blind answers right, most models wrong" />
+              <Stat label="Only models right" value={hvm.modelsOnly} sub="most models right, half or fewer blind answers right" />
+              <Stat label="Both wrong" value={hvm.neither} sub="half or fewer blind answers right, most models wrong" />
+            </div>
+          </Section>
+
+          <Section
+            id="position"
+            title="Letter position bias"
+            intro="Accuracy by the letter the correct option was shown under. Options were shuffled, so an unbiased model scores about the same under every letter."
+          >
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Model</th>
+                  {"ABCDE".split("").map((l) => <th key={l} className={`${th} text-right`}>Correct is {l}</th>)}
+                  <th className={`${th} text-right`}>Picked A (2 options)</th>
+                  <th className={`${th} text-right`}>A was correct (2 options)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {positionBias().filter((r) => rowOf.has(r.model.slug)).sort((a, b) => order.indexOf(bench.models.indexOf(a.model)) - order.indexOf(bench.models.indexOf(b.model))).map((r) => (
+                  <tr key={r.model.slug}>
+                    <td className={`${td} font-medium`}>{r.model.name}</td>
+                    {r.byLetter.map((h, i) => (
+                      <td key={i} className={`${td} ${num} ${h.n < SMALL ? "opacity-60" : ""}`} title={`${h.right} of ${h.n}`}>
+                        {p0(h.right / h.n)} <span className="text-xs text-muted">({h.n})</span>
+                      </td>
+                    ))}
+                    <td className={`${td} ${num} font-medium`}>{p1(r.pickedA)}</td>
+                    <td className={`${td} ${num} text-muted`}>{p1(r.correctA)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Section>
+
+          <Section
+            id="agreement"
+            title="Model agreement"
+            intro="Share of questions on which two models chose the same option. High agreement between weak models means they make the same mistakes."
+          >
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th} />
+                  {cols.map((m) => <th key={m.slug} className={`${th} text-right`} title={m.name}>{m.short}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {order.map((a) => (
+                  <tr key={a}>
+                    <td className={`${td} whitespace-nowrap font-medium`}>{bench.models[a].short}</td>
+                    {order.map((b) => (
+                      <td key={b} className={`${td} ${num} ${a === b ? "text-muted" : ""}`}
+                        style={a === b ? undefined : { backgroundColor: `rgb(99 102 241 / ${((agree[a][b] - 0.5) * 0.9).toFixed(2)})` }}>
+                        {a === b ? "—" : p0(agree[a][b])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Section>
+
+          <Section
+            id="difficulty"
+            title="Question difficulty"
+            intro={`How many of the ${bench.models.length} models got each question right, and how the checkers did on those questions.`}
+          >
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Models right</th>
+                  <th className={`${th} text-right`}>Questions</th>
+                  <th className={`${th} min-w-32`}><span className="sr-only">Share bar</span></th>
+                  <th className={`${th} text-right`}>Share</th>
+                  <th className={`${th} text-right`}>Human (n)</th>
+                  <th className={`${th} text-right`}>Chance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {difficulty().map((d) => (
+                  <tr key={d.k}>
+                    <td className={`${td} ${num} font-medium`}>{d.k} of {bench.models.length}</td>
+                    <td className={`${td} ${num}`}>{d.n}</td>
+                    <td className={`${td} align-middle`}><Meter value={d.n} max={facts.questions} /></td>
+                    <td className={`${td} ${num}`}>{p1(d.n / facts.questions)}</td>
+                    <td className={`${td} ${num}`}>{p0(d.human)} <span className="text-xs text-muted">({d.humanN})</span></td>
+                    <td className={`${td} ${num} text-muted`}>{p0(d.chance)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </Section>
+
+          <Section
+            id="hardest"
+            title="Hardest questions"
+            intro={`The ${hard.length} questions that no model, or only one, got right. Worth a second look: some are genuinely hard, some may have a debatable answer.`}
+          >
+            <details className={card}>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Show {hard.length} questions</summary>
+              <Table bare>
+                <thead>
+                  <tr>
+                    <th className={th}>Question</th>
+                    <th className={th}>Subtype</th>
+                    <th className={th}>Correct answer</th>
+                    <th className={th}>Models picked instead</th>
+                    <th className={`${th} text-right`}>Models right</th>
+                    <th className={`${th} text-right`}>Human</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hard.map((h) => (
+                    <tr key={h.q.id}>
+                      <td className={td}>
+                        <Link href={`/admin/questions/${h.q.id}`} className={`${link} font-mono text-xs`}>{h.q.code}</Link>
+                        <div className="mt-0.5 max-w-md">{h.q.prompt}</div>
+                      </td>
+                      <td className={`${td} text-muted`}>{h.q.sub} · {h.q.v}</td>
+                      <td className={td}>{h.q.options.find(([id]) => id === h.q.correct)?.[1]}</td>
+                      <td className={td}>
+                        {h.topWrong ? <>{h.topWrong.text} <span className="text-muted">({h.topWrong.n})</span></> : "—"}
+                        {h.noAnswer > 0 && <div className="text-xs text-muted">{h.noAnswer} gave no answer</div>}
+                      </td>
+                      <td className={`${td} ${num}`}>{h.right}</td>
+                      <td className={`${td} ${num}`}>{h.human === null ? "—" : p0(h.human)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </details>
+          </Section>
+
+          <Section
+            id="under60"
+            title="Full set with every model under 60%"
+            intro={
+              <>
+                Always on all {under60.base.toLocaleString()} multiple-choice questions (every set, every status), whatever the filters
+                above. Leaving out the questions most models got right first, {under60.removed.toLocaleString()} (
+                {p1(under60.removed / under60.base)}) have to go before every model is under 60%; {under60.facts.questions.toLocaleString()}{" "}
+                are kept. Chance on the kept questions is {p1(under60.facts.chance)}, so check the weaker models against it.
+              </>
+            }
+          >
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Model</th>
+                  <th className={`${th} text-right`}>Full set ({under60.base.toLocaleString()})</th>
+                  <th className={`${th} text-right`}>After leaving out ({under60.facts.questions.toLocaleString()})</th>
+                </tr>
+              </thead>
+              <tbody>
+                {under60Rows.map((r) => (
+                  <tr key={r.model.slug}>
+                    <td className={`${td} font-medium`}>{r.model.name}</td>
+                    <td className={`${td} ${num}`}>{p1(under60.baseAccs[bench.models.indexOf(r.model)])}</td>
+                    <td className={`${td} ${num} font-medium`} title={`${(r.accuracy * 100).toFixed(2)}%`}>{p1(r.accuracy)}</td>
+                  </tr>
+                ))}
+                <tr className="font-medium">
+                  <td className={td}>Models&apos; mean</td>
+                  <td className={`${td} ${num}`}>{p1(avg(under60.baseAccs))}</td>
+                  <td className={`${td} ${num}`}>{p1(avg(under60Rows.map((r) => r.accuracy)))}</td>
+                </tr>
+              </tbody>
+            </Table>
+          </Section>
+        </>
+      )}
+
+      {tab === "method" && (
+        <>
+          <Section id="glossary" title="What each column means">
+            <dl className={`${card} grid gap-x-8 gap-y-3 p-5 text-sm sm:grid-cols-2`}>
+              {GLOSSARY.map(([term, text]) => (
+                <div key={term}>
+                  <dt className="font-medium">{term}</dt>
+                  <dd className="text-muted">{text}</dd>
+                </div>
               ))}
-            </tbody>
-          </Table>
-        </details>
-      </Section>
+            </dl>
+          </Section>
 
-      <Section
-        id="under60"
-        title="Full set with every model under 60%"
-        intro={
-          <>
-            Always on all {under60.base.toLocaleString()} multiple-choice questions (every set, every status), whatever the filters
-            above. Leaving out the questions most models got right first, {under60.removed.toLocaleString()} (
-            {p1(under60.removed / under60.base)}) have to go before every model is under 60%; {under60.facts.questions.toLocaleString()}{" "}
-            are kept. Chance on the kept questions is {p1(under60.facts.chance)}, so check the weaker models against it.
-          </>
-        }
-      >
-        <Table>
-          <thead>
-            <tr>
-              <th className={th}>Model</th>
-              <th className={`${th} text-right`}>Full set ({under60.base.toLocaleString()})</th>
-              <th className={`${th} text-right`}>After leaving out ({under60.facts.questions.toLocaleString()})</th>
-            </tr>
-          </thead>
-          <tbody>
-            {under60Rows.map((r) => (
-              <tr key={r.model.slug}>
-                <td className={`${td} font-medium`}>{r.model.name}</td>
-                <td className={`${td} ${num}`}>{p1(under60.baseAccs[bench.models.indexOf(r.model)])}</td>
-                <td className={`${td} ${num} font-medium`} title={`${(r.accuracy * 100).toFixed(2)}%`}>{p1(r.accuracy)}</td>
-              </tr>
-            ))}
-            <tr className="font-medium">
-              <td className={td}>Models&apos; mean</td>
-              <td className={`${td} ${num}`}>{p1(avg(under60.baseAccs))}</td>
-              <td className={`${td} ${num}`}>{p1(avg(under60Rows.map((r) => r.accuracy)))}</td>
-            </tr>
-          </tbody>
-        </Table>
-      </Section>
+          <Section id="models" title="Models and settings" intro="Exactly how each model was called. Settings that differ from the plan say why.">
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Model</th>
+                  <th className={th}>OpenRouter id</th>
+                  <th className={th}>Served by</th>
+                  <th className={th}>Settings</th>
+                  <th className={`${th} text-right`}>Avg tokens in</th>
+                  <th className={th}>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cols.map((m) => (
+                  <tr key={m.slug}>
+                    <td className={`${td} font-medium`}>{m.name}</td>
+                    <td className={`${td} font-mono text-xs`}>{m.openrouter}</td>
+                    <td className={td}>{m.providers.join(", ")}</td>
+                    <td className={td}>{m.settings}</td>
+                    <td className={`${td} ${num}`}>{rowOf.get(m.slug)!.tokensIn.toLocaleString()}</td>
+                    <td className={`${td} text-muted`}>{m.note ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <p className="text-sm text-muted">
+              Every model got the same prompt and the same image (1,600 px wide, marks drawn in), with the options shuffled
+              separately for each model and question. Output was capped at 16,000 tokens. A reply with no answer letter counts as
+              wrong and was not asked again; failed calls (rate limits, provider errors) were retried until answered.
+            </p>
+          </Section>
 
-      <p className="text-xs text-muted">
-        Source: <span className="font-mono">data/benchmark-results.json</span> ({bench.name}), written by{" "}
-        <span className="font-mono">scripts/bench/site-data.py</span> from the run folders. Adding a run means
-        regenerating that file and deploying.
-      </p>
+          <Section id="prompt" title="Prompt" intro="The exact text sent with each image. The second form is used when the setter drew marks.">
+            <div className="grid gap-3 lg:grid-cols-2">
+              {[false, true].map((marked) => (
+                <pre key={String(marked)} className={`${card} whitespace-pre-wrap p-4 text-xs leading-relaxed`}>
+                  {buildPrompt("<question>", [{ id: "a", text: "<option>" }, { id: "b", text: "<option>" }, { id: "c", text: "<option>" }], ["a", "b", "c"], marked)}
+                </pre>
+              ))}
+            </div>
+          </Section>
+
+          <p className="text-xs text-muted">
+            These are stored results: editing or adding questions does not change them until the benchmark is run
+            again. Status is each question&apos;s status when it was run. Source:{" "}
+            <span className="font-mono">data/benchmark-results.json</span> ({bench.name}), written by{" "}
+            <span className="font-mono">scripts/bench/site-data.py</span> from the run folders (or from a downloaded
+            dataset archive, through <span className="font-mono">scripts/bench/from-kit.py</span> first). Adding a run
+            means regenerating that file and deploying.
+          </p>
+        </>
+      )}
     </div>
   );
 }

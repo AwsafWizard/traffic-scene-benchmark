@@ -46,7 +46,8 @@ describe.skipIf(bench.questions.length === 0)("benchmark snapshot", () => {
     expect(Math.max(...capped.leaderboard().map((r) => r.accuracy))).toBeLessThanOrEqual(0.65 + 1e-9);
     const meanCapped = view({ set: "", status: "all", drop: "mean", target: 0.65 });
     const rows = meanCapped.leaderboard();
-    expect(rows.reduce((a, r) => a + r.accuracy, 0) / rows.length).toBeLessThan(0.65);
+    // Summed in another order than view() sums them, so it can land a rounding error above.
+    expect(rows.reduce((a, r) => a + r.accuracy, 0) / rows.length).toBeLessThan(0.65 + 1e-9);
     // The fewest removals: one question fewer and the mean would still be at or above the target.
     expect(meanCapped.removed).toBeLessThan(capped.removed);
     const accepted = view({ set: "", status: "accepted", drop: "", target: 0 });
