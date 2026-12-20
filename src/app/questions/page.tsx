@@ -3,30 +3,48 @@ import { myQuestionsData } from "@/server/pages";
 import { editRestartsChecking, setterCanEdit } from "@/server/questions";
 import { imageSrc, warmImageConnections } from "@/server/storage";
 import { Notice, PageHeader, StatusBadge, VBadge } from "../ui/components";
-import { Eye, Pencil, Wrench, X } from "lucide-react";
+import { LIVE_STATUSES, STATUS_COLOR, STATUS_NAME, StackedBar, type StatusKey } from "../ui/charts";
+import { Eye, Pencil, Wrench } from "lucide-react";
 import { buttonSecondary, card, icon } from "../ui/styles";
+
+const STATUS_ORDER: StatusKey[] = [...LIVE_STATUSES, "dropped"];
+const isStatus = (s: unknown): s is StatusKey => typeof s === "string" && (STATUS_ORDER as string[]).includes(s);
 
 export default async function MyQuestionsPage({ searchParams }: PageProps<"/questions">) {
   warmImageConnections();
   // The whole page in one database round trip (see server/pages).
-  const [{ questions: all }, { status }] = await Promise.all([myQuestionsData(), searchParams]);
+  const [{ questions: all }, params] = await Promise.all([myQuestionsData(), searchParams]);
+  const status = isStatus(params.status) ? params.status : null;
   const questions = status ? all.filter((q) => q.status === status) : all;
+  const counts: Partial<Record<StatusKey, number>> = {};
+  for (const q of all) if (isStatus(q.status)) counts[q.status] = (counts[q.status] ?? 0) + 1;
+  const chip = (on: boolean) =>
+    `inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${on ? "border-accent bg-accent/10 text-foreground" : "border-line text-muted hover:border-accent hover:text-foreground"}`;
 
   return (
-    <>
-      <PageHeader
-        title="My questions"
-        sub={`${all.length} written`}
-        actions={
-          status ? (
-            <Link href="/questions" className={buttonSecondary}>
-              <X className={icon} aria-hidden="true" /> Show all
+    <div className="space-y-4">
+      <PageHeader title="My questions" sub={`${all.length} written, across all sprints`} />
+      {all.length > 0 && (
+        // Where everything stands, and the filter: one chip per status you have.
+        <section className={`${card} space-y-3 p-4`}>
+          <div className="overflow-hidden rounded-full bg-background">
+            <StackedBar counts={counts} keys={STATUS_ORDER} max={all.length} className="h-3" />
+          </div>
+          <nav aria-label="Filter by status" className="flex flex-wrap gap-2">
+            <Link href="/questions" aria-current={!status ? "page" : undefined} className={chip(!status)}>
+              All <b className="tabular-nums">{all.length}</b>
             </Link>
-          ) : undefined
-        }
-      />
+            {STATUS_ORDER.filter((k) => counts[k]).map((k) => (
+              <Link key={k} href={`/questions?status=${k}`} aria-current={status === k ? "page" : undefined} className={chip(status === k)}>
+                <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-[3px] ${STATUS_COLOR[k]}`} />
+                {STATUS_NAME[k]} <b className="tabular-nums">{counts[k]}</b>
+              </Link>
+            ))}
+          </nav>
+        </section>
+      )}
       {questions.length === 0 ? (
-        <Notice>No questions here yet.</Notice>
+        <Notice>{status ? `None of your questions are ${STATUS_NAME[status].toLowerCase()} right now.` : "No questions here yet."}</Notice>
       ) : (
         <ul className="space-y-3">
           {questions.map((q) => {
@@ -61,6 +79,6 @@ export default async function MyQuestionsPage({ searchParams }: PageProps<"/ques
           })}
         </ul>
       )}
-    </>
+    </div>
   );
 }

@@ -33,6 +33,11 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
   const expert = board.sprint?.kind === "expert";
   const scoreTone = (score: number) => (expert ? "" : tone(score));
   const ranked = board.players.map((p) => ({ ...p, shown: showNames ? p.realName : p.name, isMe: p.id === me.id, ...playerSummary(p, overall) }));
+  // The podium holds three; anyone else on the last place shown is counted under it.
+  const sharing = (rank: number) => ranked.filter((p) => p.rank === rank).length;
+  const podium = ranked.slice(0, 3).filter((p) => p.rank <= 3);
+  const cut = podium.at(-1)?.rank ?? 0;
+  const left = sharing(cut) - podium.filter((p) => p.rank === cut).length;
   const tabs: { id: Board["id"]; label: string }[] = [{ id: "overall", label: "Overall" }, ...facts.sprints.map((s) => ({ id: s.id, label: s.name }))];
 
   return (
@@ -81,17 +86,21 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
         </Notice>
       ) : (
         <>
-          {/* Podium: on wide screens 2nd, 1st, 3rd, with the winner raised in the middle. */}
+          {/*
+            Podium: on wide screens 2nd, 1st, 3rd, with first place raised. Medals and labels follow
+            the rank, not the position, so people on equal scores share a place, as in the list.
+          */}
           <ol className="grid gap-3 sm:grid-cols-3 sm:items-end">
-            {ranked.slice(0, 3).map((p, i) => {
-              const place = PLACES[i];
+            {podium.map((p, i) => {
+              const place = PLACES[p.rank - 1];
+              const tied = sharing(p.rank) > 1;
               return (
                 <li
                   key={p.id}
-                  className={`rounded-xl border ${place.ring} space-y-2 p-4 text-center ${i === 0 ? "sm:order-2 sm:pb-8 sm:pt-6" : i === 1 ? "sm:order-1" : "sm:order-3"}`}
+                  className={`rounded-xl border ${place.ring} space-y-2 p-4 text-center ${p.rank === 1 ? "sm:pb-8 sm:pt-6" : ""} ${i === 0 ? "sm:order-2" : i === 1 ? "sm:order-1" : "sm:order-3"}`}
                 >
                   <place.Icon className={`mx-auto h-8 w-8 ${place.color}`} aria-hidden="true" />
-                  <div className="text-xs font-semibold uppercase tracking-wide text-muted">{place.label}</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-muted">{tied ? `Tied ${place.label}` : place.label}</div>
                   <div className="text-lg font-semibold">
                     <Link href={`/standings/${p.key}${boardQuery(board.id)}`} className="hover:underline">
                       {p.shown}
@@ -110,6 +119,11 @@ export default async function Standings({ searchParams }: PageProps<"/standings"
               );
             })}
           </ol>
+          {left > 0 && (
+            <p className="-mt-3 text-center text-xs text-muted">
+              and {left} more tied {PLACES[cut - 1].label}, in the list below
+            </p>
+          )}
 
           <RankList className={`${card} divide-y divide-line`}>
             {ranked.map((p) => (
