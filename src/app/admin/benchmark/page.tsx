@@ -33,6 +33,9 @@ function heat(acc: number, chance: number) {
     : { backgroundColor: `rgb(239 68 68 / ${(0.12 + 0.4 * Math.min(1, -t)).toFixed(2)})` };
 }
 
+/** The list we expect to publish as the dataset; the page offers it as a one-click switch. */
+const FINAL_LIST = "hard_1124";
+
 /** The question sets, by run folder. */
 const SET_LABEL: Record<string, string> = { "benchmark-all": "First set", "benchmark-2": "Second set", "benchmark-3": "Third set" };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
@@ -89,6 +92,42 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
   const { facts, leaderboard, breakdown, DIMENSIONS, positionBias, agreement, difficulty, ensemble, humanVsModels, checkers, hardest } = v;
   const frontierNames = FRONTIER.map((m) => bench.models[m].short).join(" and ");
   const setCount = (s: string) => bench.questions.filter((q) => q.set === s).length;
+  // One click between everything and each question list, the final dataset first. Status goes
+  // back to its default (every status for a list), the other filters and the tab stay.
+  const pickHref = (name: string) => {
+    const q = new URLSearchParams();
+    for (const k of ["set", "drop", "target"]) if (one(params[k])) q.set(k, one(params[k]));
+    if (name) q.set("list", name);
+    if (tab !== "overview") q.set("tab", tab);
+    return q.size ? `/admin/benchmark?${q}` : "/admin/benchmark";
+  };
+  const inSnapshot = new Set(bench.questions.map((q) => q.id));
+  const picks = [
+    { name: "", label: "All questions", n: bench.questions.length },
+    ...[...lists]
+      .sort((a, b) => Number(b.name === FINAL_LIST) - Number(a.name === FINAL_LIST))
+      .map((l) => ({ name: l.name, label: l.name === FINAL_LIST ? `Final dataset · ${l.name}` : l.name, n: l.ids.length })),
+  ];
+  const missing = chosenList ? chosenList.ids.filter((id) => !inSnapshot.has(id)).length : 0;
+  const switcher = lists.length > 0 && (
+    <nav aria-label="Dataset" className="flex flex-wrap items-center gap-2">
+      {picks.map((p) => (
+        <Link
+          key={p.name}
+          href={pickHref(p.name)}
+          aria-current={p.name === list ? "page" : undefined}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${p.name === list ? "border-accent bg-accent text-white" : "border-line hover:border-accent"}`}
+        >
+          {p.label} <span className={`tabular-nums ${p.name === list ? "text-white/80" : "text-muted"}`}>{p.n.toLocaleString()}</span>
+        </Link>
+      ))}
+      {missing > 0 && (
+        <span className="text-xs text-amber-700 dark:text-amber-400">
+          {missing.toLocaleString()} of this list&apos;s {chosenList!.ids.length.toLocaleString()} questions have no model answers in the snapshot, so they aren&apos;t counted.
+        </span>
+      )}
+    </nav>
+  );
   const filters = (
     <form className={`${card} grid items-end gap-2 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2fr_auto_auto]`}>
       {tab !== "overview" && <input type="hidden" name="tab" value={tab} />}
@@ -129,6 +168,7 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
     return (
       <div className="space-y-5">
         <PageHeader title="Benchmark results" />
+        {switcher}
         {filters}
         <p className={`${card} p-6 text-sm text-muted`}>No questions match these filters.</p>
       </div>
@@ -208,7 +248,10 @@ export default async function BenchmarkPage({ searchParams }: PageProps<"/admin/
         actions={<Link href="/admin/benchmark/answers" className={link}>Every question and answer</Link>}
       />
 
-      {filters}
+      <div className="space-y-3">
+        {switcher}
+        {filters}
+      </div>
 
       <nav aria-label="Benchmark" className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-line)]">
         {BENCH_TABS.map((t) => (
