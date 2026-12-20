@@ -26,7 +26,11 @@ const csp = [
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   // /api/dataset puts the README and scripts from dataset-kit/ into the archive it builds.
-  outputFileTracingIncludes: { "/api/dataset": ["./dataset-kit/**/*"] },
+  // The Benchmark page reads its snapshot from data/ (written by the build, see scripts/bench/snapshot.mts).
+  outputFileTracingIncludes: {
+    "/api/dataset": ["./dataset-kit/**/*"],
+    "/admin/benchmark": ["./data/benchmark-results.json"],
+  },
   // A self-contained server bundle for the VPS (deploy/vps). Vercel builds don't set this.
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   async headers() {
