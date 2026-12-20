@@ -1,7 +1,7 @@
 import { Award, CircleCheck, CircleCheckBig, Flame, Medal, PenLine, Sparkles, Trophy } from "lucide-react";
 import Link from "next/link";
 import { progressData, type ProgressDay } from "@/server/pages";
-import { LIVE_STATUSES, Meter, STATUS_COLOR, STATUS_NAME, StackedBar, StatusLegend, type StatusKey } from "../ui/charts";
+import { LIVE_STATUSES, Meter, StackedBar, StatusLegend, type StatusKey } from "../ui/charts";
 import { PageHeader, pct, Stat } from "../ui/components";
 import { card, icon, link } from "../ui/styles";
 import { buildBoard, type Board } from "../standings/board";
@@ -29,14 +29,11 @@ function streak(days: ProgressDay[]): number {
   return n;
 }
 
-const STATUS_ORDER: StatusKey[] = [...LIVE_STATUSES, "dropped"];
-
 export default async function MyProgress() {
   // The whole page in one database round trip (see server/pages).
   const { user, status, categories, checks, activity, best, standings } = await progressData();
   const count = (k: StatusKey) => status[k] ?? 0;
   const total = LIVE_STATUSES.reduce((n, k) => n + count(k), 0);
-  const everything = total + count("dropped");
   const accepted = count("accepted");
   const decided = accepted + count("flagged");
   const goal = nextMilestone(total);
@@ -108,30 +105,6 @@ export default async function MyProgress() {
           </span>
         </div>
         <Activity days={activity} />
-      </section>
-
-      <section className={`${card} p-5`}>
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-medium">Where your questions are</h2>
-          <Link href="/questions" className={`${link} text-sm`}>My questions</Link>
-        </div>
-        {everything === 0 ? (
-          <p className="text-sm text-muted">Nothing here yet. Your questions show up here once you write them.</p>
-        ) : (
-          <>
-            <div className="overflow-hidden rounded-full bg-background">
-              <StackedBar counts={status} keys={STATUS_ORDER} max={everything} className="h-4" />
-            </div>
-            <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-              {STATUS_ORDER.filter((k) => count(k) > 0).map((k) => (
-                <span key={k} className="inline-flex items-center gap-1.5">
-                  <span aria-hidden="true" className={`h-2.5 w-2.5 rounded-[3px] ${STATUS_COLOR[k]}`} />
-                  {STATUS_NAME[k]} <b className="tabular-nums">{count(k)}</b>
-                </span>
-              ))}
-            </div>
-          </>
-        )}
       </section>
 
       {categories.length > 0 && (
