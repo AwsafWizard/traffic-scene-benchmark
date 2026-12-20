@@ -2,12 +2,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
-import { getSprintSql, sprintGroundingRowsSql, sprintTeamSql, type GroundingRow, type Sprint, type TeamMember } from "@/server/sprints";
+import {
+  getSprintSql, listSprintsSql, sprintGroundingRowsSql, sprintTeamSql, type GroundingRow, type Sprint, type SprintListRow, type TeamMember,
+} from "@/server/sprints";
 import { sprintOpAction } from "../../../../actions/admin";
-import { Notice, PageHeader, StatusBadge, VBadge } from "../../../../ui/components";
+import { Notice, StatusBadge, VBadge } from "../../../../ui/components";
 import SubmitButton from "../../../../ui/SubmitButton";
-import { buttonSecondary, card, select, td, th } from "../../../../ui/styles";
+import { card, select, td, th } from "../../../../ui/styles";
 import ActionForm from "../../../ActionForm";
+import SprintHeader from "../../SprintHeader";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
@@ -22,6 +25,7 @@ export default async function GroundingPage({ params, searchParams }: PageProps<
   // One statement: the admin check, the sprint and every read (see server/adminPages).
   const r = await adminStatement({
     sprint: getSprintSql(id),
+    sprints: listSprintsSql(),
     rows: sprintGroundingRowsSql(id),
     team: sprintTeamSql(id),
     load: sql`
@@ -31,6 +35,7 @@ export default async function GroundingPage({ params, searchParams }: PageProps<
   });
   const sprint = (r.rows.sprint[0] as Sprint | undefined) ?? null;
   if (!sprint) notFound();
+  const sprints = r.rows.sprints as SprintListRow[];
   const rows = r.rows.rows as GroundingRow[];
   const team = r.rows.team as TeamMember[];
   const load = r.rows.load as { checker_id: string; total: number; answered: number }[];
@@ -50,17 +55,13 @@ export default async function GroundingPage({ params, searchParams }: PageProps<
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title="Checkers"
-        sub={<>{sprint.name} · <StatusBadge status={sprint.status} /> · {rows.length} C and I question{rows.length === 1 ? "" : "s"}</>}
-        actions={<Link href={`/admin/sprints/${id}`} className={buttonSecondary}>Back to sprint</Link>}
-      />
+      <SprintHeader sprint={sprint} sprints={sprints} tab="checkers" />
 
       {!editable && <Notice>Checkers can only be changed while the sprint is being written or verified.</Notice>}
       {stage === "writing" && missing > 0 && (
         <Notice tone="warn">
           {missing} question{missing === 1 ? " doesn't" : "s don't"} have two checkers yet. Assign them at random from the{" "}
-          <Link href={`/admin/sprints/${id}`} className="underline">sprint page</Link>, or pick them below.
+          <Link href={`/admin/sprints/${id}`} className="underline">Manage</Link> tab, or pick them below.
         </Notice>
       )}
       {stage === "verifying" && (
@@ -80,7 +81,7 @@ export default async function GroundingPage({ params, searchParams }: PageProps<
             </tr>
           </thead>
           <tbody>
-            {team.length === 0 && <tr><td className={`${td} text-muted`} colSpan={3}>No team picked yet. Pick it on the sprint page.</td></tr>}
+            {team.length === 0 && <tr><td className={`${td} text-muted`} colSpan={3}>No team picked yet. Pick it on the Manage tab.</td></tr>}
             {team.map((m) => {
               const l = loadOf.get(m.id);
               return (
@@ -114,7 +115,7 @@ export default async function GroundingPage({ params, searchParams }: PageProps<
             Clear filter: {team.find((m) => m.id === checker)?.display_name ?? "checker"} ×
           </Link>
         )}
-        <span className="ml-auto text-xs text-muted">{shown.length} shown</span>
+        <span className="ml-auto text-xs text-muted">{shown.length} of {rows.length} C and I questions shown</span>
       </div>
 
       <section className={`${card} overflow-x-auto`}>

@@ -8,12 +8,12 @@ function labels(nav: Parameters<typeof activeNav>[0], path: string) {
 
 describe("admin nav", () => {
   it("puts every admin page under one top tab", () => {
-    expect(labels(ADMIN_NAV, "/admin")).toEqual(["Sprints", "Overview"]);
-    expect(labels(ADMIN_NAV, "/admin/sprints")).toEqual(["Sprints", "All sprints"]);
-    expect(labels(ADMIN_NAV, "/admin/sprints/2")).toEqual(["Sprints", "All sprints"]);
-    expect(labels(ADMIN_NAV, "/admin/sprints/2/grounding")).toEqual(["Sprints", "All sprints"]);
-    expect(labels(ADMIN_NAV, "/standings")).toEqual(["Sprints", "Standings"]);
-    expect(labels(ADMIN_NAV, "/standings/a87f6b855e9d")).toEqual(["Sprints", "Standings"]);
+    expect(labels(ADMIN_NAV, "/admin")).toEqual(["Sprints", null]);
+    expect(labels(ADMIN_NAV, "/admin/sprints")).toEqual(["Sprints", null]);
+    expect(labels(ADMIN_NAV, "/admin/sprints/2")).toEqual(["Sprints", null]);
+    expect(labels(ADMIN_NAV, "/admin/sprints/2/grounding")).toEqual(["Sprints", null]);
+    expect(labels(ADMIN_NAV, "/standings")).toEqual(["Sprints", null]);
+    expect(labels(ADMIN_NAV, "/standings/a87f6b855e9d")).toEqual(["Sprints", null]);
     expect(labels(ADMIN_NAV, "/admin/questions/9e3e")).toEqual(["Questions", "All questions"]);
     expect(labels(ADMIN_NAV, "/admin/export")).toEqual(["Questions", "Export"]);
     expect(labels(ADMIN_NAV, "/admin/benchmark")).toEqual(["Results", "Benchmark"]);
@@ -26,7 +26,7 @@ describe("admin nav", () => {
 
   it("lets the most specific link win", () => {
     expect(labels(ADMIN_NAV, "/admin/benchmark/answers")).toEqual(["Results", "Answers"]);
-    expect(labels(ADMIN_NAV, "/admin/models/check")).toEqual(["Sprints", "Model check"]);
+    expect(labels(ADMIN_NAV, "/admin/models/check")).toEqual(["Sprints", null]);
   });
 
   it("doesn't match a mere name prefix", () => {

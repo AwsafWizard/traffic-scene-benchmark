@@ -4,8 +4,8 @@
  * can pass it to the client NavBar.
  */
 
-/** A link owns its href and every page under it. */
-export type NavLink = { href: string; label: string };
+/** A link owns its href and every page under it, plus those under any `also` prefix. */
+export type NavLink = { href: string; label: string; also?: string[] };
 
 export type NavItem = NavLink & {
   /** The pages in this tab's group. A tab with none has no sub-tab row. */
@@ -39,17 +39,9 @@ export const GROUNDER_NAV: NavItem[] = [
 export const BASELINER_NAV: NavItem[] = [{ href: "/baseline", label: "Answer" }];
 
 export const ADMIN_NAV: NavItem[] = [
-  {
-    href: "/admin",
-    label: "Sprints",
-    sub: [
-      { href: "/admin", label: "Overview" },
-      { href: "/admin/sprints", label: "All sprints" },
-      { href: "/admin/models/check", label: "Model check" },
-      // Open to everyone; only the admin can switch on real names there.
-      { href: "/standings", label: "Standings" },
-    ],
-  },
+  // Each sprint's pages carry their own tabs (see admin/sprints/SprintHeader), so no sub-tab row here.
+  // Standings is open to everyone; only the admin can switch on real names there.
+  { href: "/admin", label: "Sprints", also: ["/admin/sprints", "/admin/models/check", "/standings"] },
   {
     href: "/admin/questions",
     label: "Questions",
@@ -86,9 +78,13 @@ function owns(prefix: string, pathname: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
 
-/** How specifically a link owns a path: the length of its href, or -1 if it doesn't. */
+/** How specifically a link owns a path: the length of its longest matching prefix, or -1. */
 function score(link: NavLink, pathname: string): number {
-  return owns(link.href, pathname) ? link.href.length : -1;
+  let best = -1;
+  for (const prefix of [link.href, ...(link.also ?? [])]) {
+    if (owns(prefix, pathname)) best = Math.max(best, prefix.length);
+  }
+  return best;
 }
 
 /**

@@ -3,19 +3,21 @@ import { notFound } from "next/navigation";
 import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
 import {
-  expertBaselineSql, getSprintSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
-  type Assignment, type BaselineRow, type Sprint, type SprintGrounder, type TeamMember,
+  expertBaselineSql, getSprintSql, listSprintsSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
+  type Assignment, type BaselineRow, type Sprint, type SprintGrounder, type SprintListRow, type TeamMember,
 } from "@/server/sprints";
 import { EXPERT, expertAccuracy } from "../../../standings/score";
 import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
-import { Notice, PageHeader, pct, Progress, Stat, StatusBadge } from "../../../ui/components";
+import { Notice, pct, Progress, Stat } from "../../../ui/components";
 import Countdown from "../../../ui/Countdown";
 import SubmitButton from "../../../ui/SubmitButton";
 import { PenLine, Play, RotateCcw, Save, Shuffle, Square, UserPlus, Users } from "lucide-react";
 import { button, buttonDanger, buttonSecondary, card, icon, input, label, select, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
+import DeadlineForm from "../../DeadlineForm";
+import SprintHeader from "../SprintHeader";
 import TeamPicker from "./TeamPicker";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -95,6 +97,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   // One statement: the admin check, the sprint and every read (see server/adminPages).
   const { rows } = await adminStatement({
     sprint: getSprintSql(id),
+    sprints: listSprintsSql(),
     assignments: sprintAssignmentsSql(id),
     annotators: listAnnotatorsSql({ activeOnly: true }),
     taxonomy: taxonomySql({ activeOnly: true }),
@@ -120,6 +123,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   });
   const sprint = (rows.sprint[0] as Sprint | undefined) ?? null;
   if (!sprint) notFound();
+  const sprints = rows.sprints as SprintListRow[];
   const assignments = rows.assignments as Assignment[];
   const annotators = rows.annotators as Annotator[];
   const taxonomy = rows.taxonomy as Category[];
@@ -195,22 +199,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={sprint.name}
-        sub={
-          <>
-            <StatusBadge status={sprint.status} />
-            {sprint.paused_from && <> during {sprint.paused_from}</>} · created {sprint.created_at.toLocaleDateString()} ·{" "}
-            {expert ? <>expert sprint · {sprint.expert_quota} questions per expert</> : <>model-check sample {sprint.model_sample_pct}%</>}
-          </>
-        }
-        actions={
-          <>
-            <Link href={`/admin/questions?sprint=${id}`} className={buttonSecondary}>Questions</Link>
-            <Link href={`/admin?sprint=${id}`} className={buttonSecondary}>Statistics</Link>
-          </>
-        }
-      />
+      <SprintHeader sprint={sprint} sprints={sprints} tab="manage" />
 
       <StageTrack sprint={sprint} />
 
@@ -250,6 +239,18 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         )}
         {deadlineCard}
       </div>
+
+      {sprint.status !== "closed" && (
+        <details className={card}>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Set deadlines</summary>
+          <div className="space-y-2 border-t border-line p-4">
+            <DeadlineForm sprintId={sprint.id} writing={iso(sprint.writing_deadline)} checking={iso(sprint.checking_deadline)} />
+            <p className="text-xs text-muted">
+              Times are in your time zone. Leave one empty to clear it. Annotators see the deadline for the stage they&apos;re in on their home page.
+            </p>
+          </div>
+        </details>
+      )}
 
       {/* What to do next, by stage */}
       <section className={`${card} space-y-3 p-5`}>
