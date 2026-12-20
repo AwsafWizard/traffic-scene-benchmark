@@ -7,7 +7,7 @@ import { setterStageSql } from "./sprints";
 import { RULES, type BaselineCell, type ExpertAnswer } from "@/app/standings/score";
 import { jsonColumns } from "./one";
 import { revive } from "./revive";
-import { COMPLETE, MATCHED } from "./stats";
+import { COMPLETE, DAY_ZONE, MATCHED } from "./stats";
 import type { QuestionType, Verifiability } from "./engine";
 import type { Mark } from "./marks";
 import type { Option } from "./questions";
@@ -272,7 +272,6 @@ export interface ProgressDay {
 }
 
 /** Days count in Dhaka time, where the team works, not the database's UTC. */
-const DAY_ZONE = "Asia/Dhaka";
 
 /**
  * The signed-in annotator's own work across every sprint: their questions by

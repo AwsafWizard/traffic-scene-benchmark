@@ -1,3 +1,4 @@
+import { Equal } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminStatement, scopeRef } from "@/server/adminPages";
@@ -6,9 +7,10 @@ import { listSprintsSql, type SprintListRow } from "@/server/sprints";
 import { annotatorDetailFrom, annotatorDetailParts, annotatorTableSql, type AnnotatorRow } from "@/server/stats";
 import { getAnnotatorSql, type Annotator } from "@/server/users";
 import { renameAnnotatorAction, resetPasswordAction, setActiveAction } from "../../../actions/admin";
-import { PageHeader, pct, Stat, VBadge } from "../../../ui/components";
+import { ActivityChart } from "../../../ui/charts";
+import { PageHeader, PersonStats, pct, Stat, VBadge } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
-import { buttonDanger, buttonSecondary, card, input, td, th } from "../../../ui/styles";
+import { buttonDanger, buttonSecondary, card, icon, input, td, th } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
 import { ScopePicker } from "../../scope";
 
@@ -42,7 +44,6 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
   const table = r.rows.table as AnnotatorRow[];
   const d = annotatorDetailFrom(r.rows);
   const [summary] = table.filter((r) => r.id === id);
-  const maxDay = Math.max(1, ...d.activity.map((a) => a.written + a.checked));
 
   return (
     <div className="space-y-6">
@@ -52,12 +53,22 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
         actions={<ScopePicker path={`/admin/annotators/${id}`} sprints={sprints} value={value} />}
       />
 
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Questions written" value={summary?.written ?? 0} sub={`${summary?.accepted ?? 0} accepted · ${summary?.flagged ?? 0} flagged`} />
-        <Stat label="Acceptance" value={pct(summary?.accepted ?? 0, (summary?.accepted ?? 0) + (summary?.flagged ?? 0))} sub="of their decided questions" />
-        <Stat label="Checks done" value={`${summary?.checks_done ?? 0}/${summary?.checks_total ?? 0}`} />
-        <Stat label="Blind match" value={pct(summary?.blind_matches ?? 0, summary?.blind_answers ?? 0)} sub={summary?.avg_seconds ? `${Math.round(summary.avg_seconds)}s per blind answer` : undefined} />
-      </section>
+      <PersonStats
+        written={summary?.written ?? 0}
+        accepted={summary?.accepted ?? 0}
+        flagged={summary?.flagged ?? 0}
+        checks={`${summary?.checks_done ?? 0}/${summary?.checks_total ?? 0}`}
+        checksSub="Done of those given to them"
+        last={
+          <Stat
+            label="Blind match"
+            icon={<Equal className={icon} aria-hidden="true" />}
+            tone="bg-sky-500/10 text-sky-700 dark:text-sky-400"
+            value={pct(summary?.blind_matches ?? 0, summary?.blind_answers ?? 0)}
+            sub={summary?.avg_seconds ? `${Math.round(summary.avg_seconds)}s per blind answer` : "Agreed with the setter, answering blind"}
+          />
+        }
+      />
 
       <section className="grid gap-4 lg:grid-cols-2">
         <div className={`${card} overflow-x-auto`}>
@@ -123,18 +134,7 @@ export default async function AnnotatorPage({ params, searchParams }: PageProps<
         </div>
       </section>
 
-      <section className={`${card} p-4`}>
-        <h2 className="mb-3 font-medium">Last 30 days</h2>
-        <div className="flex h-24 items-end gap-1" aria-label="Daily activity">
-          {d.activity.map((a) => (
-            <div key={a.day} className="flex flex-1 flex-col justify-end" title={`${a.day}: ${a.written} written, ${a.checked} checked`}>
-              <div className="bg-accent/70" style={{ height: `${(a.checked / maxDay) * 96}px` }} />
-              <div className="bg-emerald-500/80" style={{ height: `${(a.written / maxDay) * 96}px` }} />
-            </div>
-          ))}
-        </div>
-        <p className="mt-2 text-xs text-muted"><span className="text-emerald-600">■</span> written · <span className="text-accent">■</span> checked</p>
-      </section>
+      <ActivityChart days={d.activity} />
 
       <section className={`${card} space-y-4 p-5`}>
         <h2 className="font-medium">Account</h2>

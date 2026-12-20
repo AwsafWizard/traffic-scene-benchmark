@@ -1,6 +1,6 @@
-import { CircleCheck, CircleX, Info, Plus, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleCheckBig, CircleX, Info, PenLine, Plus, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { buttonSecondary } from "./styles";
+import { buttonSecondary, icon } from "./styles";
 
 const V_STYLE: Record<string, string> = {
   V: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -106,6 +106,51 @@ export function Stat({ label, value, sub, icon, tone = "bg-accent/10 text-accent
       <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
       {sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}
     </div>
+  );
+}
+
+/**
+ * One person's work in four tiles: written, accepted, checks, and one more the page
+ * picks (a day streak for the person, blind-match rate for the admin). The same
+ * numbers read the same way wherever a person's stats are shown.
+ */
+export function PersonStats({
+  written,
+  accepted,
+  flagged,
+  checks,
+  writtenSub,
+  checksSub,
+  last,
+}: {
+  written: number;
+  accepted: number;
+  flagged: number;
+  checks: ReactNode;
+  writtenSub?: ReactNode;
+  checksSub?: ReactNode;
+  last: ReactNode;
+}) {
+  const decided = accepted + flagged;
+  return (
+    <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Stat label="Written" icon={<PenLine className={icon} aria-hidden="true" />} value={written} sub={writtenSub ?? (written > 0 ? undefined : "None yet")} />
+      <Stat
+        label="Accepted"
+        icon={<CircleCheck className={icon} aria-hidden="true" />}
+        tone="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+        value={accepted}
+        sub={decided > 0 ? `${pct(accepted, decided)} of decided · ${flagged} flagged` : "None decided yet"}
+      />
+      <Stat
+        label="Checks done"
+        icon={<CircleCheckBig className={icon} aria-hidden="true" />}
+        tone="bg-violet-500/10 text-violet-700 dark:text-violet-400"
+        value={checks}
+        sub={checksSub}
+      />
+      {last}
+    </section>
   );
 }
 
