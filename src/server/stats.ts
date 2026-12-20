@@ -8,6 +8,9 @@ import { oneStatement, type Row } from "./one";
 import type { Option } from "./questions";
 import type { StoredImage } from "./storage";
 
+/** Days on the activity charts start at midnight here, wherever the database runs. */
+export const DAY_ZONE = "Asia/Dhaka";
+
 /**
  * Statistics for the admin. Everything can be scoped to one sprint or taken
  * across all of them (sprintId null).
@@ -325,11 +328,13 @@ export function annotatorDetailParts(userId: string, sprintId: SprintRef) {
         where c.checker_id = ${userId} and ${where} and c.blind_note is not null
       ) r order by at desc limit 25`,
     ad_activity: sql`
-      with days as (select generate_series(current_date - 29, current_date, interval '1 day')::date as day)
+      with days as (select generate_series((now() at time zone ${DAY_ZONE})::date - 29, (now() at time zone ${DAY_ZONE})::date,
+                                           interval '1 day')::date as day)
       select to_char(d.day, 'YYYY-MM-DD') as day,
-        (select count(*)::int from questions q where q.author_id = ${userId} and q.created_at::date = d.day and ${where}) as written,
+        (select count(*)::int from questions q
+          where q.author_id = ${userId} and (q.created_at at time zone ${DAY_ZONE})::date = d.day and ${where}) as written,
         (select count(*)::int from checks c join questions q on q.id = c.question_id
-          where c.checker_id = ${userId} and c.blind_at::date = d.day and ${where}) as checked
+          where c.checker_id = ${userId} and (c.blind_at at time zone ${DAY_ZONE})::date = d.day and ${where}) as checked
       from days d order by d.day`,
   };
 }
