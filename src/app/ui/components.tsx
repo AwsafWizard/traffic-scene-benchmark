@@ -1,5 +1,6 @@
-import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleX, Info, Plus, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
+import { buttonSecondary } from "./styles";
 
 const V_STYLE: Record<string, string> = {
   V: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -143,5 +144,35 @@ export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
       <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
     </svg>
+  );
+}
+
+/**
+ * A rarely used form behind a button: closed, it takes one line; open, the
+ * form shows below it. A plain <details>, so it stays open after the form is
+ * sent and its result (a new password, say) stays in view.
+ */
+export function Reveal({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="group">
+      <summary className={`${buttonSecondary} w-fit cursor-pointer list-none select-none [&::-webkit-details-marker]:hidden`}>
+        <Plus className="h-4 w-4 transition-transform group-open:rotate-45" aria-hidden="true" />
+        {label}
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
+
+/** One short line of help, with the full explanation folded behind "How this works" (or another label). */
+export function Help({ lead, label = "How this works", children }: { lead?: ReactNode; label?: string; children: ReactNode }) {
+  return (
+    <div className="text-sm text-muted">
+      {lead && <p>{lead}</p>}
+      <details className="mt-0.5">
+        <summary className="w-fit cursor-pointer select-none text-xs text-accent hover:underline">{label}</summary>
+        <div className="mt-1.5 space-y-2">{children}</div>
+      </details>
+    </div>
   );
 }

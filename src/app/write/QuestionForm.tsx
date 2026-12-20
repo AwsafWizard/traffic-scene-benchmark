@@ -156,6 +156,8 @@ export default function QuestionForm({
   /** The admin's video library, for capturing frames. */
   videos: LibraryVideo[];
 }) {
+  // Frames can only be captured once video playback is set up and the admin has turned on at least one video.
+  const canCapture = videosEnabled && videos.length > 0;
   const fileInput = useRef<HTMLInputElement>(null);
   const promptBox = useRef<HTMLTextAreaElement>(null);
   const [assignmentId, setAssignmentId] = useState(initial.assignmentId);
@@ -679,14 +681,17 @@ export default function QuestionForm({
         </button>
       </div>
 
-      {/* Full width above both columns on large screens, so the video is big enough to pick a frame from. */}
-      <div className="lg:order-first lg:col-span-2">
-        <VideoFramePicker
-          enabled={videosEnabled}
-          videos={videos}
-          onCapture={(frame) => upload(frame.file, frame.source)}
-        />
-      </div>
+      {/* Full width above both columns on large screens, so the video is big enough to pick a frame from.
+          Left out entirely until video is set up and the admin has turned some on. */}
+      {canCapture && (
+        <div className="lg:order-first lg:col-span-2">
+          <VideoFramePicker
+            enabled={videosEnabled}
+            videos={videos}
+            onCapture={(frame) => upload(frame.file, frame.source)}
+          />
+        </div>
+      )}
 
       <div className="space-y-4 lg:sticky lg:top-6 lg:self-start">
         <section className={`${card} space-y-3 p-5`}>
@@ -757,7 +762,8 @@ export default function QuestionForm({
             </figure>
           ) : (
             <p className="rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted">
-              Capture a frame from a video, upload a scene, paste one with Ctrl+V (⌘V on a Mac), or pick one you uploaded before.
+              {canCapture ? "Capture a frame from a video, upload a scene" : "Upload a scene"}, paste one with Ctrl+V (⌘V on a Mac), or pick one you
+              uploaded before.
             </p>
           )}
 
