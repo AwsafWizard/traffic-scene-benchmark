@@ -6,7 +6,7 @@
     "dev": "next dev",
     "db:dev": "tsx scripts/dev-db.ts",
     "db:migrate": "tsx scripts/migrate.ts",
-    "build": "tsx scripts/migrate.ts && next build",
+    "build": "tsx scripts/migrate.ts && tsx scripts/bench/snapshot.mts pull && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
