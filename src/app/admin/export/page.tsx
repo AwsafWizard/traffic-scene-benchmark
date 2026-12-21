@@ -84,7 +84,7 @@ export default async function ExportPage({ searchParams }: PageProps<"/admin/exp
             All traces ({traceTotal.toLocaleString()}: {traces.sheet ?? 0} from the checked sheet, {traces.generated ?? 0} generated, {traces.admin ?? 0} edited by you)
           </a>
         </div>
-        <p className={hint}>Generated means written by Claude and not edited yet: the ones that still need a human check. Once you edit a trace it counts as yours.</p>
+        <p className={hint}>Generated means written by a model (Claude, Gemini or GPT) and not edited yet: the ones that still need a human check. Once you edit a trace it counts as yours.</p>
       </section>
     </div>
   );
