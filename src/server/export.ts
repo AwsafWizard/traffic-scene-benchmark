@@ -23,7 +23,9 @@ export interface ExportFilters {
 export async function exportRecords(f: ExportFilters) {
   const questions = await sql`
     select q.id, q.code, q.prompt, q.options, q.correct_option, q.status, q.resolution, q.admin_note, q.verifiability, q.question_type,
-      q.marks, q.created_at, s.name as sprint, c.code as category_code, c.name as category_name,
+      q.marks, q.created_at, s.name as sprint,
+      (select json_build_object('text', t.trace, 'source', t.source) from question_traces t where t.question_id = q.id) as trace,
+      c.code as category_code, c.name as category_name,
       st.code as subtype_code, st.name as subtype_name, u.username as setter,
       i.id as image_id, i.storage, i.storage_key, i.version, i.width, i.height,
       i.source_repo, i.source_video, i.source_time
@@ -83,6 +85,8 @@ export async function exportRecords(f: ExportFilters) {
       },
       // Boxes and pen strokes the setter drew, in fractions of the image's width and height.
       marks: q.marks as Mark[],
+      // Why the answer is correct, in one sentence (see question_traces); null when there's none.
+      reasoning_trace: (q.trace as { text: string; source: string } | null) ?? null,
       tags: tagMap,
       checks: checks
         .filter((c) => c.question_id === q.id)
@@ -126,7 +130,7 @@ export function toCsv(records: Record_[]): string {
     "question", "options", "answer", "setter", "image_url", "marks", "tags",
     "check1_checker", "check1_role", "check1_blind", "check1_judgment", "check1_reason",
     "check2_checker", "check2_role", "check2_blind", "check2_judgment", "check2_reason",
-    "model_answers",
+    "model_answers", "reasoning_trace", "trace_source",
   ];
   const lines = [header.map(csvCell).join(",")];
   for (const r of records) {
@@ -142,6 +146,7 @@ export function toCsv(records: Record_[]): string {
         Object.entries(r.tags).map(([g, t]) => `${g}: ${t.join(", ")}`).join("; "),
         ...check(0), ...check(1),
         r.model_answers.map((m) => `${m.model}=${m.answer ?? "error"}${m.correct === null ? "" : m.correct ? " (✓)" : " (✗)"}`).join("; "),
+        r.reasoning_trace?.text ?? "", r.reasoning_trace?.source ?? "",
       ].map(csvCell).join(","),
     );
   }
