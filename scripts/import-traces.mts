@@ -10,9 +10,10 @@
  * Only fills questions that have no trace yet, so it never overwrites one the admin edited,
  * and running it twice changes nothing. Traces that are exactly UNJUSTIFIABLE, codes that
  * don't exist and empty traces are skipped and listed. Without --write it only reports what
- * it would do, in a read-only transaction.
+ * it would do, in a read-only transaction. With --keep-unjustifiable, UNJUSTIFIABLE traces are
+ * loaded as they are instead of skipped.
  *
- *   ENV_FILE=.env.move npx tsx scripts/import-traces.mts <traces.json> [--write]
+ *   ENV_FILE=.env.move npx tsx scripts/import-traces.mts <traces.json> [--write] [--keep-unjustifiable]
  *
  * DATABASE_URL comes from the environment, else from ENV_FILE (default .env.local).
  */
@@ -23,6 +24,8 @@ const envFile = process.env.ENV_FILE ?? ".env.local";
 if (!process.env.DATABASE_URL && fs.existsSync(envFile)) process.loadEnvFile(envFile);
 const args = process.argv.slice(2);
 const write = args.includes("--write");
+// Kept as the trace text, so the site can show which questions a model couldn't justify.
+const keepUnjustifiable = args.includes("--keep-unjustifiable");
 const file = args.find((a) => !a.startsWith("--"));
 if (!file || !process.env.DATABASE_URL) {
   console.error("Usage: ENV_FILE=… npx tsx scripts/import-traces.mts <traces.json> [--write]   (needs DATABASE_URL)");
@@ -37,7 +40,7 @@ const wanted: { code: string; trace: string; source: string }[] = [];
 for (const [code, e] of Object.entries(input)) {
   const trace = (e.trace ?? "").trim();
   const source = e.source ?? "generated";
-  if (trace === "UNJUSTIFIABLE") unjustifiable.push(code);
+  if (trace === "UNJUSTIFIABLE" && !keepUnjustifiable) unjustifiable.push(code);
   else if (!trace || trace.length > 2000 || !["sheet", "generated"].includes(source)) bad.push(code);
   else wanted.push({ code, trace, source });
 }
@@ -67,6 +70,7 @@ const bySource = (s: string) => result.toInsert.filter((w) => w.source === s).le
 console.log(`Database host: ${host}`);
 console.log(`${write ? "Inserted" : "Would insert"}: ${result.toInsert.length} (sheet ${bySource("sheet")}, generated ${bySource("generated")})`);
 console.log(`Already had a trace (left alone): ${result.already.length}`);
+if (keepUnjustifiable) console.log(`Of those, UNJUSTIFIABLE: ${result.toInsert.filter((w) => w.trace === "UNJUSTIFIABLE").length}`);
 console.log(`Skipped as UNJUSTIFIABLE: ${unjustifiable.length}${unjustifiable.length ? ` — ${unjustifiable.join(", ")}` : ""}`);
 if (result.missing.length) console.log(`No such question code: ${result.missing.join(", ")}`);
 if (bad.length) console.log(`Empty, too long or bad source: ${bad.join(", ")}`);

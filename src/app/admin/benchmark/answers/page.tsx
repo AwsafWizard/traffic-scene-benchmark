@@ -34,6 +34,15 @@ const SHOW = {
 } as const;
 const STATUS = { "": "Any status", accepted: "Accepted", other: "Not accepted (flagged, dropped, unchecked)" } as const;
 const KIND = { "": "Multiple choice and free text", mcq: "Multiple choice", description: "Free text" } as const;
+/** Which questions to show, by their reasoning trace (see question_traces). */
+const TRACE = {
+  "": { label: "With or without a trace", where: sql`true` },
+  has: { label: "Has a trace", where: sql`t.trace is not null and t.trace <> 'UNJUSTIFIABLE'` },
+  unjustifiable: { label: "Trace says UNJUSTIFIABLE", where: sql`t.trace = 'UNJUSTIFIABLE'` },
+  none: { label: "No trace yet", where: sql`t.trace is null` },
+} as const;
+/** Shown after "Reasoning trace" for the sources worth naming; generated traces get no label. */
+const TRACE_SOURCE: Record<string, string> = { sheet: " · checked sheet", admin: " · edited by the admin" };
 
 interface Row {
   id: string;
@@ -58,6 +67,9 @@ interface Row {
   n_models: number;
   /** model id → [chosen option id or null, the model's full reply] */
   answers: Record<string, [string | null, string | null]>;
+  /** The reasoning trace and where it came from, if the question has one. */
+  trace: string | null;
+  trace_source: string | null;
   total: number;
 }
 
@@ -70,6 +82,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   const inRun = set ? sql`a.run = ${set}` : sql`a.run is not null`;
   const status = (one(params.status) in STATUS ? one(params.status) : "") as keyof typeof STATUS;
   const kind = (one(params.kind) in KIND ? one(params.kind) : "") as keyof typeof KIND;
+  const traceKey = (one(params.trace) in TRACE ? one(params.trace) : "") as keyof typeof TRACE;
   const showKey = (one(params.show) in SHOW ? one(params.show) : "") as keyof typeof SHOW;
   const sprint = Number(one(params.sprint)) || 0;
   const search = one(params.q).trim();
@@ -90,7 +103,8 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
     and ${status === "accepted" ? sql`q.status = 'accepted'` : status === "other" ? sql`q.status <> 'accepted'` : sql`true`}
     and ${kind ? sql`q.question_type = ${kind}` : sql`true`}
     and ${list ? sql`q.id in (select question_id from question_list_items where list = ${list})` : sql`true`}
-    and ${showKey ? sql`q.question_type = 'mcq'` : sql`true`}`;
+    and ${showKey ? sql`q.question_type = 'mcq'` : sql`true`}
+    and ${traceKey ? sql`q.id in (select q2.id from questions q2 left join question_traces t on t.question_id = q2.id where ${TRACE[traceKey].where})` : sql`true`}`;
   const isRight = sql`coalesce(a.chosen_option = q.correct_option, false)`;
   // The two models with the best multiple-choice accuracy over every run: "frontier" in the filters.
   const frontier = sql`(
@@ -135,8 +149,9 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
       select q.id, q.code, q.prompt, q.options, q.correct_option, q.marks, q.verifiability, q.question_type, q.status, p.run,
         st.code as subtype, st.name as subtype_name, u.display_name as author_name, s.name as sprint_name,
         i.id as image_id, i.storage, i.storage_key, i.version,
-        p.n_right, p.n_models, p.answers, count(*) over ()::int as total
+        p.n_right, p.n_models, p.answers, t.trace, t.source as trace_source, count(*) over ()::int as total
       from p join questions q on q.id = p.id join subtypes st on st.id = q.subtype_id
+      left join question_traces t on t.question_id = q.id
       join users u on u.id = q.author_id join sprints s on s.id = q.sprint_id join images i on i.id = q.image_id
       where ${SHOW[showKey].where} and ${filters}
       order by q.code limit ${PAGE} offset ${(page - 1) * PAGE}`,
@@ -157,7 +172,7 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
   const total = questions[0]?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE));
   const href = (p: number) =>
-    `/admin/benchmark/answers?${new URLSearchParams({ set, list, status, kind, show: showKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
+    `/admin/benchmark/answers?${new URLSearchParams({ set, list, status, kind, show: showKey, trace: traceKey, sprint: sprint ? String(sprint) : "", type, v, author, q: search, page: String(p) })}`;
   const pager = pages > 1 && (
     <div className="flex items-center justify-center gap-3 text-sm">
       {page > 1 && <Link href={href(page - 1)} className={buttonSecondary}>Previous</Link>}
@@ -198,6 +213,9 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
         </select>
         <select name="show" defaultValue={showKey} className={select} aria-label="Show">
           {Object.entries(SHOW).map(([k, s]) => <option key={k} value={k}>{s.label}</option>)}
+        </select>
+        <select name="trace" defaultValue={traceKey} className={select} aria-label="Reasoning trace">
+          {Object.entries(TRACE).map(([k, t]) => <option key={k} value={k}>{t.label}</option>)}
         </select>
         <select name="sprint" defaultValue={sprint || ""} className={select} aria-label="Sprint">
           <option value="">All sprints</option>
@@ -345,6 +363,22 @@ export default async function BenchmarkAnswersPage({ searchParams }: PageProps<"
               {noAnswer.length > 0 && (
                 <p className="text-xs text-muted">No option found in the reply: {noAnswer.map((m) => m.name).join(", ")}</p>
               )}
+
+              {q.trace === "UNJUSTIFIABLE" ? (
+                <div className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm">
+                  <div className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                    Reasoning trace: UNJUSTIFIABLE<span className="font-normal text-muted">{TRACE_SOURCE[q.trace_source ?? ""] ?? ""}</span>
+                  </div>
+                  The image may not support this answer. Worth checking the question.
+                </div>
+              ) : q.trace ? (
+                <div className="rounded-md border border-line bg-background px-3 py-2 text-sm">
+                  <div className="text-xs font-medium text-muted">
+                    Reasoning trace<span className="font-normal">{TRACE_SOURCE[q.trace_source ?? ""] ?? ""}</span>
+                  </div>
+                  {q.trace}
+                </div>
+              ) : null}
 
               <details className="text-sm" open={free}>
                 <summary className="cursor-pointer text-xs text-accent">Each model&apos;s full reply</summary>
