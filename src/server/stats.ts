@@ -7,6 +7,7 @@ import type { Mark } from "./marks";
 import { oneStatement, type Row } from "./one";
 import type { Option } from "./questions";
 import type { StoredImage } from "./storage";
+import type { TraceSource } from "./traces";
 
 /** Days on the activity charts start at midnight here, wherever the database runs. */
 export const DAY_ZONE = "Asia/Dhaka";
@@ -376,6 +377,8 @@ export interface QuestionDetail {
   /** The admin's private star and note (see question_stars). */
   starred: boolean;
   star_note: string | null;
+  /** The reasoning trace (see question_traces); null when the question has none. */
+  trace: { text: string; source: TraceSource; by: string | null; at: Date } | null;
   checks: {
     id: string;
     checker_name: string;
@@ -409,7 +412,9 @@ export function questionDetailParts(id: string) {
         (select aa.choice from admin_answers aa where aa.question_id = q.id) as admin_choice,
         (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer,
         coalesce((select qs.starred from question_stars qs where qs.question_id = q.id), false) as starred,
-        (select qs.note from question_stars qs where qs.question_id = q.id) as star_note
+        (select qs.note from question_stars qs where qs.question_id = q.id) as star_note,
+        (select json_build_object('text', t.trace, 'source', t.source, 'by', tu.display_name, 'at', t.updated_at)
+          from question_traces t left join users tu on tu.id = t.updated_by where t.question_id = q.id) as trace
       from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
       join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
       join images i on i.id = q.image_id where q.id = ${id}`,
@@ -438,6 +443,8 @@ export function questionDetailFrom(r: RowsOf<ReturnType<typeof questionDetailPar
   return {
     ...(q as unknown as QuestionDetail),
     image: { id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version },
+    // json_build_object gives the time back as text.
+    trace: q.trace ? { ...(q.trace as QuestionDetail["trace"] & object), at: new Date((q.trace as { at: string }).at) } : null,
     tags: r.qd_tags as QuestionDetail["tags"],
     checks: r.qd_checks as QuestionDetail["checks"],
     modelAnswers: r.qd_models as QuestionDetail["modelAnswers"],

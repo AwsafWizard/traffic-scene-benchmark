@@ -8,6 +8,7 @@ import { sql } from "@/server/db";
 import { deleteConnection, listRemoteModels, saveConnection } from "@/server/connections";
 import { deleteModel, recordManualAnswer, runModelApi, saveModel } from "@/server/models";
 import { adminDeleteQuestion, adminQuestionIds, recordAdminAnswer, reviewQuestion, saveQuestionStar, type ReviewAction } from "@/server/questions";
+import { saveTrace } from "@/server/traces";
 import { transferQuestions } from "@/server/transfer";
 import {
   addAssignment,
@@ -393,6 +394,19 @@ export async function moveQuestionAction(_prev: AdminState, form: FormData): Pro
         ? `${moved} Its setter has no topic on this subtype in that sprint, so it still counts toward their old topic.`
         : moved,
     };
+  });
+}
+
+/** Saves the admin's edit of a question's reasoning trace; a blank trace removes it. */
+export async function saveTraceAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const id = text(form, "question_id");
+    const result = await saveTrace(id, text(form, "trace"), me.id);
+    if (!result.ok) return { error: result.error };
+    await audit(me.id, result.removed ? "trace.remove" : "trace.edit", id, { old: result.old });
+    revalidatePath(`/admin/questions/${id}`);
+    return { ok: result.removed ? "Trace removed." : "Trace saved." };
   });
 }
 
