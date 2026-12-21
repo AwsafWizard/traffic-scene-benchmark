@@ -378,7 +378,7 @@ export interface QuestionDetail {
   starred: boolean;
   star_note: string | null;
   /** The reasoning trace (see question_traces); null when the question has none. */
-  trace: { text: string; source: TraceSource; model: string | null; by: string | null; at: Date } | null;
+  trace: { text: string; source: TraceSource; by: string | null; at: Date } | null;
   checks: {
     id: string;
     checker_name: string;
@@ -413,7 +413,7 @@ export function questionDetailParts(id: string) {
         (select aa.note from admin_answers aa where aa.question_id = q.id) as admin_note_answer,
         coalesce((select qs.starred from question_stars qs where qs.question_id = q.id), false) as starred,
         (select qs.note from question_stars qs where qs.question_id = q.id) as star_note,
-        (select json_build_object('text', t.trace, 'source', t.source, 'model', t.model, 'by', tu.display_name, 'at', t.updated_at)
+        (select json_build_object('text', t.trace, 'source', t.source, 'by', tu.display_name, 'at', t.updated_at)
           from question_traces t left join users tu on tu.id = t.updated_by where t.question_id = q.id) as trace
       from questions q join sprints s on s.id = q.sprint_id join users u on u.id = q.author_id
       join subtypes st on st.id = q.subtype_id join categories c on c.id = st.category_id
