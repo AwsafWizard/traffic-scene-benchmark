@@ -154,6 +154,27 @@ export async function setBaselinerActive(adminId: string, userId: string, active
   await audit(adminId, active ? "baseliner.restore" : "baseliner.revoke", userId);
 }
 
+// Schedule -------------------------------------------------------------------------------------
+
+/** The baseline runs over these days, both included, by the calendar in Dhaka. */
+export const BASELINE_START = "2026-12-20";
+export const BASELINE_END = "2026-12-26";
+
+const DAY_MS = 86_400_000;
+const dayNumber = (ymd: string) => Date.parse(`${ymd}T00:00:00Z`) / DAY_MS;
+
+/**
+ * How many of `total` questions someone should have answered by the end of today to finish
+ * by BASELINE_END at an even pace: an equal share for every day of the baseline so far,
+ * today included. None before it starts, all of them from its last day on.
+ */
+export function baselineTarget(total: number, now = new Date()): { target: number; day: number; days: number } {
+  const today = now.toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" }); // YYYY-MM-DD
+  const days = dayNumber(BASELINE_END) - dayNumber(BASELINE_START) + 1;
+  const day = Math.min(days, Math.max(0, dayNumber(today) - dayNumber(BASELINE_START) + 1));
+  return { target: Math.ceil((total * day) / days), day, days };
+}
+
 // Answering ------------------------------------------------------------------------------------
 
 export interface BaselineTask {

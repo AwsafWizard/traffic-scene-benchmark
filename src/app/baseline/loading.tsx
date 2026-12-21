@@ -4,7 +4,7 @@ export default function BaselineLoading() {
   return (
     <Loading label="Loading the next question">
       <div className="space-y-4">
-        <Skeleton className="h-2 w-full rounded-full" />
+        <Skeleton className="h-24 w-full" />
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <Skeleton className="aspect-video w-full" />
           <div className="space-y-2">
