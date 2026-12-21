@@ -4,6 +4,9 @@
  *
  *   { "<question code>": { "trace": "...", "source": "sheet" | "generated" }, ... }
  *
+ * An entry with no source counts as 'generated', so the handoff package's traces.json
+ * ({ "<code>": { "trace": "...", "doubt": "..." } }) loads as it is.
+ *
  * Only fills questions that have no trace yet, so it never overwrites one the admin edited,
  * and running it twice changes nothing. Traces that are exactly UNJUSTIFIABLE, codes that
  * don't exist and empty traces are skipped and listed. Without --write it only reports what
@@ -26,16 +29,17 @@ if (!file || !process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-type Entry = { trace: string; source: "sheet" | "generated" };
+type Entry = { trace: string; source?: "sheet" | "generated" };
 const input: Record<string, Entry> = JSON.parse(fs.readFileSync(file, "utf8"));
 const unjustifiable: string[] = [];
 const bad: string[] = [];
 const wanted: { code: string; trace: string; source: string }[] = [];
 for (const [code, e] of Object.entries(input)) {
   const trace = (e.trace ?? "").trim();
+  const source = e.source ?? "generated";
   if (trace === "UNJUSTIFIABLE") unjustifiable.push(code);
-  else if (!trace || trace.length > 2000 || !["sheet", "generated"].includes(e.source)) bad.push(code);
-  else wanted.push({ code, trace, source: e.source });
+  else if (!trace || trace.length > 2000 || !["sheet", "generated"].includes(source)) bad.push(code);
+  else wanted.push({ code, trace, source });
 }
 
 const sql = postgres(process.env.DATABASE_URL, { prepare: false, max: 1, onnotice: () => {} });
