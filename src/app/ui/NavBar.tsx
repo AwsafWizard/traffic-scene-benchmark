@@ -2,7 +2,7 @@
 
 import {
   ChartColumnIncreasing,
-  Trophy, CircleCheckBig, UsersRound, MousePointerClick, FileQuestion, FlaskConical, Flag, House, ListChecks, LogOut, Menu, PenLine, Settings, X,
+  Trophy, CircleCheckBig, UsersRound, MousePointerClick, FileQuestion, FlaskConical, Flag, House, Images, ListChecks, LogOut, Menu, PenLine, Settings, X,
   type LucideIcon,
 } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
@@ -25,6 +25,7 @@ const ICONS: Record<string, LucideIcon> = {
   "/admin": Flag,
   "/admin/questions": FileQuestion,
   "/admin/benchmark": FlaskConical,
+  "/admin/images": Images,
   "/admin/annotators": UsersRound,
   "/admin/settings": Settings,
 };
