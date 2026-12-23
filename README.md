@@ -58,6 +58,16 @@ A baseliner signs in and answers one question at a time: accepted multiple-choic
 
 The Baseline page shows accuracy for each group and type, each person's progress, score and median time, and each model against the humans on the same questions (the model's latest answer; human accuracy is taken per question, then averaged). Answers on a question that later stops being accepted no longer count. *Answers (CSV)* downloads every answer with the options in the order that person saw them.
 
+### Image review
+
+Faces, number plates and phone numbers are blurred before the images are published. A detector runs
+outside the app and its boxes are imported on the admin's **Images** tab, where each image is checked:
+click a box to switch it off or on, drag over anything missed, and flag or leave out images that need it.
+The hard set's images come first, and a filter narrows the list to it, the full dataset or the accepted questions.
+**Download reviews** gives the decisions back as a file, from which the blurred copies are made. The
+images on the site itself never change. Importing is safe to repeat: a review made on the site is only
+replaced by a newer one.
+
 ### Question codes
 
 Every question has a code like `07-1.4-003`: setter **07** (annotators are numbered in the order they were created, shown on the Annotators page), subtype **1.4**, and that setter's **3rd** question in the subtype. The database assigns it, so codes never repeat, even after a question is deleted. Moving a question to another subtype gives it a new code (the old one is kept in its history); a question whose subtype is deleted keeps its code while it waits in Uncategorised. The admin's question search accepts a code or the start of one (`07-1.4`). Checkers never see codes, since they name the setter.

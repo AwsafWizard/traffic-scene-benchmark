@@ -1,0 +1,166 @@
+/**
+ * The image review: cleaning what comes in, and loading, saving and exporting it against a
+ * real Postgres (its own throwaway database; skipped when none is reachable, like workflow.test.ts).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cleanBox, cleanReview, EMPTY_REVIEW, isBlurred, toggleBox, type Detection } from "../src/server/imageReviewRules";
+
+const face = (on: boolean): Detection => ({ box: [10, 10, 50, 60], kind: "face", score: 0.5, on });
+const image = { width: 100, height: 80, count: 2 };
+
+describe("review rules", () => {
+  it("switches a box both ways, whatever its default", () => {
+    const boxes = [face(true), face(false)];
+    const once = [0, 1].reduce((r, i) => toggleBox(boxes, r, i), EMPTY_REVIEW);
+    expect(once).toMatchObject({ off: [0], on: [1] });
+    expect([0, 1].map((i) => isBlurred(boxes, once, i))).toEqual([false, true]);
+    expect([0, 1].reduce((r, i) => toggleBox(boxes, r, i), once)).toEqual(EMPTY_REVIEW);
+  });
+
+  it("keeps boxes inside the image and drops slips", () => {
+    expect(cleanBox([50, 70, -5, 200], 100, 80)).toEqual([0, 70, 50, 80]);
+    expect(cleanBox([10, 10, 12, 40], 100, 80)).toBeNull();
+    expect(cleanBox([10, 10, NaN, 40], 100, 80)).toBeNull();
+    expect(cleanBox(["1", 2, 3, 4], 100, 80)).toBeNull();
+  });
+
+  it("drops anything that doesn't fit the image", () => {
+    const r = cleanReview(
+      { off: [1, 1, 2, -1, "0"], on: null, added: [{ box: [0, 0, 20, 20] }, {}, null], flags: ["child", "made up"], verdict: "x", note: 5, done: "yes" },
+      image,
+    );
+    expect(r).toEqual({ off: [1], on: [], added: [{ box: [0, 0, 20, 20] }], flags: ["child"], verdict: "keep", note: "", done: false });
+    expect(cleanReview(null, image)).toEqual(EMPTY_REVIEW);
+  });
+});
+
+const ADMIN_URL = process.env.TEST_ADMIN_DATABASE_URL ?? "postgres://postgres:postgres@localhost:54329/postgres";
+const TEST_DB = "dhakavqa_image_reviews_test";
+const TEST_URL = ADMIN_URL.replace(/\/[^/]*$/, `/${TEST_DB}`);
+
+async function databaseReachable(): Promise<boolean> {
+  const probe = postgres(ADMIN_URL, { max: 1, connect_timeout: 2, onnotice: () => {} });
+  try {
+    await probe`select 1`;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await probe.end();
+  }
+}
+
+const reachable = await databaseReachable();
+
+describe.skipIf(!reachable)("reviews in the database", () => {
+  let sql: typeof import("../src/server/db").sql;
+  let m: typeof import("../src/server/imageReviews");
+  let admin: string;
+  const ids: string[] = [];
+  const entry = (id: string, review: object | null = null, boxes = [face(true), face(false)]) => ({ id, width: 100, height: 80, boxes, review });
+  const stored = async (id: string) => (await m.exportReviews()).images.find((i) => i.id === id);
+
+  beforeAll(async () => {
+    const root = postgres(ADMIN_URL, { max: 1, onnotice: () => {} });
+    await root.unsafe(`drop database if exists ${TEST_DB} with (force)`);
+    await root.unsafe(`create database ${TEST_DB}`);
+    await root.end();
+    const setup = postgres(TEST_URL, { max: 1, onnotice: () => {} });
+    const dir = path.join(__dirname, "..", "db", "migrations");
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) await setup.unsafe(fs.readFileSync(path.join(dir, file), "utf8"));
+    await setup.end();
+
+    process.env.DATABASE_URL = TEST_URL;
+    sql = (await import("../src/server/db")).sql;
+    m = await import("../src/server/imageReviews");
+    [{ id: admin }] = await sql<{ id: string }[]>`
+      insert into users (username, display_name, role, password_hash) values ('admin', 'Admin', 'admin', 'x') returning id`;
+    for (const n of [1, 2, 3]) {
+      const [row] = await sql<{ id: string }[]>`
+        insert into images (uploader_id, storage, storage_key) values (${admin}, 'local', ${`${n}.png`}) returning id`;
+      ids.push(row.id);
+    }
+  });
+
+  afterAll(async () => {
+    await sql?.end();
+  });
+
+  it("loads boxes and reviews, and the same file again changes nothing", async () => {
+    const review = { off: [0], on: [1], added: [{ box: [1, 2, 30, 40] }], flags: ["child"], verdict: "drop", note: "a note", done: true, at: "2026-12-23T07:00:00+06:00" };
+    const file = { images: [entry(ids[0], review), entry(ids[1]), entry("00000000-0000-4000-8000-000000000000")] };
+    expect(await m.importReviews(file, admin)).toEqual({ ok: true, images: 2, reviews: 1, kept: 0, unknown: 1 });
+    expect(await stored(ids[0])).toEqual(entry(ids[0], { ...review, at: "2026-12-23T01:00:00.000Z" }));
+    expect(await stored(ids[1])).toEqual(entry(ids[1]));
+    expect(await stored(ids[2])).toBeUndefined();
+    const before = await m.exportReviews();
+    expect(await m.importReviews(file, admin)).toEqual({ ok: true, images: 1, reviews: 0, kept: 1, unknown: 1 });
+    expect(await m.exportReviews()).toEqual(before);
+  });
+
+  it("takes its own export back unchanged", async () => {
+    const before = await m.exportReviews();
+    expect((await m.importReviews(JSON.parse(JSON.stringify(before)), admin)).ok).toBe(true);
+    expect(await m.exportReviews()).toEqual(before);
+  });
+
+  it("saves a review from the page, cleaned", async () => {
+    const saved = await m.saveImageReview(ids[1], { off: [0, 9], added: [{ box: [90, 70, 500, 500] }], done: true }, admin);
+    expect(saved).toEqual({ ...EMPTY_REVIEW, off: [0], added: [{ box: [90, 70, 100, 80] }], done: true });
+    expect((await m.imageForReview(ids[1]))!.review).toEqual(saved);
+    // No boxes for this one, so there's nothing to review yet.
+    expect(await m.saveImageReview(ids[2], {}, admin)).toBeNull();
+    expect(await m.imageForReview(ids[2])).toBeNull();
+  });
+
+  it("never lets an older file undo a review made here", async () => {
+    const before = await stored(ids[1]);
+    const older = { ...EMPTY_REVIEW, on: [1], at: "2020-01-01T00:00:00Z" };
+    expect(await m.importReviews({ images: [entry(ids[1], older)] }, admin)).toMatchObject({ images: 0, kept: 1 });
+    expect(await m.importReviews({ images: [entry(ids[1], null, [])] }, admin)).toMatchObject({ images: 0, kept: 1 });
+    expect(await stored(ids[1])).toEqual(before);
+    const newer = { ...older, at: "2100-01-01T00:00:00Z" };
+    expect(await m.importReviews({ images: [entry(ids[1], newer)] }, admin)).toMatchObject({ images: 1, reviews: 1, kept: 0 });
+    expect((await stored(ids[1]))!.review).toMatchObject({ off: [], on: [1], added: [] });
+  });
+
+  it("refuses a file it can't read rather than loading part of it", async () => {
+    const before = await m.exportReviews();
+    for (const bad of [null, {}, { images: [] }, { images: [entry("x")] }, { images: [entry(ids[2]), entry(ids[2])] },
+      { images: [entry(ids[2], null, [{ ...face(true), kind: "dog" as "face" }])] }, { images: [entry(ids[2], { ...EMPTY_REVIEW })] }]) {
+      expect((await m.importReviews(bad, admin)).ok).toBe(false);
+    }
+    expect(await m.exportReviews()).toEqual(before);
+  });
+
+  it("lists the final dataset's images first, each with the sets it is in", async () => {
+    const [subtype] = await sql<{ id: number; category_id: number }[]>`select id, category_id from subtypes limit 1`;
+    const [sprint] = await sql<{ id: number }[]>`insert into sprints (name) values ('S') returning id`;
+    const [assignment] = await sql<{ id: number }[]>`
+      insert into assignments (sprint_id, annotator_id, category_id, subtype_id, target)
+      values (${sprint.id}, ${admin}, ${subtype.category_id}, ${subtype.id}, 1) returning id`;
+    const last = [...ids.slice(0, 2)].sort()[1];
+    await sql`insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, prompt, options, correct_option, status)
+      values (${sprint.id}, ${assignment.id}, ${admin}, ${last}, ${subtype.id}, 'V', 'Is there a bus?', ${sql.json([{ id: "a", text: "Yes" }, { id: "b", text: "No" }])}, 'a', 'accepted')`;
+    const queue = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
+    const other = ids.slice(0, 2).find((i) => i !== last);
+    expect(queue.map((q) => [q.id, [...q.datasets].sort()])).toEqual([[last, ["accepted", "mcq"]], [other, []]]);
+
+    // On a list, and in a benchmark run, but no longer accepted.
+    const { datasetsSql, datasetWhere } = await import("../src/server/datasets");
+    await sql`insert into question_lists (name, description) values ('hard_1', 'The hard ones')`;
+    await sql`insert into question_list_items (list, question_id) select 'hard_1', id from questions`;
+    const [model] = await sql<{ id: number }[]>`insert into models (name, provider) values ('M', 'manual') returning id`;
+    await sql`insert into model_answers (question_id, model_id, chosen_option, source, run) select id, ${model.id}, 'a', 'api', 'r1' from questions`;
+    await sql`update questions set status = 'flagged'`;
+    const [first] = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
+    expect([first.id, [...first.datasets].sort()]).toEqual([last, ["full", "list:hard_1"]]);
+    expect(((await datasetsSql()) as unknown as import("../src/server/datasets").DatasetOption[]).map((d) => [d.key, d.questions])).toEqual([["list:hard_1", 1], ["full", 1], ["accepted", 0], ["mcq", 0], ["free_text", 0]]);
+    expect(await sql`select q.code from questions q where ${datasetWhere("list:hard_1")!}`).toHaveLength(1);
+    expect([datasetWhere("nope"), datasetWhere("list:'; drop"), datasetWhere("constructor")]).toEqual([null, null, null]);
+    expect((await m.imageForReview(last))!.questions).toMatchObject([{ prompt: "Is there a bus?", options: ["Yes", "No"], answer: "Yes", plate: false }]);
+  });
+});

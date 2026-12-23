@@ -60,6 +60,7 @@ export const ADMIN_NAV: NavItem[] = [
       { href: "/admin/models", label: "Models" },
     ],
   },
+  { href: "/admin/images", label: "Images" },
   { href: "/admin/annotators", label: "People" },
   {
     href: "/admin/settings",
