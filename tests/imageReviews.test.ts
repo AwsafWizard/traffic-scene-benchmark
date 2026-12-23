@@ -109,12 +109,40 @@ describe.skipIf(!reachable)("reviews in the database", () => {
   });
 
   it("saves a review from the page, cleaned", async () => {
-    const saved = await m.saveImageReview(ids[1], { off: [0, 9], added: [{ box: [90, 70, 500, 500] }], done: true }, admin);
-    expect(saved).toEqual({ ...EMPTY_REVIEW, off: [0], added: [{ box: [90, 70, 100, 80] }], done: true });
-    expect((await m.imageForReview(ids[1]))!.review).toEqual(saved);
+    const saved = await m.saveImageReview(ids[1], { off: [0, 9], added: [{ box: [90, 70, 500, 500] }], done: true }, admin, null);
+    const review = { ...EMPTY_REVIEW, off: [0], added: [{ box: [90, 70, 100, 80] }], done: true };
+    expect(saved).toMatchObject({ review });
+    expect(await m.imageForReview(ids[1])).toMatchObject(saved as object);
     // No boxes for this one, so there's nothing to review yet.
-    expect(await m.saveImageReview(ids[2], {}, admin)).toBeNull();
+    expect(await m.saveImageReview(ids[2], {}, admin, null)).toBeNull();
     expect(await m.imageForReview(ids[2])).toBeNull();
+  });
+
+  it("doesn't let one person's save undo another's", async () => {
+    // Two people open the same image; the second to save started from a review that has gone.
+    const { savedAt, review } = (await m.imageForReview(ids[1]))!;
+    const first = await m.saveImageReview(ids[1], { ...review, note: "first" }, admin, savedAt);
+    expect(first).toMatchObject({ review: { note: "first" } });
+    expect(await m.saveImageReview(ids[1], { ...review, note: "second" }, admin, savedAt)).toBe("changed");
+    // Nor when they started before there was any review.
+    expect(await m.saveImageReview(ids[1], { ...review, note: "third" }, admin, null)).toBe("changed");
+    expect((await m.imageForReview(ids[1]))!.review!.note).toBe("first");
+    // Having seen it, they can change it. A review that came from a file works the same.
+    const again = (first as { savedAt: string }).savedAt;
+    expect(await m.saveImageReview(ids[1], { ...review, note: "fourth" }, admin, again)).toMatchObject({ review: { note: "fourth" } });
+    const imported = (await m.imageForReview(ids[0]))!;
+    expect(await m.saveImageReview(ids[0], imported.review, admin, imported.savedAt)).toMatchObject({ review: imported.review });
+  });
+
+  it("tells where each reviewed image stands", async () => {
+    const queue = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
+    const progress = await m.reviewProgress();
+    expect(Object.keys(progress).sort()).toEqual([ids[0], ids[1]].sort());
+    for (const q of queue) expect(progress[q.id]).toEqual({ done: q.done, flagged: q.flagged, dropped: q.dropped });
+  });
+
+  it("links to thumbnails of images in the queue only", async () => {
+    expect(await m.reviewThumbs(ids)).toEqual({ [ids[0]]: `/api/local-images/${ids[0]}`, [ids[1]]: `/api/local-images/${ids[1]}` });
   });
 
   it("never lets an older file undo a review made here", async () => {
@@ -137,7 +165,7 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     expect(await m.exportReviews()).toEqual(before);
   });
 
-  it("lists the final dataset's images first, each with the sets it is in", async () => {
+  it("lists images by their own number, each with the sets it is in", async () => {
     const [subtype] = await sql<{ id: number; category_id: number }[]>`select id, category_id from subtypes limit 1`;
     const [sprint] = await sql<{ id: number }[]>`insert into sprints (name) values ('S') returning id`;
     const [assignment] = await sql<{ id: number }[]>`
@@ -148,7 +176,9 @@ describe.skipIf(!reachable)("reviews in the database", () => {
       values (${sprint.id}, ${assignment.id}, ${admin}, ${last}, ${subtype.id}, 'V', 'Is there a bus?', ${sql.json([{ id: "a", text: "Yes" }, { id: "b", text: "No" }])}, 'a', 'accepted')`;
     const queue = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
     const other = ids.slice(0, 2).find((i) => i !== last);
-    expect(queue.map((q) => [q.id, [...q.datasets].sort()])).toEqual([[last, ["accepted", "mcq"]], [other, []]]);
+    expect(queue.map((q) => [q.id, q.number])).toEqual([[ids[0], 1], [ids[1], 2]]);
+    const sets = (id: string) => [...queue.find((q) => q.id === id)!.datasets].sort();
+    expect([sets(last), sets(other!)]).toEqual([["accepted", "mcq"], []]);
 
     // On a list, and in a benchmark run, but no longer accepted.
     const { datasetsSql, datasetWhere } = await import("../src/server/datasets");
@@ -157,8 +187,8 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     const [model] = await sql<{ id: number }[]>`insert into models (name, provider) values ('M', 'manual') returning id`;
     await sql`insert into model_answers (question_id, model_id, chosen_option, source, run) select id, ${model.id}, 'a', 'api', 'r1' from questions`;
     await sql`update questions set status = 'flagged'`;
-    const [first] = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
-    expect([first.id, [...first.datasets].sort()]).toEqual([last, ["full", "list:hard_1"]]);
+    const listed = ((await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[]).find((q) => q.id === last)!;
+    expect([...listed.datasets].sort()).toEqual(["full", "list:hard_1"]);
     expect(((await datasetsSql()) as unknown as import("../src/server/datasets").DatasetOption[]).map((d) => [d.key, d.questions])).toEqual([["list:hard_1", 1], ["full", 1], ["accepted", 0], ["mcq", 0], ["free_text", 0]]);
     expect(await sql`select q.code from questions q where ${datasetWhere("list:hard_1")!}`).toHaveLength(1);
     expect([datasetWhere("nope"), datasetWhere("list:'; drop"), datasetWhere("constructor")]).toEqual([null, null, null]);
@@ -178,7 +208,7 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       status: "flagged",
-      image: { id: last, original_url: `/api/local-images/${last}`, blur_reviewed: (await stored(last))!.review!.done },
+      image: { id: last, number: listed.number, original_url: `/api/local-images/${last}`, blur_reviewed: (await stored(last))!.review!.done },
       benchmark: { models: 2, right: 1, people: 1, people_right: 0 },
     });
     expect(records[0].model_answers).toMatchObject([

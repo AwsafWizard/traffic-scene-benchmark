@@ -19,7 +19,7 @@ describe("admin nav", () => {
     expect(labels(ADMIN_NAV, "/admin/benchmark")).toEqual(["Results", "Benchmark"]);
     expect(labels(ADMIN_NAV, "/admin/baseline")).toEqual(["Results", "Human baseline"]);
     expect(labels(ADMIN_NAV, "/admin/models")).toEqual(["Results", "Models"]);
-    expect(labels(ADMIN_NAV, "/admin/images")).toEqual(["Images", null]);
+    expect(labels(ADMIN_NAV, "/admin/images")).toEqual(["Questions", "Images"]);
     expect(labels(ADMIN_NAV, "/admin/annotators/cd9c")).toEqual(["People", null]);
     expect(labels(ADMIN_NAV, "/admin/taxonomy")).toEqual(["Settings", "Taxonomy"]);
     expect(labels(ADMIN_NAV, "/admin/account")).toEqual(["Settings", "Account"]);

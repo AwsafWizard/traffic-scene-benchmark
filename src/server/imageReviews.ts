@@ -18,6 +18,8 @@ import { imageSrc, readLocalImage, type StoredImage } from "./storage";
 /** One image in the review queue. */
 export interface QueueRow {
   id: string;
+  /** The image's own number, which never changes (see db/migrations/0037_image_numbers.sql). */
+  number: number;
   /** The question sets it has a question in, by key (see datasets.ts). */
   datasets: string[];
   done: boolean;
@@ -25,15 +27,24 @@ export interface QueueRow {
   dropped: boolean;
 }
 
-/** Every image the detector has been through: the saved lists' first (the final dataset), then the accepted questions', then the rest. */
+/** Every image the detector has been through, by number. */
 export function reviewQueueSql(): Fragment {
   return sql`
-    select d.image_id as id, coalesce(s.keys, '[]'::json) as datasets,
+    select d.image_id as id, i.number, coalesce(s.keys, '[]'::json) as datasets,
       coalesce(r.done, false) as done, coalesce(cardinality(r.flags) > 0, false) as flagged,
       coalesce(r.verdict = 'drop', false) as dropped
-    from image_detections d left join image_reviews r on r.image_id = d.image_id
+    from image_detections d join images i on i.id = d.image_id left join image_reviews r on r.image_id = d.image_id
     left join (${imageDatasetsSql()}) s on s.image_id = d.image_id
-    order by case when s.keys::text like '%"list:%' then 0 when s.keys::text like '%"accepted"%' then 1 else 2 end, d.image_id`;
+    order by i.number`;
+}
+
+export type ReviewStatus = Pick<QueueRow, "done" | "flagged" | "dropped">;
+
+/** Where each image with a review stands, by id. The rest are untouched. */
+export async function reviewProgress(): Promise<Record<string, ReviewStatus>> {
+  const rows = await sql<(ReviewStatus & { id: string })[]>`
+    select image_id as id, done, cardinality(flags) > 0 as flagged, verdict = 'drop' as dropped from image_reviews`;
+  return Object.fromEntries(rows.map(({ id, ...status }) => [id, status]));
 }
 
 export interface ReviewQuestion {
@@ -53,6 +64,8 @@ export interface ImageForReview {
   height: number;
   boxes: Detection[];
   review: ImageReview | null;
+  /** When the review was last saved. Sent back with the next save, so it can't undo one made meanwhile. */
+  savedAt: string | null;
   questions: ReviewQuestion[];
 }
 
@@ -74,10 +87,10 @@ const reviewFrom = (r: ReviewRow): ImageReview | null =>
 /** One image with its boxes, its review so far and its questions, or null when it isn't in the queue. */
 export async function imageForReview(imageId: string): Promise<ImageForReview | null> {
   const [row] = await sql<
-    (Omit<StoredImage, "id"> & ReviewRow & { id: string; width: number; height: number; boxes: Detection[]; questions: QuestionJson[] })[]
+    (Omit<StoredImage, "id"> & ReviewRow & { id: string; width: number; height: number; boxes: Detection[]; reviewed_at: Date | null; questions: QuestionJson[] })[]
   >`
     select i.id, i.storage, i.storage_key, i.version, d.width, d.height, d.boxes,
-      r.turned_off, r.turned_on, r.added, r.flags, r.verdict, r.note, r.done,
+      r.turned_off, r.turned_on, r.added, r.flags, r.verdict, r.note, r.done, r.reviewed_at,
       (select coalesce(json_agg(json_build_object('code', q.code, 'status', q.status, 'prompt', q.prompt, 'type', q.question_type,
                 'options', q.options, 'correct', q.correct_option) order by (q.status = 'accepted') desc, q.code), '[]'::json)
        from questions q where q.image_id = i.id) as questions
@@ -91,6 +104,7 @@ export async function imageForReview(imageId: string): Promise<ImageForReview | 
     height: row.height,
     boxes: row.boxes,
     review: reviewFrom(row),
+    savedAt: row.reviewed_at?.toISOString() ?? null,
     questions: row.questions.map((q) => ({
       code: q.code,
       status: q.status,
@@ -105,19 +119,40 @@ export async function imageForReview(imageId: string): Promise<ImageForReview | 
 
 type QuestionJson = { code: string; status: string; prompt: string; type: string; options: Option[]; correct: string };
 
-/** Saves a review from the page, cleaned. Null when the image isn't in the queue. */
-export async function saveImageReview(imageId: string, raw: unknown, userId: string): Promise<ImageReview | null> {
+/** Links to these images' thumbnails, by id. */
+export async function reviewThumbs(ids: string[]): Promise<Record<string, string>> {
+  const rows = await sql<StoredImage[]>`
+    select i.id, i.storage, i.storage_key, i.version from images i join image_detections d on d.image_id = i.id where i.id = any(${ids}::uuid[])`;
+  return Object.fromEntries(rows.map((r) => [r.id, imageSrc(r, 200)]));
+}
+
+/**
+ * Saves a review from the page, cleaned. Null when the image isn't in the queue.
+ *
+ * Several people review at once, on one account. `seen` is when the review they started from
+ * was saved (null: there wasn't one). If it has been saved again since, nothing is written and
+ * this returns "changed".
+ */
+export async function saveImageReview(
+  imageId: string,
+  raw: unknown,
+  userId: string,
+  seen: string | null,
+): Promise<{ review: ImageReview; savedAt: string } | "changed" | null> {
   const [image] = await sql<{ width: number; height: number; count: number }[]>`
     select width, height, jsonb_array_length(boxes) as count from image_detections where image_id = ${imageId}`;
   if (!image) return null;
   const r = cleanReview(raw, image);
-  await sql`
+  // To the millisecond, as that's all the page's copy of the time keeps.
+  const [saved] = await sql<{ reviewed_at: Date }[]>`
     insert into image_reviews (image_id, turned_off, turned_on, added, flags, verdict, note, done, reviewed_by, reviewed_at)
-    values (${imageId}, ${r.off}::integer[], ${r.on}::integer[], ${sql.json(r.added)}, ${r.flags}::text[], ${r.verdict}, ${r.note}, ${r.done}, ${userId}, now())
+    values (${imageId}, ${r.off}::integer[], ${r.on}::integer[], ${sql.json(r.added)}, ${r.flags}::text[], ${r.verdict}, ${r.note}, ${r.done}, ${userId}, date_trunc('milliseconds', clock_timestamp()))
     on conflict (image_id) do update set turned_off = excluded.turned_off, turned_on = excluded.turned_on, added = excluded.added,
       flags = excluded.flags, verdict = excluded.verdict, note = excluded.note, done = excluded.done,
-      reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at`;
-  return r;
+      reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at
+    where date_trunc('milliseconds', image_reviews.reviewed_at) = ${seen}::timestamptz
+    returning reviewed_at`;
+  return saved ? { review: r, savedAt: saved.reviewed_at.toISOString() } : "changed";
 }
 
 /** The blurred copy of an image as its review stands now, or null when the detector hasn't been through it. */

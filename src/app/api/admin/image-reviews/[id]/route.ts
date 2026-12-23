@@ -25,7 +25,11 @@ export async function POST(request: Request, ctx: RouteContext<"/api/admin/image
   const ok = await allowed(ctx);
   if (!ok) return Response.json({ error: "Not found" }, { status: 404 });
   const body = await request.json().catch(() => null);
-  if (!body || typeof body !== "object") return Response.json({ error: "Bad request" }, { status: 400 });
-  const review = await saveImageReview(ok.id, body, ok.user.id);
-  return review ? Response.json(review) : Response.json({ error: "Not found" }, { status: 404 });
+  const seen = body?.seen;
+  if (!body?.review || typeof body.review !== "object" || !(seen === null || (typeof seen === "string" && !Number.isNaN(Date.parse(seen))))) {
+    return Response.json({ error: "Bad request" }, { status: 400 });
+  }
+  const saved = await saveImageReview(ok.id, body.review, ok.user.id, seen);
+  if (saved === "changed") return Response.json({ error: "Saved by someone else since" }, { status: 409 });
+  return saved ? Response.json(saved) : Response.json({ error: "Not found" }, { status: 404 });
 }

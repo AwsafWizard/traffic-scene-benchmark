@@ -1,9 +1,9 @@
 "use client";
 
-import { ArrowLeft, Undo2 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
+import { ArrowLeft, ArrowRight, Undo2 } from "lucide-react";
+import { useRef, useState, type PointerEvent } from "react";
 import type { ImageForReview } from "@/server/imageReviews";
-import { EMPTY_REVIEW, FLAGS, isBlurred, MAX_NOTE, MIN_BOX, toggleBox, type Box, type ImageReview } from "@/server/imageReviewRules";
+import { FLAGS, isBlurred, MAX_NOTE, MIN_BOX, toggleBox, type Box, type ImageReview } from "@/server/imageReviewRules";
 import { button, buttonSecondary, card, icon, input } from "../../ui/styles";
 
 // Bright on any photo, and the same in both themes: they sit on the image, not the page.
@@ -14,57 +14,42 @@ type Point = [number, number];
 
 const area = (b: Box) => (b[2] - b[0]) * (b[3] - b[1]);
 
-/** One image with its boxes: click to switch one, drag to add one. The review is saved when moving on. */
+/** Takes off the last box drawn. */
+export const undoLast = (r: ImageReview): ImageReview => ({ ...r, added: r.added.slice(0, -1) });
+
+/** One image with its boxes: click to switch one, drag to add one. The page around it saves the review on moving on. */
 export default function Editor({
   image,
+  review,
+  setReview,
   position,
   first,
+  last,
+  busy,
   message,
-  onSave,
+  onDone,
+  onStep,
   onStale,
 }: {
   image: ImageForReview;
+  review: ImageReview;
+  setReview: (change: (review: ImageReview) => ImageReview) => void;
   position: string;
   first: boolean;
+  last: boolean;
+  busy: boolean;
   message: string;
-  onSave: (review: ImageReview, step: number) => Promise<boolean>;
+  /** Marks it reviewed and opens the next. */
+  onDone: () => void;
+  /** Goes one back or forward without marking it. */
+  onStep: (step: 1 | -1) => void;
   onStale: () => void;
 }) {
-  const [review, setReview] = useState<ImageReview>(image.review ?? EMPTY_REVIEW);
   const [drag, setDrag] = useState<{ from: Point; box: Box | null } | null>(null);
   const [pointer, setPointer] = useState<Point | null>(null);
-  const [busy, setBusy] = useState(false);
   const [broken, setBroken] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const { width, height, boxes } = image;
-
-  async function go(step: number) {
-    if (busy) return;
-    setBusy(true);
-    await onSave({ ...review, done: step > 0 || review.done }, step);
-    // Still here when the save failed, or this was the last image in the view.
-    setBusy(false);
-  }
-  const undo = () => setReview((r) => ({ ...r, added: r.added.slice(0, -1) }));
-
-  const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-    const on = e.target as HTMLElement;
-    // Leave typing, menus, links and the other buttons to themselves. Checkboxes are fine.
-    if (on.closest("textarea, select, a, summary, button, input:not([type=checkbox])")) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void go(1);
-    } else if (e.key === "ArrowLeft" && !first) {
-      void go(-1);
-    } else if (e.key.toLowerCase() === "z") {
-      undo();
-    }
-  });
-  useEffect(() => {
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
 
   /** Where the pointer is, in image pixels, and how many screen pixels one of those takes. */
   function locate(e: PointerEvent): { at: Point; scale: number } {
@@ -229,14 +214,17 @@ export default function Editor({
           className={input}
         />
         <div className="flex gap-2">
-          <button type="button" className={buttonSecondary} disabled={first || busy} onClick={() => void go(-1)}>
-            <ArrowLeft className={icon} aria-hidden="true" /> Back
+          <button type="button" className={buttonSecondary} disabled={first || busy} onClick={() => onStep(-1)} aria-label="Previous image" title="Previous image (←)">
+            <ArrowLeft className={icon} aria-hidden="true" />
           </button>
-          <button type="button" className={`${button} flex-1`} disabled={busy} onClick={() => void go(1)}>
+          <button type="button" className={`${button} flex-1`} disabled={busy} onClick={onDone}>
             {busy ? "Saving…" : "Done, next (Enter)"}
           </button>
+          <button type="button" className={buttonSecondary} disabled={last || busy} onClick={() => onStep(1)} aria-label="Next image, without marking this one reviewed" title="Next image, without marking this one reviewed (→)">
+            <ArrowRight className={icon} aria-hidden="true" />
+          </button>
         </div>
-        <button type="button" className="inline-flex items-center gap-1.5 text-xs text-accent hover:underline disabled:text-muted disabled:no-underline" disabled={review.added.length === 0} onClick={undo}>
+        <button type="button" className="inline-flex items-center gap-1.5 text-xs text-accent hover:underline disabled:text-muted disabled:no-underline" disabled={review.added.length === 0} onClick={() => setReview(undoLast)}>
           <Undo2 className={icon} aria-hidden="true" /> Undo your last box (Z)
         </button>
         <p role="status" className="min-h-5 text-red-600 dark:text-red-400">{message}</p>
