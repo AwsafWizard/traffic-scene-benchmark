@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { DatasetOption } from "@/server/datasets";
 import type { ImageForReview, QueueRow } from "@/server/imageReviews";
 import type { ImageReview } from "@/server/imageReviewRules";
 import { Notice, Progress, Skeleton } from "../../ui/components";
@@ -8,7 +9,9 @@ import { card, select } from "../../ui/styles";
 import Editor from "./Editor";
 
 type Show = "todo" | "reviewed" | "flagged" | "dropped" | "all";
-type Which = "all" | "benchmark" | "rest";
+/** A question set's key (see server/datasets.ts), or one of these two. */
+const EVERY = "";
+const NONE = "none";
 
 const SHOW: Record<Show, { label: string; test: (q: QueueRow) => boolean }> = {
   todo: { label: "To review", test: (q) => !q.done },
@@ -17,21 +20,17 @@ const SHOW: Record<Show, { label: string; test: (q: QueueRow) => boolean }> = {
   dropped: { label: "Dropped", test: (q) => q.dropped },
   all: { label: "All", test: () => true },
 };
-const WHICH: Record<Which, { label: string; test: (q: QueueRow) => boolean }> = {
-  all: { label: "Every image", test: () => true },
-  benchmark: { label: "With an accepted question", test: (q) => q.accepted },
-  rest: { label: "Without one", test: (q) => !q.accepted },
-};
+const inSet = (q: QueueRow, which: string) => (which === EVERY ? true : which === NONE ? q.datasets.length === 0 : q.datasets.includes(which));
 
 const url = (id: string) => `/api/admin/image-reviews/${id}`;
 
 /** The queue: which images are listed, which one is open, and loading and saving each. */
-export default function Reviewer({ queue }: { queue: QueueRow[] }) {
+export default function Reviewer({ queue, datasets }: { queue: QueueRow[]; datasets: DatasetOption[] }) {
   // Changes since the page loaded, on top of what the server sent.
   const [changed, setChanged] = useState<Record<string, Partial<QueueRow>>>({});
   const rows = queue.map((q) => ({ ...q, ...changed[q.id] }));
   const [show, setShow] = useState<Show>("todo");
-  const [which, setWhich] = useState<Which>("all");
+  const [which, setWhich] = useState(EVERY);
   // Fixed while you go through it, so an image you've just finished is still there to go back to.
   const [list, setList] = useState(() => queue.filter(SHOW.todo.test).map((q) => q.id));
   const [at, setAt] = useState(0);
@@ -66,10 +65,10 @@ export default function Reviewer({ queue }: { queue: QueueRow[] }) {
     if (next && !haveNext) void load(next);
   }, [id, next, haveId, haveNext]);
 
-  function pick(newShow: Show, newWhich: Which) {
+  function pick(newShow: Show, newWhich: string) {
     setShow(newShow);
     setWhich(newWhich);
-    setList(rows.filter((q) => SHOW[newShow].test(q) && WHICH[newWhich].test(q)).map((q) => q.id));
+    setList(rows.filter((q) => SHOW[newShow].test(q) && inSet(q, newWhich)).map((q) => q.id));
     setAt(0);
     setMessage("");
   }
@@ -100,7 +99,7 @@ export default function Reviewer({ queue }: { queue: QueueRow[] }) {
       // The end of the list: anything still waiting in this view (images stepped past) comes round again.
       const left = rows.filter((q) => {
         const now = q.id === open.id ? { ...q, ...status } : q;
-        return SHOW[show].test(now) && WHICH[which].test(now);
+        return SHOW[show].test(now) && inSet(now, which);
       });
       if (show === "todo") {
         setList(left.map((q) => q.id));
@@ -112,25 +111,31 @@ export default function Reviewer({ queue }: { queue: QueueRow[] }) {
     return true;
   }
 
-  const done = rows.filter((q) => q.done).length;
-  const benchmark = rows.filter((q) => q.accepted);
+  const set = rows.filter((q) => inSet(q, which));
+  const done = set.filter((q) => q.done).length;
+  const option = (key: string, name: string) => {
+    const count = rows.filter((q) => inSet(q, key)).length;
+    return count > 0 || key === which ? <option key={key} value={key}>{name} ({count.toLocaleString()})</option> : null;
+  };
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <div className="min-w-56 flex-1 space-y-1.5">
           <p className="text-sm tabular-nums">
-            <b>{done.toLocaleString()}</b> of {rows.length.toLocaleString()} reviewed
-            <span className="text-muted"> · {benchmark.filter((q) => q.done).length.toLocaleString()} of the {benchmark.length.toLocaleString()} with an accepted question</span>
+            <b>{done.toLocaleString()}</b> of {set.length.toLocaleString()} images reviewed
+            {which !== EVERY && <span className="text-muted"> in this set</span>}
           </p>
-          <Progress value={done} max={rows.length} />
+          <Progress value={done} max={set.length} />
         </div>
-        <div className="flex gap-2">
+        <div className="flex max-w-full flex-wrap gap-2">
+          <select aria-label="Which images" value={which} onChange={(e) => pick(show, e.target.value)} className={`${select} !w-auto max-w-full`}>
+            {option(EVERY, "Every image")}
+            {datasets.map((d) => option(d.key, d.label))}
+            {option(NONE, "In none of these")}
+          </select>
           <select aria-label="Show" value={show} onChange={(e) => pick(e.target.value as Show, which)} className={`${select} !w-auto`}>
             {Object.entries(SHOW).map(([key, s]) => <option key={key} value={key}>{s.label}</option>)}
-          </select>
-          <select aria-label="Which images" value={which} onChange={(e) => pick(show, e.target.value as Which)} className={`${select} !w-auto`}>
-            {Object.entries(WHICH).map(([key, s]) => <option key={key} value={key}>{s.label}</option>)}
           </select>
         </div>
       </div>

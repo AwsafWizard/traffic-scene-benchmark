@@ -63,6 +63,7 @@ The Baseline page shows accuracy for each group and type, each person's progress
 Faces, number plates and phone numbers are blurred before the images are published. A detector runs
 outside the app and its boxes are imported on the admin's **Images** tab, where each image is checked:
 click a box to switch it off or on, drag over anything missed, and flag or leave out images that need it.
+The hard set's images come first, and a filter narrows the list to it, the full dataset or the accepted questions.
 **Download reviews** gives the decisions back as a file, from which the blurred copies are made. The
 images on the site itself never change. Importing is safe to repeat: a review made on the site is only
 replaced by a newer one.

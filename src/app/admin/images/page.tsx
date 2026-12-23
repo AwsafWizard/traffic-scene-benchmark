@@ -1,4 +1,5 @@
 import { adminStatement } from "@/server/adminPages";
+import { datasetsSql, type DatasetOption } from "@/server/datasets";
 import { sql } from "@/server/db";
 import { reviewQueueSql, type QueueRow } from "@/server/imageReviews";
 import { Help, Notice, PageHeader, Reveal } from "../../ui/components";
@@ -10,6 +11,7 @@ export default async function ImagesPage() {
   // One statement: the admin check and every read (see server/adminPages).
   const { rows } = await adminStatement({
     queue: reviewQueueSql(),
+    datasets: datasetsSql(),
     missing: sql`select count(*)::int as n from images i where not exists (select 1 from image_detections d where d.image_id = i.id)`,
   });
   const queue = rows.queue as QueueRow[];
@@ -22,7 +24,7 @@ export default async function ImagesPage() {
         sub="Check what will be blurred before the images are published."
         actions={queue.length > 0 && <a href="/api/admin/image-reviews" download className={buttonSecondary}>Download reviews</a>}
       />
-      {queue.length > 0 ? <Reviewer queue={queue} /> : <Notice>No boxes yet. Import the detector&apos;s file to start.</Notice>}
+      {queue.length > 0 ? <Reviewer queue={queue} datasets={rows.datasets as DatasetOption[]} /> : <Notice>No boxes yet. Import the detector&apos;s file to start.</Notice>}
       <Help label="How this works">
         <p>
           A detector looked for faces and number plates in every image, and its boxes are drawn on the original. Switch off the wrong ones and

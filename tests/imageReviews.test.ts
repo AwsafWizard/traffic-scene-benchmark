@@ -136,7 +136,7 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     expect(await m.exportReviews()).toEqual(before);
   });
 
-  it("lists the benchmark's images first", async () => {
+  it("lists the final dataset's images first, each with the sets it is in", async () => {
     const [subtype] = await sql<{ id: number; category_id: number }[]>`select id, category_id from subtypes limit 1`;
     const [sprint] = await sql<{ id: number }[]>`insert into sprints (name) values ('S') returning id`;
     const [assignment] = await sql<{ id: number }[]>`
@@ -146,7 +146,21 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     await sql`insert into questions (sprint_id, assignment_id, author_id, image_id, subtype_id, verifiability, prompt, options, correct_option, status)
       values (${sprint.id}, ${assignment.id}, ${admin}, ${last}, ${subtype.id}, 'V', 'Is there a bus?', ${sql.json([{ id: "a", text: "Yes" }, { id: "b", text: "No" }])}, 'a', 'accepted')`;
     const queue = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
-    expect(queue.map((q) => [q.id, q.accepted])).toEqual([[last, true], [ids.slice(0, 2).find((i) => i !== last), false]]);
+    const other = ids.slice(0, 2).find((i) => i !== last);
+    expect(queue.map((q) => [q.id, [...q.datasets].sort()])).toEqual([[last, ["accepted", "mcq"]], [other, []]]);
+
+    // On a list, and in a benchmark run, but no longer accepted.
+    const { datasetsSql, datasetWhere } = await import("../src/server/datasets");
+    await sql`insert into question_lists (name, description) values ('hard_1', 'The hard ones')`;
+    await sql`insert into question_list_items (list, question_id) select 'hard_1', id from questions`;
+    const [model] = await sql<{ id: number }[]>`insert into models (name, provider) values ('M', 'manual') returning id`;
+    await sql`insert into model_answers (question_id, model_id, chosen_option, source, run) select id, ${model.id}, 'a', 'api', 'r1' from questions`;
+    await sql`update questions set status = 'flagged'`;
+    const [first] = (await m.reviewQueueSql()) as unknown as import("../src/server/imageReviews").QueueRow[];
+    expect([first.id, [...first.datasets].sort()]).toEqual([last, ["full", "list:hard_1"]]);
+    expect(((await datasetsSql()) as unknown as import("../src/server/datasets").DatasetOption[]).map((d) => [d.key, d.questions])).toEqual([["list:hard_1", 1], ["full", 1], ["accepted", 0], ["mcq", 0], ["free_text", 0]]);
+    expect(await sql`select q.code from questions q where ${datasetWhere("list:hard_1")!}`).toHaveLength(1);
+    expect([datasetWhere("nope"), datasetWhere("list:'; drop"), datasetWhere("constructor")]).toEqual([null, null, null]);
     expect((await m.imageForReview(last))!.questions).toMatchObject([{ prompt: "Is there a bus?", options: ["Yes", "No"], answer: "Yes", plate: false }]);
   });
 });

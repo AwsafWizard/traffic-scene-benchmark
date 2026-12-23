@@ -1,5 +1,6 @@
 import "server-only";
 import type { Fragment } from "postgres";
+import { imageDatasetsSql } from "./datasets";
 import { sql } from "./db";
 import { cleanBox, cleanReview, PLATE_QUESTIONS, type Detection, type ImageReview } from "./imageReviewRules";
 import type { Option } from "./questions";
@@ -15,22 +16,22 @@ import { imageSrc, type StoredImage } from "./storage";
 /** One image in the review queue. */
 export interface QueueRow {
   id: string;
-  /** Has an accepted question, so it's in the benchmark. */
-  accepted: boolean;
+  /** The question sets it has a question in, by key (see datasets.ts). */
+  datasets: string[];
   done: boolean;
   flagged: boolean;
   dropped: boolean;
 }
 
-/** Every image the detector has been through, the benchmark's first. */
+/** Every image the detector has been through: the saved lists' first (the final dataset), then the accepted questions', then the rest. */
 export function reviewQueueSql(): Fragment {
   return sql`
-    select d.image_id as id,
-      exists (select 1 from questions q where q.image_id = d.image_id and q.status = 'accepted') as accepted,
+    select d.image_id as id, coalesce(s.keys, '[]'::json) as datasets,
       coalesce(r.done, false) as done, coalesce(cardinality(r.flags) > 0, false) as flagged,
       coalesce(r.verdict = 'drop', false) as dropped
     from image_detections d left join image_reviews r on r.image_id = d.image_id
-    order by accepted desc, d.image_id`;
+    left join (${imageDatasetsSql()}) s on s.image_id = d.image_id
+    order by case when s.keys::text like '%"list:%' then 0 when s.keys::text like '%"accepted"%' then 1 else 2 end, d.image_id`;
 }
 
 export interface ReviewQuestion {
