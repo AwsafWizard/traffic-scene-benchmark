@@ -61,12 +61,17 @@ The Baseline page shows accuracy for each group and type, each person's progress
 ### Image review
 
 Faces, number plates and phone numbers are blurred before the images are published. A detector runs
-outside the app and its boxes are imported on the admin's **Images** tab, where each image is checked:
+outside the app and its boxes are imported on the admin's **Questions → Images** page, where each image is checked:
 click a box to switch it off or on, drag over anything missed, and flag or leave out images that need it.
 The hard set's images come first, and a filter narrows the list to it, the full dataset or the accepted questions.
 **Download reviews** gives the decisions back as a file, from which the blurred copies are made. The
 images on the site itself never change. Importing is safe to repeat: a review made on the site is only
 replaced by a newer one.
+
+Every image has a permanent number (`images.number`): the hard set is 1 to 1,055, the other accepted
+questions' images come next, then the rest, and new uploads carry on from the end. To split the review,
+each person sets their own number range on the page and bookmarks it. Several people can work on one
+account: a save based on a review someone else has changed since is refused rather than overwriting it.
 
 ### Export
 

@@ -48,7 +48,7 @@ export async function exportRecords(f: ExportFilters) {
       c.code as category_code, c.name as category_name,
       st.code as subtype_code, st.name as subtype_name, u.username as setter,
       i.id as image_id, i.storage, i.storage_key, i.version, i.width, i.height,
-      i.source_repo, i.source_video, i.source_time,
+      i.source_repo, i.source_video, i.source_time, i.number as image_number,
       d.image_id is not null as has_blurred, coalesce(r.done, false) as blur_reviewed, coalesce(r.verdict = 'drop', false) as left_out,
       coalesce(r.flags, '{}') as image_flags
     from questions q join sprints s on s.id = q.sprint_id join subtypes st on st.id = q.subtype_id
@@ -109,6 +109,8 @@ export async function exportRecords(f: ExportFilters) {
       setter: q.setter as string,
       image: {
         id: q.image_id as string,
+        // Its number on the Images page.
+        number: q.image_number as number,
         original_url: imageSrc({ id: q.image_id, storage: q.storage, storage_key: q.storage_key, version: q.version }, undefined, EXPORT_LINK_SECONDS),
         // The original with faces, plates and drawn boxes hidden; null until the detector has been through it.
         blurred_url: q.has_blurred ? blurredLink(f.origin ?? "", q.image_id, EXPORT_LINK_SECONDS) : null,

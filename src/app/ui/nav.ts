@@ -47,6 +47,7 @@ export const ADMIN_NAV: NavItem[] = [
     label: "Questions",
     sub: [
       { href: "/admin/questions", label: "All questions" },
+      { href: "/admin/images", label: "Images" },
       { href: "/admin/export", label: "Export" },
     ],
   },
@@ -60,7 +61,6 @@ export const ADMIN_NAV: NavItem[] = [
       { href: "/admin/models", label: "Models" },
     ],
   },
-  { href: "/admin/images", label: "Images" },
   { href: "/admin/annotators", label: "People" },
   {
     href: "/admin/settings",
