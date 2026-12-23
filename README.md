@@ -68,6 +68,15 @@ The hard set's images come first, and a filter narrows the list to it, the full 
 images on the site itself never change. Importing is safe to repeat: a review made on the site is only
 replaced by a newer one.
 
+### Export
+
+The admin's **Export** page downloads one question set as JSON or CSV: a saved list such as the hard set
+(`hard_1124`), the full dataset, the accepted questions, or a pick by benchmark results or status. Each
+question comes with a link to its original image and one to its blurred copy, plus its answer, checks,
+tags, trace, every model's benchmark answer and the human baseline's. Blurred copies are made from the
+original and its image review when the link is opened, and `blur_reviewed` says whether anyone has checked
+that image. Links are signed with `ENCRYPTION_KEY` and last about six days.
+
 ### Question codes
 
 Every question has a code like `07-1.4-003`: setter **07** (annotators are numbered in the order they were created, shown on the Annotators page), subtype **1.4**, and that setter's **3rd** question in the subtype. The database assigns it, so codes never repeat, even after a question is deleted. Moving a question to another subtype gives it a new code (the old one is kept in its history); a question whose subtype is deleted keeps its code while it waits in Uncategorised. The admin's question search accepts a code or the start of one (`07-1.4`). Checkers never see codes, since they name the setter.

@@ -74,6 +74,7 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     await setup.end();
 
     process.env.DATABASE_URL = TEST_URL;
+    process.env.ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     sql = (await import("../src/server/db")).sql;
     m = await import("../src/server/imageReviews");
     [{ id: admin }] = await sql<{ id: string }[]>`
@@ -162,5 +163,42 @@ describe.skipIf(!reachable)("reviews in the database", () => {
     expect(await sql`select q.code from questions q where ${datasetWhere("list:hard_1")!}`).toHaveLength(1);
     expect([datasetWhere("nope"), datasetWhere("list:'; drop"), datasetWhere("constructor")]).toEqual([null, null, null]);
     expect((await m.imageForReview(last))!.questions).toMatchObject([{ prompt: "Is there a bus?", options: ["Yes", "No"], answer: "Yes", plate: false }]);
+
+    // The export of that list: both images, the blurred one's state, and how the benchmark went.
+    const { exportRecords, modelScores, toCsv } = await import("../src/server/export");
+    const { blurredLinkAllows } = await import("../src/server/blur");
+    await sql`insert into models (name, provider) values ('Wrong', 'manual')`;
+    await sql`insert into model_answers (question_id, model_id, chosen_option, raw_output, source, run, cost)
+      select q.id, m.id, null, 'No idea', 'api', 'r1', 0.002 from questions q, models m where m.name = 'Wrong'`;
+    // Asked for by hand later: the benchmark run's answer still wins.
+    await sql`insert into model_answers (question_id, model_id, chosen_option, source, created_at) select id, ${model.id}, 'b', 'manual', now() + interval '1 day' from questions`;
+    await sql`insert into human_baseline_answers (user_id, question_id, option_order, chosen_option, answered_at)
+      select ${admin}, id, '["a","b"]', 'b', now() from questions`;
+    const records = await exportRecords({ sprintId: null, dataset: "list:hard_1", origin: "https://site.test" });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      status: "flagged",
+      image: { id: last, original_url: `/api/local-images/${last}`, blur_reviewed: (await stored(last))!.review!.done },
+      benchmark: { models: 2, right: 1, people: 1, people_right: 0 },
+    });
+    expect(records[0].model_answers).toMatchObject([
+      { model: "M", answer: "Yes", correct: true, run: "r1" },
+      { model: "Wrong", answer: null, correct: null, reply: "No idea", cost_usd: 0.002 },
+    ]);
+    expect(modelScores(records)).toMatchObject([{ model: "M", answered: 1, right: 1, accuracy: 1 }, { model: "Wrong", answered: 1, right: 0, accuracy: 0 }]);
+    const link = new URL(records[0].image.blurred_url!);
+    expect(link.origin + link.pathname).toBe(`https://site.test/api/blurred/${last}`);
+    expect(blurredLinkAllows(last, link.searchParams)).toBe(true);
+    expect(blurredLinkAllows(other!, link.searchParams)).toBe(false);
+    const [header, line] = toCsv(records).split("\r\n");
+    expect(line.split('","')).toHaveLength(header.split('","').length);
+    // Accepted questions only: it's flagged now, so there are none. An unknown set is refused, not ignored.
+    expect(await exportRecords({ sprintId: null, dataset: "accepted" })).toEqual([]);
+    await expect(exportRecords({ sprintId: null, dataset: "nope" })).rejects.toThrow();
+    const all = (await datasetsSql(["dataset", "results", "status"])) as unknown as import("../src/server/datasets").DatasetOption[];
+    expect(Object.fromEntries(all.map((d) => [d.key, d.questions]))).toMatchObject({ some_wrong: 0, none_right: 0, not_dropped: 1, flagged: 1, dropped: 0, all: 1 });
+    await sql`update questions set status = 'accepted'`;
+    const again = (await datasetsSql(["results"])) as unknown as import("../src/server/datasets").DatasetOption[];
+    expect(Object.fromEntries(again.map((d) => [d.key, d.questions]))).toMatchObject({ some_wrong: 1, half_right: 1, none_right: 0 });
   });
 });
