@@ -1,10 +1,12 @@
 import "server-only";
 import type { Fragment } from "postgres";
+import { hideRegions, regionsToHide } from "./blur";
 import { imageDatasetsSql } from "./datasets";
 import { sql } from "./db";
 import { cleanBox, cleanReview, PLATE_QUESTIONS, type Detection, type ImageReview } from "./imageReviewRules";
 import type { Option } from "./questions";
-import { imageSrc, type StoredImage } from "./storage";
+import { r2ImageData } from "./r2Images";
+import { imageSrc, readLocalImage, type StoredImage } from "./storage";
 
 /**
  * Checking what will be blurred before the images are published (see
@@ -116,6 +118,21 @@ export async function saveImageReview(imageId: string, raw: unknown, userId: str
       flags = excluded.flags, verdict = excluded.verdict, note = excluded.note, done = excluded.done,
       reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at`;
   return r;
+}
+
+/** The blurred copy of an image as its review stands now, or null when the detector hasn't been through it. */
+export async function blurredImage(imageId: string): Promise<{ data: Buffer; type: string } | null> {
+  const [row] = await sql<
+    { storage: StoredImage["storage"]; storage_key: string; width: number; height: number; boxes: Detection[]; off: number[]; on: number[]; added: ImageReview["added"] }[]
+  >`
+    select i.storage, i.storage_key, d.width, d.height, d.boxes,
+      coalesce(r.turned_off, '{}') as off, coalesce(r.turned_on, '{}') as on, coalesce(r.added, '[]') as added
+    from image_detections d join images i on i.id = d.image_id left join image_reviews r on r.image_id = d.image_id
+    where d.image_id = ${imageId}`;
+  if (!row) return null;
+  if (row.storage === "cloudinary") throw new Error("Blurred copies need the image in R2.");
+  const original = row.storage === "r2" ? await r2ImageData(row.storage_key) : (await readLocalImage(row.storage_key)).data;
+  return hideRegions(original, row, regionsToHide(row.boxes, row));
 }
 
 /** One image in the file that goes in and out. `at` is when it was reviewed. */

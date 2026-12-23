@@ -39,7 +39,7 @@ export const PLATE_QUESTIONS = new Set([
 ]);
 
 /** Whether box `i` will be blurred. */
-export function isBlurred(boxes: Detection[], review: ImageReview, i: number): boolean {
+export function isBlurred(boxes: Detection[], review: Pick<ImageReview, "off" | "on">, i: number): boolean {
   return (boxes[i].on || review.on.includes(i)) && !review.off.includes(i);
 }
 

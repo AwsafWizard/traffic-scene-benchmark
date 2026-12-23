@@ -38,3 +38,16 @@ export function decryptSecret(stored: string): string {
   decipher.setAuthTag(raw.subarray(12, 28));
   return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
 }
+
+/**
+ * A signature that only this server can make, for links it hands out. `purpose` keeps one
+ * kind of link's signatures from working on another.
+ */
+export function signText(purpose: string, text: string): string {
+  return crypto.createHmac("sha256", key()).update(`${purpose}\n${text}`).digest("base64url");
+}
+
+export function verifyText(purpose: string, text: string, signature: string): boolean {
+  const [want, got] = [Buffer.from(signText(purpose, text)), Buffer.from(signature)];
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
