@@ -58,6 +58,7 @@ export default async function BaselinePage({ searchParams }: PageProps<"/admin/b
   });
   const scoreOf = new Map(scored.map((h) => [h.id, h]));
   const annotators = scored.filter((h) => h.kind === "annotator" && h.n > 0).sort((a, b) => b.n - a.n);
+  const leftOut = scored.filter((h) => !h.in_baseline);
   const unset = annotators.some((a) => a.grp === NO_BACKGROUND);
   const ids = (match: (h: Human) => boolean) => new Set(scored.filter(match).map((h) => h.id));
   const sides = [
@@ -229,6 +230,14 @@ export default async function BaselinePage({ searchParams }: PageProps<"/admin/b
             </tbody>
           </table>
         </div>
+        {leftOut.length > 0 && (
+          <details className="text-xs text-muted">
+            <summary className="w-fit cursor-pointer select-none hover:underline">{leftOut.length} left out of the baseline</summary>
+            <p className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
+              {leftOut.map((h) => <Link key={h.id} href={`/admin/baseline/${h.id}${setParam}`} className="hover:underline">{h.display_name}</Link>)}
+            </p>
+          </details>
+        )}
       </section>
 
       <section className="space-y-3">

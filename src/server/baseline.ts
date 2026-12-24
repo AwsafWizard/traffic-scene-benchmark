@@ -171,18 +171,14 @@ export async function setBaselinerActive(adminId: string, userId: string, active
   await audit(adminId, active ? "baseliner.restore" : "baseliner.revoke", userId);
 }
 
-/** Files an annotator under a background, or none when it's empty. */
-export async function setAnnotatorBackground(adminId: string, userId: string, background: string): Promise<string | null> {
+/** Files an annotator under a background (none when it's empty), and counts them in the human baseline or not. */
+export async function setAnnotatorBackground(adminId: string, userId: string, background: string, inBaseline: boolean): Promise<string | null> {
   if (background && !ANNOTATOR_GROUPS.some((g) => g.id === background)) return "Pick a background.";
   const [person] = await sql`select 1 from users where id = ${userId} and role = 'annotator'`;
   if (!person) return "Annotator not found.";
-  if (background) {
-    await sql`insert into annotator_backgrounds (user_id, background) values (${userId}, ${background})
-              on conflict (user_id) do update set background = excluded.background, updated_at = now()`;
-  } else {
-    await sql`delete from annotator_backgrounds where user_id = ${userId}`;
-  }
-  await audit(adminId, "annotator.background", userId, { background: background || null });
+  await sql`insert into annotator_backgrounds (user_id, background, in_baseline) values (${userId}, ${background || null}, ${inBaseline})
+            on conflict (user_id) do update set background = excluded.background, in_baseline = excluded.in_baseline, updated_at = now()`;
+  await audit(adminId, "annotator.background", userId, { background: background || null, in_baseline: inBaseline });
   return null;
 }
 
@@ -358,12 +354,14 @@ export interface Human {
   kind: "baseliner" | "annotator";
   /** A BASELINE_GROUPS or ANNOTATOR_GROUPS id, or NO_BACKGROUND. */
   grp: string;
+  /** False for an annotator the admin left out: none of their answers count here. */
+  in_baseline: boolean;
 }
 
 /** Everyone whose answers can count: baseliners, and annotators for their blind answers. */
 export const humansSql = (): Fragment => sql`
   select u.id, u.username, u.display_name, u.active, u.role as kind,
-    coalesce(hb.grp, ab.background, ${NO_BACKGROUND}) as grp
+    coalesce(hb.grp, ab.background, ${NO_BACKGROUND}) as grp, coalesce(ab.in_baseline, true) as in_baseline
   from users u left join human_baseliners hb on hb.user_id = u.id
   left join annotator_backgrounds ab on ab.user_id = u.id
   where hb.user_id is not null or u.role = 'annotator'
@@ -372,7 +370,7 @@ export const humansSql = (): Fragment => sql`
 /**
  * Every answer that counts in the set, packed into one row per person and subtype (see
  * AnswerCell): baseliners' answers, and annotators' blind ones, given before they saw the
- * setter's. "None of these" and "can't tell" count as wrong, as every accepted question
+ * setter's, unless they're left out. "None of these" and "can't tell" count as wrong, as every accepted question
  * has a right option.
  */
 export const answerCellsSql = (set: Fragment): Fragment => sql`
@@ -389,7 +387,8 @@ export const answerCellsSql = (set: Fragment): Fragment => sql`
       extract(epoch from c.blind_at - c.opened_at), q.subtype_id, q.status, q.question_type
     from checks c join users u on u.id = c.checker_id and u.role = 'annotator'
     join questions q on q.id = c.question_id
-    where c.blind_choice is not null) x
+    where c.blind_choice is not null
+      and not exists (select 1 from annotator_backgrounds ab where ab.user_id = c.checker_id and not ab.in_baseline)) x
   where x.status = 'accepted' and x.question_type in ('mcq', 'true_false')
     and (${set} is null or exists (
       select 1 from question_list_items li where li.list = ${set} and li.question_id = x.question_id))

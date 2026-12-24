@@ -18,7 +18,7 @@ import {
 } from "@/server/baseline";
 import { answersOf, breakdown, gaps, likelyRange, medianSeconds, secondsText, tally, type AnswerCell, type Gap, type SubtypeRow } from "@/server/humanAnalysis";
 import { resetBaselinerPasswordAction, setAnnotatorBackgroundAction, setBaselinerActiveAction, updateBaselinerAction } from "../../../actions/admin";
-import { PageHeader, pct, Progress, Stat } from "../../../ui/components";
+import { Notice, PageHeader, pct, Progress, Stat } from "../../../ui/components";
 import SubmitButton from "../../../ui/SubmitButton";
 import { buttonDanger, buttonSecondary, card, icon, input, label } from "../../../ui/styles";
 import ActionForm from "../../ActionForm";
@@ -95,6 +95,9 @@ export default async function HumanPage({ params, searchParams }: PageProps<"/ad
         }
         actions={person ? undefined : <Link href={`/admin/annotators/${id}`} className={buttonSecondary}>Annotator page</Link>}
       />
+      {!human.in_baseline && (
+        <Notice>Left out of the human baseline, so there are no scores here. Their checks still count everywhere else. You can put them back at the bottom of this page.</Notice>
+      )}
       <SetPicker path={`/admin/baseline/${id}`} lists={lists} shown={shown} />
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -157,12 +160,17 @@ export default async function HumanPage({ params, searchParams }: PageProps<"/ad
         <ActionForm action={setAnnotatorBackgroundAction} className={`${card} space-y-3 p-5`}>
           <input type="hidden" name="user_id" value={id} />
           <label className={label} htmlFor="background">Background</label>
+          {/* Keyed by what's saved: see the baseliner's form below. */}
           <select key={human.grp} id="background" name="background" className={input} defaultValue={human.grp === NO_BACKGROUND ? "" : human.grp}>
             <option value="">Not set</option>
             {ANNOTATOR_GROUPS.map((g) => (
               <option key={g.id} value={g.id}>{g.long}</option>
             ))}
           </select>
+          <label className="flex items-center gap-2 text-sm">
+            <input key={String(human.in_baseline)} type="checkbox" name="in_baseline" defaultChecked={human.in_baseline} />
+            Count their blind answers in the human baseline
+          </label>
           <SubmitButton>Save</SubmitButton>
         </ActionForm>
       )}
