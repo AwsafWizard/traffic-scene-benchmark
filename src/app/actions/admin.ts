@@ -46,7 +46,7 @@ import { isR2Repo, listR2Videos, r2Repo } from "@/server/r2";
 import { abortUpload, completeUpload, r2UploadConfigured, startUpload, uploadKey } from "@/server/r2Upload";
 import { addStore } from "@/server/videoStore";
 import { addVideos, deleteVideo, listVideos, setFolderActive, setVideoActive } from "@/server/videos";
-import { createBaseliner, resetBaselinerPassword, setBaselinerActive, updateBaseliner } from "@/server/baseline";
+import { createBaseliner, resetBaselinerPassword, setAnnotatorBackground, setBaselinerActive, updateBaseliner } from "@/server/baseline";
 import {
   changeAdminPassword,
   createAnnotator,
@@ -160,6 +160,16 @@ export async function setBaselinerActiveAction(form: FormData): Promise<void> {
   const me = await admin();
   await setBaselinerActive(me.id, text(form, "user_id"), flag(form, "active"));
   revalidatePath("/admin/baseline");
+}
+
+export async function setAnnotatorBackgroundAction(_prev: AdminState, form: FormData): Promise<AdminState> {
+  return guarded(async () => {
+    const me = await admin();
+    const error = await setAnnotatorBackground(me.id, text(form, "user_id"), text(form, "background"));
+    if (error) return { error };
+    revalidatePath("/admin/baseline");
+    return { ok: "Saved." };
+  });
 }
 
 export async function changePasswordAction(_prev: AdminState, form: FormData): Promise<AdminState> {

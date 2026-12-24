@@ -1,6 +1,9 @@
-import { BASELINE_GROUPS, type BaselineCategory, type BaselineList, type GroupTypeRow } from "@/server/baseline";
-import { pct } from "../../ui/components";
-import { card, hint, input, label, td, th } from "../../ui/styles";
+import Link from "next/link";
+import { BASELINE_GROUPS, type BaselineCategory, type BaselineList } from "@/server/baseline";
+import { answersOf, MAX_SECONDS, medianSeconds, tally, timeFit, type AnswerCell, type BreakdownRow } from "@/server/humanAnalysis";
+import { Help, pct } from "../../ui/components";
+import { hint, input, label } from "../../ui/styles";
+import type { Kind } from "./TimeChart";
 
 /** A baseliner's group, question list and question types, for the create and edit forms. */
 export function BaselinerFields({
@@ -67,55 +70,60 @@ export function Score({ right, of }: { right: number; of: number }) {
   );
 }
 
-/** Accuracy per question type, one column per group plus everyone. */
-export function TypeTable({ rows, groups = BASELINE_GROUPS.map((g) => g.id) }: { rows: GroupTypeRow[]; groups?: string[] }) {
-  const types = [...new Map(rows.map((r) => [r.category_id, r])).values()];
-  const cell = (grp: string | null, categoryId: number | null) => {
-    const hits = rows.filter((r) => (grp === null || r.grp === grp) && (categoryId === null || r.category_id === categoryId));
-    return <Score right={hits.reduce((a, r) => a + r.correct, 0)} of={hits.reduce((a, r) => a + r.answered, 0)} />;
-  };
-  const showAll = groups.length > 1;
+/** Which questions the page covers: a question list, or every accepted question. */
+export function SetPicker({ path, lists, shown }: { path: string; lists: BaselineList[]; shown: string | null }) {
+  const options = [...lists.map((l) => ({ value: l.name, name: l.name, mono: true })), { value: "all", name: "Every accepted question", mono: false }];
   return (
-    <div className={`${card} overflow-x-auto`}>
-      <table className="w-full text-sm">
-        <thead>
-          <tr>
-            <th className={th}>Type</th>
-            {groups.map((g) => (
-              <th key={g} className={`${th} text-right`}>{BASELINE_GROUPS.find((x) => x.id === g)?.label ?? g}</th>
-            ))}
-            {showAll && <th className={`${th} text-right`}>Everyone</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {types.length === 0 && (
-            <tr>
-              <td className={`${td} text-muted`} colSpan={groups.length + 2}>No answers yet.</td>
-            </tr>
-          )}
-          {types.map((t) => (
-            <tr key={t.category_id}>
-              <td className={td}>
-                <span className="mr-2 font-mono text-xs text-muted">{t.code}</span>
-                {t.name}
-              </td>
-              {groups.map((g) => (
-                <td key={g} className={`${td} text-right tabular-nums`}>{cell(g, t.category_id)}</td>
-              ))}
-              {showAll && <td className={`${td} text-right tabular-nums`}>{cell(null, t.category_id)}</td>}
-            </tr>
-          ))}
-          {types.length > 1 && (
-            <tr className="font-medium">
-              <td className={td}>All types</td>
-              {groups.map((g) => (
-                <td key={g} className={`${td} text-right tabular-nums`}>{cell(g, null)}</td>
-              ))}
-              {showAll && <td className={`${td} text-right tabular-nums`}>{cell(null, null)}</td>}
-            </tr>
-          )}
-        </tbody>
-      </table>
+    <div className="space-y-1">
+      <nav aria-label="Questions covered" className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-muted">Scores on</span>
+        {options.map((o) => {
+          const on = o.value === (shown ?? "all");
+          return (
+            <Link
+              key={o.value}
+              href={`${path}?set=${o.value}`}
+              scroll={false}
+              aria-current={on ? "page" : undefined}
+              className={`rounded-md border px-3 py-1.5 ${o.mono ? "font-mono text-xs leading-5" : ""} ${on ? "border-accent bg-accent/10 text-accent" : "border-line bg-surface hover:bg-background"}`}
+            >
+              {o.name}
+            </Link>
+          );
+        })}
+      </nav>
+      {shown === null && lists.length > 0 && (
+        <p className="text-xs text-muted">
+          Baseliners limited to a list only answered its questions, which may be harder than the rest. Pick the list to compare them fairly with annotators.
+        </p>
+      )}
     </div>
+  );
+}
+
+/** The breakdown's bottom row: every type together. */
+export function wholeRow(cells: AnswerCell[], columns: Set<string>[]): BreakdownRow {
+  const mine = columns.map((people) => cells.filter((c) => people.has(c.user_id)));
+  return { id: 0, code: "", name: "All types", scores: mine.map(tally), medians: mine.map((c) => medianSeconds(answersOf(c))) };
+}
+
+/** Time against accuracy for each kind of person, from the same cells. */
+export const timeFits = (cells: AnswerCell[], kinds: { kind: Kind; people: Set<string> }[]) =>
+  kinds.map(({ kind, people }) => ({ kind, fit: timeFit(answersOf(cells.filter((c) => people.has(c.user_id))), kinds.length > 1 ? 8 : 10) }));
+
+/** How to read the time charts. */
+export function TimeNote() {
+  return (
+    <Help lead="Each dot is a group of answers that took about the same time: how long they took, and the share that were right." label="How to read these">
+      <p>
+        A single answer is only right or wrong, so answers are sorted by time and split into equal groups. The curve is fitted to the single
+        answers (logistic regression on the logarithm of time), and r is the correlation between the two: 0 is no link, 1 or −1 a perfect one. A faint
+        curve means the link isn&apos;t clear and could be chance.
+      </p>
+      <p>
+        Time runs from the question appearing to the answer. Answers over {MAX_SECONDS / 60} minutes are left out of the charts, as the page was probably
+        just left open. A downward curve doesn&apos;t mean thinking longer hurts: hard questions take longer and are missed more often.
+      </p>
+    </Help>
   );
 }
