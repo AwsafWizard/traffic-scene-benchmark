@@ -165,7 +165,7 @@ export async function setBaselinerActiveAction(form: FormData): Promise<void> {
 export async function setAnnotatorBackgroundAction(_prev: AdminState, form: FormData): Promise<AdminState> {
   return guarded(async () => {
     const me = await admin();
-    const error = await setAnnotatorBackground(me.id, text(form, "user_id"), text(form, "background"));
+    const error = await setAnnotatorBackground(me.id, text(form, "user_id"), text(form, "background"), form.get("in_baseline") === "on");
     if (error) return { error };
     revalidatePath("/admin/baseline");
     return { ok: "Saved." };
