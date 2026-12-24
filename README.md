@@ -56,7 +56,11 @@ To see how ordinary people do on the benchmark, the admin creates **baseliner** 
 
 A baseliner signs in and answers one question at a time: accepted multiple-choice and true/false questions only (never descriptions), picked at random from their types, with the options shuffled for them (true/false stays True, False). They see nothing about whether they were right and can't change an answer. A question stays the same if they reload, and the time from showing it to answering is recorded.
 
-The Baseline page shows accuracy for each group and type, each person's progress, score and median time, and each model against the humans on the same questions (the model's latest answer; human accuracy is taken per question, then averaged). Answers on a question that later stops being accepted no longer count. *Answers (CSV)* downloads every answer with the options in the order that person saw them.
+The annotators count too, through their **blind answers**: what they picked when checking someone else's question, before seeing the setter's answer ("None of these" and "can't tell" count as wrong). The admin files each annotator under a background on their analysis page: *traffic engineering student with a licence*, *traffic engineering student without one*, or *civil engineering student without one*.
+
+The page scores everyone on one set of questions, chosen at the top: the list most baseliners are on (such as `hard_1124`) by default, or every accepted question. Only scores on the same set compare fairly. It shows accuracy for each group, each person's score and median time, and a table by type that opens to subtypes. **Time against accuracy** has a chart for all answers and for each type: answers are sorted by time and split into equal groups, each a dot, with a logistic curve fitted to the single answers and their correlation (`src/server/humanAnalysis.ts`). Answers over 10 minutes are left out of the charts, as the page was probably left open. Opening a person shows the same analysis for them alone, next to everyone else.
+
+Each model is compared with the baseliners on the same questions (the model's latest answer; human accuracy is taken per question, then averaged). Answers on a question that later stops being accepted no longer count. *Baseliner answers (CSV)* downloads every baseliner answer with the options in the order that person saw them.
 
 ### Image review
 

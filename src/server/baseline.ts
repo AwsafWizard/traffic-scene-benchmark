@@ -25,6 +25,23 @@ export type BaselineGroup = (typeof BASELINE_GROUPS)[number]["id"];
 
 export const groupLabel = (id: string) => BASELINE_GROUPS.find((g) => g.id === id)?.label ?? id;
 
+/**
+ * The annotators' blind answers count towards the human baseline too, in groups of their
+ * own: they study traffic or civil engineering and wrote the dataset, so they aren't the
+ * baseliners' ordinary people. See db/migrations/0038_annotator_backgrounds.sql.
+ */
+export const ANNOTATOR_GROUPS = [
+  { id: "traffic_licensed", label: "Traffic student, licence", long: "Traffic engineering student with a driving licence" },
+  { id: "traffic", label: "Traffic student", long: "Traffic engineering student, no driving licence" },
+  { id: "civil", label: "Civil student", long: "Passed HSC, civil engineering student, no driving licence" },
+] as const;
+
+/** An annotator whose background the admin hasn't set. */
+export const NO_BACKGROUND = "unset";
+
+export const humanGroupLabel = (id: string) =>
+  [...BASELINE_GROUPS, ...ANNOTATOR_GROUPS].find((g) => g.id === id)?.label ?? "Background not set";
+
 const isGroup = (id: string): id is BaselineGroup => BASELINE_GROUPS.some((g) => g.id === id);
 
 /** The question types a baseliner can be limited to: every type but the hidden Uncategorised one. */
@@ -152,6 +169,21 @@ export async function setBaselinerActive(adminId: string, userId: string, active
   await sql`update users set active = ${active} where id = ${userId} and role = 'baseliner'`;
   if (!active) await endAllSessions(userId);
   await audit(adminId, active ? "baseliner.restore" : "baseliner.revoke", userId);
+}
+
+/** Files an annotator under a background, or none when it's empty. */
+export async function setAnnotatorBackground(adminId: string, userId: string, background: string): Promise<string | null> {
+  if (background && !ANNOTATOR_GROUPS.some((g) => g.id === background)) return "Pick a background.";
+  const [person] = await sql`select 1 from users where id = ${userId} and role = 'annotator'`;
+  if (!person) return "Annotator not found.";
+  if (background) {
+    await sql`insert into annotator_backgrounds (user_id, background) values (${userId}, ${background})
+              on conflict (user_id) do update set background = excluded.background, updated_at = now()`;
+  } else {
+    await sql`delete from annotator_backgrounds where user_id = ${userId}`;
+  }
+  await audit(adminId, "annotator.background", userId, { background: background || null });
+  return null;
 }
 
 // Schedule -------------------------------------------------------------------------------------
@@ -295,41 +327,87 @@ export interface BaselinerRow {
   list: string | null;
   pool: number;
   answered: number;
-  correct: number;
-  median_seconds: number | null;
 }
 
-/** Every baseliner with their progress and score. Pass an id for one person. */
+/** Every baseliner with their progress. Pass an id for one person. Scores come from answerCellsSql. */
 export const baselinerTableSql = (id?: string): Fragment => sql`
   select u.id, u.username, u.display_name, u.active, u.last_login_at, u.created_at, hb.grp, hb.category_ids, hb.list,
     (select count(*) from questions q join subtypes st on st.id = q.subtype_id where ${poolWhere(sql`hb`)})::int as pool,
-    coalesce(s.answered, 0) as answered, coalesce(s.correct, 0) as correct, s.median_seconds
+    (select count(*) from (${counted()}) x where x.user_id = u.id)::int as answered
   from users u join human_baseliners hb on hb.user_id = u.id
-  left join lateral (
-    select count(*)::int as answered, count(*) filter (where x.is_right)::int as correct,
-      percentile_cont(0.5) within group (order by x.seconds)::float as median_seconds
-    from (${counted()}) x where x.user_id = u.id) s on true
   where u.role = 'baseliner' and ${id ? sql`u.id = ${id}` : sql`true`}
   order by u.active desc, hb.grp, u.display_name`;
 
-export interface GroupTypeRow {
-  grp: BaselineGroup;
-  category_id: number;
-  code: string;
-  name: string;
-  people: number;
-  answered: number;
-  correct: number;
+/**
+ * Which questions the analysis covers, as SQL for a question list's name, or null for every
+ * accepted question. `param` is the page's ?set=: "all", a list, or nothing for the list most
+ * baseliners are on, since scores only compare on the same questions.
+ */
+export function answerSet(param: string | string[] | undefined): Fragment {
+  const name = Array.isArray(param) ? param[0] : param;
+  if (name === "all") return sql`null::text`;
+  if (name) return sql`(select name from question_lists where name = ${name})`;
+  return sql`(select list from human_baseliners where list is not null group by list order by count(*) desc, list limit 1)`;
 }
 
-/** Answers and correct answers per group and question type. Pass a person's id for just theirs. */
-export const groupByTypeSql = (userId?: string): Fragment => sql`
-  select x.grp, c.id as category_id, c.code, c.name, count(distinct x.user_id)::int as people,
-    count(*)::int as answered, count(*) filter (where x.is_right)::int as correct
-  from (${counted()}) x join categories c on c.id = x.category_id
-  where ${userId ? sql`x.user_id = ${userId}` : sql`true`}
-  group by x.grp, c.id, c.code, c.name, c.sort
-  order by c.sort, c.code`;
+export interface Human {
+  id: string;
+  username: string;
+  display_name: string;
+  active: boolean;
+  kind: "baseliner" | "annotator";
+  /** A BASELINE_GROUPS or ANNOTATOR_GROUPS id, or NO_BACKGROUND. */
+  grp: string;
+}
+
+/** Everyone whose answers can count: baseliners, and annotators for their blind answers. */
+export const humansSql = (): Fragment => sql`
+  select u.id, u.username, u.display_name, u.active, u.role as kind,
+    coalesce(hb.grp, ab.background, ${NO_BACKGROUND}) as grp
+  from users u left join human_baseliners hb on hb.user_id = u.id
+  left join annotator_backgrounds ab on ab.user_id = u.id
+  where hb.user_id is not null or u.role = 'annotator'
+  order by u.display_name`;
+
+/**
+ * Every answer that counts in the set, packed into one row per person and subtype (see
+ * AnswerCell): baseliners' answers, and annotators' blind ones, given before they saw the
+ * setter's. "None of these" and "can't tell" count as wrong, as every accepted question
+ * has a right option.
+ */
+export const answerCellsSql = (set: Fragment): Fragment => sql`
+  select x.user_id, x.subtype_id, json_agg(x.is_right::int order by x.question_id) as ok,
+    json_agg(round(x.seconds::numeric, 1)::float order by x.question_id) as s
+  from (
+    select a.user_id, a.question_id, a.chosen_option = q.correct_option as is_right,
+      extract(epoch from a.answered_at - a.shown_at) as seconds, q.subtype_id, q.status, q.question_type
+    from human_baseline_answers a join human_baseliners b on b.user_id = a.user_id
+    join questions q on q.id = a.question_id
+    where a.chosen_option is not null
+    union all
+    select c.checker_id, c.question_id, c.blind_choice = q.correct_option,
+      extract(epoch from c.blind_at - c.opened_at), q.subtype_id, q.status, q.question_type
+    from checks c join users u on u.id = c.checker_id and u.role = 'annotator'
+    join questions q on q.id = c.question_id
+    where c.blind_choice is not null) x
+  where x.status = 'accepted' and x.question_type in ('mcq', 'true_false')
+    and (${set} is null or exists (
+      select 1 from question_list_items li where li.list = ${set} and li.question_id = x.question_id))
+  group by x.user_id, x.subtype_id`;
+
+/** Every subtype with its type, in taxonomy order. */
+export const taxonomySql = (): Fragment => sql`
+  select st.id, st.code, st.name, c.id as category_id, c.code as category_code, c.name as category_name
+  from subtypes st join categories c on c.id = st.category_id
+  order by c.sort, c.code, st.sort, st.code`;
+
+/** The parts of a page's statement that the analysis needs. */
+export const analysisParts = (set: Fragment) => ({
+  humans: humansSql(),
+  cells: answerCellsSql(set),
+  taxonomy: taxonomySql(),
+  shown: sql`select ${set} as name`,
+});
 
 export interface ModelVsHumanRow {
   model: string;
