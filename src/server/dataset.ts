@@ -11,7 +11,7 @@ import { imageBytes, type StoredImage } from "./storage";
  * The full dataset for outside researchers, built at download time as one tar stream: the
  * README and scripts from dataset-kit/, every question answered in a benchmark run (current
  * answer keys and statuses, people as pseudonyms), every model's answers, the splits, and the
- * images exactly as the models got them (Cloudinary, marks drawn in). The layout and splits are
+ * images exactly as the models got them (marks drawn in). The layout and splits are
  * those of dataset-kit/code: make_splits.py there rebuilds the same splits from the files.
  */
 

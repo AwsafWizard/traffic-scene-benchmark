@@ -79,8 +79,6 @@ export async function r2ImageData(key: string): Promise<Buffer> {
 
 /**
  * The image as models get it: at most 1600 px wide, JPEG at quality 90, upright.
- * The same size and settings as the Cloudinary transform it replaces
- * (w_1600,c_limit,q_90,f_jpg).
  */
 export async function forModel(data: Buffer): Promise<Buffer> {
   return sharp(data)

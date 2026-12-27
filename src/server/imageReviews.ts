@@ -165,7 +165,6 @@ export async function blurredImage(imageId: string): Promise<{ data: Buffer; typ
     from image_detections d join images i on i.id = d.image_id left join image_reviews r on r.image_id = d.image_id
     where d.image_id = ${imageId}`;
   if (!row) return null;
-  if (row.storage === "cloudinary") throw new Error("Blurred copies need the image in R2.");
   const original = row.storage === "r2" ? await r2ImageData(row.storage_key) : (await readLocalImage(row.storage_key)).data;
   return hideRegions(original, row, regionsToHide(row.boxes, row));
 }

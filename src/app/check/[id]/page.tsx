@@ -14,10 +14,9 @@ export default async function CheckTaskPage({ params }: PageProps<"/check/[id]">
   const { task, todo, done } = await checkTaskData(id);
   if (!task) notFound();
 
-  // Fetch the next task's image while this one is answered. Cloudinary builds each
-  // image's display version on first view (about a second); this way it's already
-  // built and in the browser cache when "Next question" opens it. Signed URLs are
-  // deterministic, so the next page asks for exactly this one.
+  // Fetch the next task's image while this one is answered, so it's already in
+  // the browser cache when "Next question" opens it. Links are signed at the top of
+  // the hour, so the next page asks for exactly this one.
   const next = todo.find((t) => t.check_id !== id);
   if (next) preload(imageSrc(next.image), { as: "image", fetchPriority: "low" });
 

@@ -180,19 +180,6 @@ Scene images and the dashcam video library share one **private R2 bucket**. Imag
 
 The keys stay on the server: a setter opening a video gets a signed link to that one file, valid for an hour, which the browser streams from R2. Images are shown through signed links too, signed at the top of each hour so the browser's cache of them keeps working. With the upload token set, an admin uploads videos from **Settings → Videos**: the page reads each file's header first and only takes 8-bit H.264 MP4 or MOV (some setters' browsers can't play H.265), then the browser sends the file to R2 in 64 MB parts through signed links (the app's server never handles the video) and adds it to the library. A file already in the bucket is never overwritten. For many files at once, [rclone](https://rclone.org/s3/#cloudflare-r2) with a token that can write works too (keep them out of `images/`). (Google Drive and YouTube were tried and don't work for this: Drive stops serving a heavily streamed file for about a day, and YouTube's player can't be read from.) Without R2, setters can only upload or paste images.
 
-#### Moving images from Cloudinary
-
-Images used to live on Cloudinary. Rows still marked `cloudinary` keep showing from there while the Cloudinary keys are set, so the move happens without downtime:
-
-1. Deploy with the `R2_*` variables set (both tokens). New uploads now go to R2.
-2. Put the production `DATABASE_URL`, the Cloudinary keys, `R2_ACCOUNT_ID`, `R2_BUCKET` and the upload token in a file you don't commit (e.g. `.env.move`), then copy the rest across. It's safe to stop and rerun; try `--dry-run` and `--limit 5` first:
-   ```bash
-   npx tsx --env-file=.env.move --conditions=react-server scripts/move-images-to-r2.mts
-   ```
-3. Once it reports nothing left on Cloudinary, the Cloudinary keys can go. Nothing is deleted from Cloudinary by the script.
-
-Models get each image at most 1600 px wide as JPEG at quality 90, made with `sharp` now rather than by Cloudinary: the same size and settings, though not byte-for-byte the same file.
-
 #### Moving videos from Hugging Face
 
 Videos used to live in a private Hugging Face dataset repo, read with `HF_TOKEN`. Ones still filed under a Hugging Face repo keep playing from there as long as `HF_TOKEN` is set, so the move can happen without downtime:
@@ -214,7 +201,6 @@ Import the GitHub repository. Under **Settings → Environment Variables**, set:
 | `ENCRYPTION_KEY` | 32 random bytes, base64 (command in `.env.example`); encrypts the provider API keys added on the Models page |
 | `R2_ACCOUNT_ID` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_BUCKET` | the R2 bucket and read token above |
 | `R2_UPLOAD_ACCESS_KEY_ID` / `R2_UPLOAD_SECRET_ACCESS_KEY` | the R2 read-and-write token above, for image and video uploads |
-| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | only while images are moving off Cloudinary (see above) |
 | `HF_TOKEN` | only while videos are moving off Hugging Face (see above) |
 
 The build runs the database migrations first (`npm run build`), so every deploy brings the schema up to date, and the first one creates the admin account. Under **Settings → Functions**, set the region closest to the Supabase project's region, since every page makes several database queries.
