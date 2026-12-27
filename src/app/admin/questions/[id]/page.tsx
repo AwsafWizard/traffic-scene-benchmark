@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminStatement } from "@/server/adminPages";
+import { groupLabel } from "@/server/baseline";
 import { FLAG_LABEL, type FlagReason } from "@/server/engine";
 import { buildPrompt, listModelsFrom, listModelsSql, newOrder } from "@/server/models";
 import { imageSrc } from "@/server/storage";
@@ -70,7 +71,7 @@ export default async function AdminQuestionPage({ params, searchParams }: PagePr
   };
 
   // The admin answers blind first: until then, nothing on the page gives away the
-  // setter's answer (or the checkers' and models', which point at it).
+  // setter's answer (or the checkers', models' and baseliners', which point at it).
   const answered = q.admin_choice !== null;
   const open = q.question_type === "description";
   const adminChoiceText =
@@ -114,6 +115,36 @@ export default async function AdminQuestionPage({ params, searchParams }: PagePr
         </li>
       ))}
     </ul>
+  );
+
+  const baselineRight = q.baselineAnswers.filter((a) => a.chosen_option === q.correct_option).length;
+  const baselineTable = (
+    <table className="w-full text-sm">
+      <thead>
+        <tr>
+          <th className={th}>Baseliner</th>
+          <th className={th}>Answer</th>
+          <th className={`${th} text-right`}>Time</th>
+        </tr>
+      </thead>
+      <tbody>
+        {q.baselineAnswers.map((a) => (
+          <tr key={a.user_id}>
+            <td className={td}>
+              <Link href={`/admin/baseline/${a.user_id}`} className="hover:underline">{a.name}</Link>
+              <div className="text-xs text-muted">{groupLabel(a.grp)}</div>
+            </td>
+            <td className={td}>
+              <span aria-label={a.chosen_option === q.correct_option ? "Right" : "Wrong"} className={`mr-2 ${a.chosen_option === q.correct_option ? "text-emerald-600" : "text-red-600"}`}>
+                {a.chosen_option === q.correct_option ? "✓" : "✗"}
+              </span>
+              {optionText(a.chosen_option, null)}
+            </td>
+            <td className={`${td} text-right text-xs tabular-nums text-muted`} title={a.answered_at.toLocaleString()}>{seconds(a.shown_at, a.answered_at)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 
   const fooledLine = picks.length > 0 && (
@@ -256,7 +287,7 @@ export default async function AdminQuestionPage({ params, searchParams }: PagePr
                 ))}
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <SubmitButton pending="Checking…">Answer and show the setter&apos;s</SubmitButton>
-                  <span className="text-xs text-muted">The setter&apos;s, checkers&apos;, models&apos; answers and the trace stay hidden until you answer.</span>
+                  <span className="text-xs text-muted">The setter&apos;s, checkers&apos;, models&apos; and baseliners&apos; answers and the trace stay hidden until you answer.</span>
                 </div>
               </ActionForm>
             )}
@@ -357,6 +388,35 @@ export default async function AdminQuestionPage({ params, searchParams }: PagePr
                   </ActionForm>
                 </details>
               </div>
+            )}
+          </div>
+        </details>
+
+        <details className={card}>
+          <summary className={summary}>
+            Baseliner answers
+            <span className="ml-auto text-xs font-normal text-muted">
+              {q.baselineAnswers.length === 0
+                ? "none yet"
+                : answered
+                  ? `${baselineRight} of ${q.baselineAnswers.length} right`
+                  : `${q.baselineAnswers.length} answer${q.baselineAnswers.length === 1 ? "" : "s"} · hidden until you answer`}
+            </span>
+          </summary>
+          <div className="overflow-x-auto border-t border-line">
+            {q.baselineAnswers.length === 0 ? (
+              <p className="p-4 text-sm text-muted">
+                {open ? "Baseliners only answer multiple-choice and true/false questions." : "No baseliner has answered this question yet."}
+              </p>
+            ) : answered ? (
+              baselineTable
+            ) : (
+              <details className="p-4 text-sm">
+                <summary className="cursor-pointer text-muted">
+                  Show each baseliner&apos;s answer <span className="text-xs">(gives away the setter&apos;s answer before you&apos;ve answered blind)</span>
+                </summary>
+                <div className="mt-2">{baselineTable}</div>
+              </details>
             )}
           </div>
         </details>

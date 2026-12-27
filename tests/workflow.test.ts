@@ -392,6 +392,23 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(detail?.checks).toHaveLength(2);
   });
 
+  it("shows what each baseliner answered on the question's page, not a question only shown to them", async () => {
+    const [q] = await m.sql<{ correct_option: string }[]>`select correct_option from questions where id = ${question.cat1}`;
+    const [done, waiting] = await m.sql<{ id: string }[]>`
+      insert into users (username, display_name, role, password_hash)
+      values ('base1', 'Base One', 'baseliner', 'x'), ('base2', 'Base Two', 'baseliner', 'x') returning id`;
+    await m.sql`insert into human_baseliners (user_id, grp) values (${done.id}, 'hsc'), (${waiting.id}, 'below_hsc')`;
+    await m.sql`
+      insert into human_baseline_answers (user_id, question_id, option_order, chosen_option, shown_at, answered_at) values
+        (${done.id}, ${question.cat1}, '["a","b"]', ${q.correct_option}, now() - interval '12 seconds', now()),
+        (${waiting.id}, ${question.cat1}, '["b","a"]', null, now(), null)`;
+    const answers = (await m.stats.questionDetail(question.cat1))!.baselineAnswers;
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ user_id: done.id, name: "Base One", grp: "hsc", chosen_option: q.correct_option });
+    expect(answers[0].answered_at.getTime() - answers[0].shown_at.getTime()).toBe(12_000);
+    await m.sql`delete from users where id in (${done.id}, ${waiting.id})`;
+  });
+
   it("draws a model sample covering every subtype", async () => {
     const result = await m.sprints.drawModelSample(ids.admin, sprintId);
     expect(result.ok).toBe(true);

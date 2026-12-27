@@ -394,6 +394,8 @@ export interface QuestionDetail {
     judged_at: Date | null;
   }[];
   modelAnswers: { id: string; model: string; chosen_option: string | null; raw_output: string | null; source: string; error: string | null; created_at: Date }[];
+  /** What each baseliner answered (see server/baseline), in the order they did. */
+  baselineAnswers: { user_id: string; name: string; grp: string; chosen_option: string; shown_at: Date; answered_at: Date }[];
   history: { action: string; actor: string | null; details: unknown; created_at: Date }[];
 }
 
@@ -431,6 +433,10 @@ export function questionDetailParts(id: string) {
     qd_models: sql`
       select a.id, m.name as model, a.chosen_option, a.raw_output, a.source, a.error, a.created_at
       from model_answers a join models m on m.id = a.model_id where a.question_id = ${id} order by a.created_at desc`,
+    qd_baseline: sql`
+      select a.user_id, u.display_name as name, b.grp, a.chosen_option, a.shown_at, a.answered_at
+      from human_baseline_answers a join human_baseliners b on b.user_id = a.user_id join users u on u.id = a.user_id
+      where a.question_id = ${id} and a.chosen_option is not null order by a.answered_at`,
     qd_history: sql`
       select l.action, u.display_name as actor, l.details, l.created_at from audit_log l
       left join users u on u.id = l.actor_id where l.target = ${id} order by l.created_at desc`,
@@ -448,6 +454,7 @@ export function questionDetailFrom(r: RowsOf<ReturnType<typeof questionDetailPar
     tags: r.qd_tags as QuestionDetail["tags"],
     checks: r.qd_checks as QuestionDetail["checks"],
     modelAnswers: r.qd_models as QuestionDetail["modelAnswers"],
+    baselineAnswers: r.qd_baseline as QuestionDetail["baselineAnswers"],
     history: r.qd_history as QuestionDetail["history"],
   };
 }
