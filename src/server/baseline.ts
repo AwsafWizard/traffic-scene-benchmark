@@ -207,6 +207,9 @@ export function baselineTarget(total: number, now = new Date()): { target: numbe
 
 export interface BaselineTask {
   question_id: string;
+  /** The question's type and its fine-grained category (subtype), by name. */
+  category: string;
+  subtype: string;
   prompt: string;
   question_type: "mcq" | "true_false";
   /** In the order this person sees them. */
@@ -263,14 +266,17 @@ export async function baselinePageData(who: Who): Promise<BaselinePage> {
          select 1 from human_baseline_answers x where x.user_id = b.user_id and x.question_id = q.id and x.chosen_option is not null)
       )::int as left,
       (select json_build_object(
-         'question_id', q.id, 'prompt', q.prompt, 'question_type', q.question_type, 'options', q.options,
+         'question_id', q.id, 'category', cat.name, 'subtype', st.name, 'prompt', q.prompt, 'question_type', q.question_type, 'options', q.options,
          'option_order', c.option_order, 'marks', q.marks,
          'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
-       from current c join questions q on q.id = c.question_id join images i on i.id = q.image_id) as task`;
+       from current c join questions q on q.id = c.question_id join images i on i.id = q.image_id
+       join subtypes st on st.id = q.subtype_id join categories cat on cat.id = st.category_id) as task`;
 
   const task = row.task
     ? {
         question_id: row.task.question_id,
+        category: row.task.category,
+        subtype: row.task.subtype,
         prompt: row.task.prompt,
         question_type: row.task.question_type,
         marks: row.task.marks ?? [],

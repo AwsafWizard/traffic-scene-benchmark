@@ -9,10 +9,14 @@ import { button, card, icon } from "../ui/styles";
 /** One question: pick an option and submit. No feedback, and an answer can't be changed. */
 export default function BaselineTask({
   questionId,
+  category,
+  subtype,
   prompt,
   options,
 }: {
   questionId: string;
+  category: string;
+  subtype: string;
   prompt: string;
   options: { id: string; text: string }[];
 }) {
@@ -37,6 +41,10 @@ export default function BaselineTask({
 
   return (
     <div className="space-y-4">
+      <div className="text-xs text-muted">
+        <p>{category}</p>
+        <p className="mt-0.5 text-sm font-medium text-foreground">{subtype}</p>
+      </div>
       <div className={`${card} p-5`}>
         <p className="text-base leading-relaxed">{prompt}</p>
       </div>

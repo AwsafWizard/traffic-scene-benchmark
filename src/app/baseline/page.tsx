@@ -48,6 +48,8 @@ export default async function BaselinePage() {
         <BaselineTask
           key={task.question_id}
           questionId={task.question_id}
+          category={task.category}
+          subtype={task.subtype}
           prompt={task.prompt}
           options={task.options}
         />
