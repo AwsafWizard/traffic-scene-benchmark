@@ -2,7 +2,6 @@ import "server-only";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { v2 as cloudinary } from "cloudinary";
 import { preconnect } from "react-dom";
 import { meSql, type Who } from "./auth";
 import { sql } from "./db";
@@ -26,28 +25,19 @@ import {
  * straight to R2 through links we sign, because Vercel functions reject request
  * bodies over 4.5 MB.
  *
- * Images uploaded before the move are on Cloudinary as "authenticated" assets,
- * shown and fetched as before until scripts/move-images-to-r2.mts copies them over.
- *
  * Without R2 (local development) images go to .uploads/ instead and are served by
  * our own route, which checks the session.
  */
 
 export interface StoredImage {
   id: string;
-  storage: "cloudinary" | "r2" | "local";
+  storage: "r2" | "local";
   storage_key: string;
   version: string | null;
 }
 
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_THUMB_BYTES = 1024 * 1024;
-
-function cloudinaryConfigured(): boolean {
-  return Boolean(
-    process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET,
-  );
-}
 
 /** Where new images go. Disk storage is for `next dev` only: a production server would keep them to itself. */
 export function storageMode(): "r2" | "local" {
@@ -56,15 +46,6 @@ export function storageMode(): "r2" | "local" {
     throw new Error("Image storage isn't set up: set R2_ACCOUNT_ID, R2_BUCKET and both R2 tokens (see the README).");
   }
   return "local";
-}
-
-function configure() {
-  cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET,
-    secure: true,
-  });
 }
 
 export type UploadTicket =
@@ -185,7 +166,6 @@ export function warmImageConnections({ upload = false } = {}) {
     // Uploads are cross-origin XHRs without credentials, which use their own connection pool.
     if (upload) preconnect(r2, { crossOrigin: "anonymous" });
   }
-  if (cloudinaryConfigured()) preconnect("https://res.cloudinary.com");
 }
 
 /** Widths at or under this are shown from the thumbnail. */
@@ -198,34 +178,13 @@ const THUMB_WIDTH = 480;
  */
 export function imageSrc(image: StoredImage, width?: number, seconds?: number): string {
   if (image.storage === "local") return `/api/local-images/${image.id}`;
-  if (image.storage === "r2") {
-    return r2ImageLink(width && width <= THUMB_WIDTH ? thumbKey(image.storage_key) : image.storage_key, seconds);
-  }
-  configure();
-  return cloudinary.url(image.storage_key, {
-    type: "authenticated",
-    sign_url: true,
-    secure: true,
-    version: image.version ?? undefined,
-    transformation: [{ quality: "auto", fetch_format: "auto", ...(width ? { width, crop: "limit" } : {}) }],
-  });
+  return r2ImageLink(width && width <= THUMB_WIDTH ? thumbKey(image.storage_key) : image.storage_key, seconds);
 }
 
 /** The image bytes, for sending to a model API. Capped at 1600 px to keep requests small. */
 export async function imageBytes(image: StoredImage): Promise<{ data: Buffer; type: string }> {
   if (image.storage === "local") return readLocalImage(image.storage_key);
-  if (image.storage === "r2") return { data: await forModel(await r2ImageData(image.storage_key)), type: "image/jpeg" };
-  configure();
-  const url = cloudinary.url(image.storage_key, {
-    type: "authenticated",
-    sign_url: true,
-    secure: true,
-    version: image.version ?? undefined,
-    transformation: [{ width: 1600, crop: "limit", quality: 90, fetch_format: "jpg" }],
-  });
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Couldn't fetch the image (${response.status}).`);
-  return { data: Buffer.from(await response.arrayBuffer()), type: "image/jpeg" };
+  return { data: await forModel(await r2ImageData(image.storage_key)), type: "image/jpeg" };
 }
 
 /**

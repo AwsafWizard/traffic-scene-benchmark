@@ -17,7 +17,6 @@
     "@anthropic-ai/sdk": "^0.133.0",
     "@vercel/functions": "^3.12.1",
     "aws4fetch": "^1.0.20",
-    "cloudinary": "^2.11.0",
     "exceljs": "^4.4.0",
     "lucide-react": "1.76.0",
     "media-chrome": "^4.19.5",
