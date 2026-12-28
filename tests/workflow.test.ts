@@ -319,8 +319,10 @@ describe.skipIf(!reachable)("sprint workflow", () => {
 
   it("queues show what's left, second steps first", async () => {
     const [a] = await checkFor("dan1");
+    const [{ code }] = await m.sql<{ code: string }[]>`select code from questions where id = (select question_id from checks where id = ${a.id})`;
     const queue = await m.checks.myQueue(a.checker_id);
-    expect(queue.todo.some((t) => t.check_id === a.id && t.step === "blind")).toBe(true);
+    expect(queue.todo.find((t) => t.check_id === a.id)).toMatchObject({ step: "blind", code });
+    expect(await m.checks.getTask(a.checker_id, a.id)).toMatchObject({ code });
   });
 
   it("lets the admin send back, the setter fix and resubmit, and the admin accept", async () => {
@@ -685,7 +687,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       expect(JSON.stringify(blind)).not.toContain(answer);
       expect((await m.checks.submitBlind(c.checker_id, c.id, "a", "")).ok).toBe(false);
       expect((await m.checks.submitBlind(c.checker_id, c.id, "typed", " ")).ok).toBe(false);
-      expect(await m.checks.submitBlind(c.checker_id, c.id, "typed", "A policeman is holding it")).toMatchObject({ ok: true });
+      expect(await m.checks.submitBlind(c.checker_id, c.id, "typed", "A policeman is holding it")).toMatchObject({ ok: true, task: { code: blind!.code } });
       const judging = await m.checks.getTask(c.checker_id, c.id);
       expect(judging?.step).toBe("judgment");
       expect(JSON.stringify(judging)).toContain(answer);
