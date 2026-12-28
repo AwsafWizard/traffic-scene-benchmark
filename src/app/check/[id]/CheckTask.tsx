@@ -114,8 +114,8 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
   const question = (
     <>
       <div className="flex items-center justify-between gap-3 text-xs text-muted">
-        <span className="flex items-center gap-2">
-          <VBadge v={task.verifiability} long /> {task.subtype}
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-foreground">{task.code}</span> <VBadge v={task.verifiability} long /> {task.subtype}
         </span>
         <span className="shrink-0 tabular-nums">
           {done + (finishedHere ? 1 : 0)} done · {todo - (finishedHere ? 1 : 0)} to go

@@ -47,7 +47,7 @@ export default async function CheckQueuePage({ searchParams }: PageProps<"/check
                   {todo.map((t) => (
                     <li key={t.check_id} className="flex items-center gap-3 px-4 py-3 text-sm">
                       <VBadge v={t.verifiability} />
-                      <span className="w-12 shrink-0 text-muted">{t.subtype_code}</span>
+                      <span className="shrink-0 font-mono text-xs">{t.code}</span>
                       <span className="min-w-0 flex-1 truncate">{t.prompt}</span>
                       {t.step === "judgment" && <span className="text-xs text-amber-600">second step</span>}
                       <Link href={`/check/${t.check_id}`} className="inline-flex items-center gap-1 text-accent">

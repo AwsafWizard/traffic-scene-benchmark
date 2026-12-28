@@ -48,6 +48,8 @@ interface CheckRow extends CheckFacts {
 
 export interface QueueItem {
   check_id: string;
+  /** The question's number, as the setter and admin see it. */
+  code: string;
   step: "blind" | "judgment";
   verifiability: Verifiability;
   subtype_code: string;
@@ -58,7 +60,7 @@ export interface QueueItem {
 
 /** One of a checker's checks in a verifying sprint, as queueSql returns it. */
 export type QueueRow = CheckFacts & {
-  id: string; sprint_id: number; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
+  id: string; code: string; sprint_id: number; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
   subtype_code: string; subtype_name: string; prompt: string; image: StoredImage;
 };
 
@@ -69,7 +71,7 @@ export type QueueRow = CheckFacts & {
 export function queueSql(): Fragment {
   return sql`coalesce((
     select json_agg(json_build_object(
-        'id', c.id, 'sprint_id', q.sprint_id, 'role', c.role, 'blind_choice', c.blind_choice, 'judgment', c.judgment,
+        'id', c.id, 'code', q.code, 'sprint_id', q.sprint_id, 'role', c.role, 'blind_choice', c.blind_choice, 'judgment', c.judgment,
         'verifiability', q.verifiability, 'question_type', q.question_type, 'correct_option', q.correct_option,
         'prompt', q.prompt, 'subtype_code', st.code, 'subtype_name', st.name,
         'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
@@ -90,6 +92,7 @@ export function queueFrom(rows: QueueRow[]): { todo: QueueItem[]; done: number }
     }
     todo.push({
       check_id: r.id,
+      code: r.code,
       step: r.blind_choice === null ? "blind" : "judgment",
       verifiability: r.verifiability,
       subtype_code: r.subtype_code,
@@ -127,6 +130,8 @@ export interface ChoiceView {
 
 export type TaskView = {
   check_id: string;
+  /** The question's number, as the setter and admin see it. */
+  code: string;
   role: CheckRole | null;
   verifiability: Verifiability;
   question_type: QuestionType;
@@ -153,6 +158,7 @@ export type TaskView = {
 );
 
 type TaskRow = CheckRow & {
+  code: string;
   verifiability: Verifiability; question_type: QuestionType; correct_option: string; prompt: string; options: Option[];
   subtype_code: string; subtype_name: string; sprint_status: string; marks: Mark[];
 };
@@ -170,7 +176,7 @@ type TaskRowWithImage = TaskRow & {
  */
 export function taskSql(checkId: string): Fragment {
   return sql`(select row_to_json(t) from (
-    select c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, st.code as subtype_code,
+    select c.*, q.code, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, st.code as subtype_code,
       st.name as subtype_name, i.id as image_id, i.storage, i.storage_key, i.version, s.status as sprint_status,
       sc.blind_choice as second_choice, sc.blind_note as second_note
     from checks c join questions q on q.id = c.question_id join subtypes st on st.id = q.subtype_id
@@ -207,6 +213,7 @@ function viewOf(row: TaskRow, second: SecondAnswer | undefined): CheckView {
   const blindStep = row.blind_choice === null;
   const base = {
     check_id: row.id,
+    code: row.code,
     role: row.role,
     verifiability: row.verifiability,
     question_type: row.question_type,
@@ -273,7 +280,7 @@ type Facts = TaskRow & {
 async function readFacts(who: Who, checkId: string): Promise<Facts | null> {
   const [row] = await sql<Facts[]>`
     with me as (${meSql(who)})
-    select (select id from me where role = 'annotator') as me_id, c.*, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, q.status, q.checks_version,
+    select (select id from me where role = 'annotator') as me_id, c.*, q.code, q.verifiability, q.question_type, q.correct_option, q.prompt, q.options, q.marks, q.status, q.checks_version,
       st.code as subtype_code, st.name as subtype_name, s.status as sprint_status,
       coalesce((select json_agg(json_build_object('id', o.id, 'role', o.role, 'blind_choice', o.blind_choice,
                   'blind_note', o.blind_note, 'judgment', o.judgment, 'blind_at', o.blind_at))
