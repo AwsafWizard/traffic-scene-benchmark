@@ -226,6 +226,45 @@ function agreementFrom(rows: AgreementRow[]): AgreementStats {
   return stats;
 }
 
+export interface GroundingAgreement {
+  /** Both checkers are done and both agree with the setter. */
+  agreed: number;
+  /** Both checkers are done and at least one doesn't agree with the setter. */
+  disagreed: number;
+  /** Still with their checkers. */
+  waiting: number;
+  /** Of those waiting, the ones where one checker is done, by what that checker said. */
+  half_agreed: number;
+  half_disagreed: number;
+}
+
+/**
+ * How many of a sprint's C and I questions the setter and both checkers agree on,
+ * as it stands now, for the admin to follow while grounding runs. Counted from the
+ * checks, not from the questions' status: that also covers V questions (accepted
+ * without a check) and what the admin decided afterwards.
+ */
+export const groundingAgreementSql = (sprintId: SprintRef): Fragment => sql`
+    select
+      count(*) filter (where done >= 2 and agree = done)::int as agreed,
+      count(*) filter (where done >= 2 and agree < done)::int as disagreed,
+      count(*) filter (where done < 2 and status = 'checking')::int as waiting,
+      count(*) filter (where done = 1 and agree = 1 and status = 'checking')::int as half_agreed,
+      count(*) filter (where done = 1 and agree = 0 and status = 'checking')::int as half_disagreed
+    from (
+      select q.id, q.status, count(*) filter (where ${COMPLETE}) as done,
+        count(*) filter (where ${COMPLETE} and case when q.verifiability = 'I' or q.question_type = 'description'
+          then c.judgment in ('agree', 'all_agree') else c.blind_choice = q.correct_option end) as agree
+      from questions q join checks c on c.question_id = q.id
+      where ${scope(sprintId)} and q.verifiability <> 'V' and q.status <> 'dropped'
+      group by q.id
+    ) t`;
+
+export async function groundingAgreement(sprintId: SprintRef): Promise<GroundingAgreement> {
+  const [row] = await sql<GroundingAgreement[]>`${groundingAgreementSql(sprintId)}`;
+  return row;
+}
+
 // Per annotator ---------------------------------------------------------------------------
 
 export interface AnnotatorRow {

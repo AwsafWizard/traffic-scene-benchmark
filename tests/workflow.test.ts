@@ -264,8 +264,11 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     expect(await status("bob1")).toEqual({ status: "accepted", resolution: "agreed" });
 
     const [c, d] = await checkFor("bob2");
+    expect(await m.stats.groundingAgreement(sprintId)).toEqual({ agreed: 1, disagreed: 0, waiting: 5, half_agreed: 0, half_disagreed: 0 });
     await m.checks.submitBlind(c.checker_id, c.id, "a", "");
+    expect(await m.stats.groundingAgreement(sprintId)).toEqual({ agreed: 1, disagreed: 0, waiting: 5, half_agreed: 1, half_disagreed: 0 });
     await m.checks.submitBlind(d.checker_id, d.id, "b", "");
+    expect(await m.stats.groundingAgreement(sprintId)).toEqual({ agreed: 1, disagreed: 1, waiting: 4, half_agreed: 0, half_disagreed: 0 });
     expect(await status("bob2")).toEqual({ status: "flagged", resolution: "disagreed" });
   });
 
@@ -311,6 +314,7 @@ describe.skipIf(!reachable)("sprint workflow", () => {
     await m.checks.submitBlind(d.checker_id, d.id, "a", "");
     await m.checks.submitJudgment(d.checker_id, d.id, "not_all_agree", "Second disagreed", "second");
     expect(await status("cat2")).toEqual({ status: "flagged", resolution: "second_disagreed" });
+    expect(await m.stats.groundingAgreement(sprintId)).toEqual({ agreed: 2, disagreed: 2, waiting: 2, half_agreed: 0, half_disagreed: 0 });
   });
 
   it("queues show what's left, second steps first", async () => {
@@ -360,6 +364,8 @@ describe.skipIf(!reachable)("sprint workflow", () => {
       select id, checker_id, role, blind_choice, option_order from checks where question_id = ${question.cat2}`;
     expect(after.map((c) => c.checker_id).sort()).toEqual(before.map((c) => c.checker_id).sort());
     expect(after.every((c) => c.role === null && c.blind_choice === null && c.option_order.length === 3)).toBe(true);
+    // Its old answers no longer count: it's waiting again.
+    expect(await m.stats.groundingAgreement(sprintId)).toMatchObject({ disagreed: 1, waiting: 3 });
     // A page still open on the old version can't answer the new one.
     expect((await m.checks.submitBlind(before[0].checker_id, before[0].id, "a", "")).ok).toBe(false);
     const [history] = await m.sql<{ details: { old_checks: unknown[] } }[]>`
