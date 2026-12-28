@@ -7,6 +7,7 @@ import {
   type Assignment, type BaselineRow, type Sprint, type SprintGrounder, type SprintListRow, type TeamMember,
 } from "@/server/sprints";
 import { EXPERT, expertAccuracy } from "../../../standings/score";
+import { groundingAgreementSql, type GroundingAgreement } from "@/server/stats";
 import { taxonomySql, type Category } from "@/server/taxonomy";
 import { listAnnotatorsSql, type Annotator } from "@/server/users";
 import { addAssignmentAction, sprintOpAction, updateSprintAction } from "../../../actions/admin";
@@ -53,6 +54,38 @@ function Outcome({ a }: { a: Pick<Assignment, "written" | "accepted" | "checking
         {waiting > 0 && <span className="text-muted">{waiting} not sent</span>}
       </div>
     </div>
+  );
+}
+
+/** How many checked questions the setter and both checkers agree on, so far. */
+function Agreement({ a }: { a: GroundingAgreement }) {
+  const done = a.agreed + a.disagreed;
+  const half = a.half_agreed + a.half_disagreed;
+  if (done + a.waiting === 0) return null;
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-medium">Agreement</h2>
+        <span className="text-xs text-muted">{done} of {done + a.waiting} C and I questions answered by both checkers</span>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat
+          label="Agree"
+          value={<span className="text-emerald-700 dark:text-emerald-400">{a.agreed}</span>}
+          sub={done > 0 ? `${pct(a.agreed, done)} · both checkers agree with the setter` : "None finished yet"}
+        />
+        <Stat
+          label="Disagree"
+          value={<span className="text-red-600 dark:text-red-400">{a.disagreed}</span>}
+          sub={done > 0 ? `${pct(a.disagreed, done)} · at least one checker disagrees` : "None finished yet"}
+        />
+        <Stat
+          label="Waiting"
+          value={a.waiting}
+          sub={half > 0 ? `${half} half done: ${a.half_agreed} agree so far, ${a.half_disagreed} disagree` : a.waiting > 0 ? "No answers in yet" : "Every question is finished"}
+        />
+      </div>
+    </section>
   );
 }
 
@@ -105,6 +138,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     team: sprintTeamSql(id),
     live: liveSprintSql(),
     baseline: expertBaselineSql(id),
+    agreement: groundingAgreementSql(id),
     counts: sql`
       select
         (select count(*)::int from questions where sprint_id = ${id} and status = 'written') as written,
@@ -133,6 +167,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const counts = rows.counts[0] as { written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number };
   const checkerLoad = rows.checkerLoad as { checker_id: string; total: number; done: number }[];
   const baseline = rows.baseline as BaselineRow[];
+  const agreement = rows.agreement[0] as GroundingAgreement;
   const expert = sprint.kind === "expert";
   // Another sprint that is live blocks resuming this one.
   const liveNow = live && live.id !== id ? live : null;
@@ -239,6 +274,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         )}
         {deadlineCard}
       </div>
+
+      {verificationStarted && <Agreement a={agreement} />}
 
       {sprint.status !== "closed" && (
         <details className={card}>
