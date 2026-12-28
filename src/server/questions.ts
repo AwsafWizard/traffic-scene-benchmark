@@ -6,7 +6,7 @@ import { sql, type Tx } from "./db";
 import { optionOrder, type QuestionType, type Verifiability } from "./engine";
 import { parseMarks, type Mark } from "./marks";
 import { oneStatement, type Row } from "./one";
-import { liveSprint, setterStageSql, sprintAssignments, type Assignment, type Result } from "./sprints";
+import { setterStageSql, sprintAssignments, writingSprint, type Assignment, type Result } from "./sprints";
 import type { StoredImage } from "./storage";
 
 export type Option = {
@@ -75,9 +75,9 @@ export interface TopicSubtype {
   question_type: QuestionType;
 }
 
-/** The live sprint's topics for one annotator, with the subtypes each allows. */
+/** One annotator's topics in the sprint being written, with the subtypes each allows. */
 export async function myTopics(userId: string) {
-  const sprint = await liveSprint();
+  const sprint = await writingSprint();
   if (!sprint) return { sprint: null, topics: [] as (Assignment & { subtypes: TopicSubtype[] })[] };
   // Both at once: the subtypes query finds this person's categories itself rather than
   // waiting for the assignments, saving a database round trip on the home and write pages.
@@ -135,7 +135,7 @@ export async function createQuestion(who: Who, assignmentId: number, input: Ques
                 where it.image_id = ${input.imageId} and t.group_id = g.id)
               order by g.sort) as missing
       from (select 1) one
-      left join sprints s on s.status in ('writing', 'verifying')
+      left join sprints s on s.status = 'writing'
       left join assignments a on a.id = ${assignmentId} and a.annotator_id = (select id from me where role = 'annotator')
         and a.sprint_id = s.id
       left join subtypes st on st.id = ${input.subtypeId} and st.active and ${fitsTopicSql()}

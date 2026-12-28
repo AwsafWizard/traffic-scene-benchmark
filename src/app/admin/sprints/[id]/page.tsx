@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { adminStatement } from "@/server/adminPages";
 import { sql } from "@/server/db";
 import {
-  expertBaselineSql, getSprintSql, listSprintsSql, liveSprintSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql,
+  expertBaselineSql, getSprintSql, listSprintsSql, sprintAssignmentsSql, sprintGroundersSql, sprintTeamSql, writingSprintSql,
   type Assignment, type BaselineRow, type Sprint, type SprintGrounder, type SprintListRow, type TeamMember,
 } from "@/server/sprints";
 import { EXPERT, expertAccuracy } from "../../../standings/score";
@@ -136,7 +136,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
     taxonomy: taxonomySql({ activeOnly: true }),
     grounders: sprintGroundersSql(id),
     team: sprintTeamSql(id),
-    live: liveSprintSql(),
+    writing: writingSprintSql(),
     baseline: expertBaselineSql(id),
     agreement: groundingAgreementSql(id),
     counts: sql`
@@ -163,14 +163,14 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
   const taxonomy = rows.taxonomy as Category[];
   const grounders = rows.grounders as SprintGrounder[];
   const team = rows.team as TeamMember[];
-  const live = (rows.live[0] as Sprint | undefined) ?? null;
+  const writing = (rows.writing[0] as Sprint | undefined) ?? null;
   const counts = rows.counts[0] as { written: number; ci: number; missing: number; stale: number; checks_total: number; checks_done: number; sample: number };
   const checkerLoad = rows.checkerLoad as { checker_id: string; total: number; done: number }[];
   const baseline = rows.baseline as BaselineRow[];
   const agreement = rows.agreement[0] as GroundingAgreement;
   const expert = sprint.kind === "expert";
-  // Another sprint that is live blocks resuming this one.
-  const liveNow = live && live.id !== id ? live : null;
+  // Another sprint being written blocks starting this one's writing, or resuming it there.
+  const blocker = writing && writing.id !== id && (sprint.status === "setup" || sprint.paused_from === "writing") ? writing : null;
 
   const sum = (pick: (a: Assignment) => number) => assignments.reduce((n, a) => n + pick(a), 0);
   const totalTarget = sum((a) => a.target);
@@ -297,6 +297,7 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
             <p className="text-sm text-muted">
               Annotators see nothing until writing starts.
               {expert && " Starting writing also freezes how each model has done on each type so far, which sets what fooling it there is worth."}
+              {blocker && <> “{blocker.name}” is still being written: start its verification or pause it first.</>}
             </p>
             <ActionForm action={sprintOpAction}>
               {hidden}{op("start_writing")}
@@ -436,8 +437,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
               {sprint.paused_at && <span className="font-normal text-muted"> since {sprint.paused_at.toLocaleString()}</span>}
             </h2>
             <p className="text-sm text-muted">
-              Annotators can&apos;t see this sprint, write or check in it while it&apos;s paused, so you can run another sprint
-              meanwhile. Resume it from Sprint settings below once no other sprint is live.
+              Annotators can&apos;t see this sprint, write or check in it while it&apos;s paused. Resume it from Sprint settings
+              below{sprint.paused_from === "writing" && " once no other sprint is being written"}.
               {sprint.paused_from === "verifying" && " You can also close it without resuming."}
             </p>
             {sprint.paused_from === "verifying" && (
@@ -738,8 +739,11 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         {(sprint.status === "writing" || sprint.status === "verifying") && (
           <div className="flex flex-wrap items-center gap-3 border-t border-line p-4">
             <p className="min-w-48 flex-1 text-sm text-muted">
-              Pause to put this sprint on hold and start another one. Annotators can&apos;t see, write or check in a paused sprint.
-              Resuming puts it back in {sprint.status}.
+              Pause to put this sprint on hold. Annotators can&apos;t see, write or check in a paused sprint. Resuming puts it
+              back in {sprint.status}.
+              {sprint.status === "verifying"
+                ? " Other sprints can be written or verified while this one is being verified, so you don't need to pause it for them."
+                : " Only one sprint is written at a time, so pause this one to write another."}
             </p>
             <ActionForm action={sprintOpAction}>
               {hidden}{op("pause")}
@@ -756,8 +760,8 @@ export default async function SprintPage({ params }: PageProps<"/admin/sprints/[
         {sprint.status === "paused" && (
           <div className="flex flex-wrap items-center gap-3 border-t border-line p-4">
             <p className="min-w-48 flex-1 text-sm text-muted">
-              {liveNow
-                ? <>“{liveNow.name}” is live. Pause or close it first: only one sprint can be live at a time.</>
+              {blocker
+                ? <>“{blocker.name}” is being written. Start its verification or pause it first: only one sprint is written at a time.</>
                 : <>Resuming puts this sprint back in {sprint.paused_from}, and annotators see it again.</>}
             </p>
             <ActionForm action={sprintOpAction}>

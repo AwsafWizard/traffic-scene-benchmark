@@ -1,5 +1,4 @@
 import "server-only";
-import { cache } from "react";
 import { audit } from "./audit";
 import type { Fragment } from "postgres";
 import { sql } from "./db";
@@ -15,12 +14,13 @@ import type { Option } from "./questions";
  *   verifying  writing is locked; every question is with its checkers
  *   closed     finished; read-only
  *
- * Only one sprint can be writing or verifying at a time: that one is "live".
+ * A sprint that is writing or verifying is "live". Only one can be writing at a
+ * time; any number can be verifying, next to each other and to the one being written.
  *
  * A writing or verifying sprint can be paused (status `paused`, with the stage
  * kept in `paused_from`). A paused sprint isn't live, so annotators can't see,
- * write or check in it, and the admin can start another sprint meanwhile.
- * Resuming puts it back in its stage, once no other sprint is live.
+ * write or check in it. Resuming puts it back in its stage; one paused during
+ * writing has to wait until no other sprint is being written.
  *
  * An expert sprint (kind `expert`) runs the same stages, but nobody gets a topic:
  * each expert gets an open one (no type, no subtype) and writes the sprint's quota of
@@ -96,10 +96,11 @@ export const setterStageSql = (): Fragment =>
 const writtenCountSql = (sprintId: number): Fragment =>
   sql`(select count(*)::int from questions where sprint_id = ${sprintId} and status <> 'dropped')`;
 
-export const liveSprintSql = (): Fragment => sql`select * from sprints where status in ('writing', 'verifying')`;
+/** The sprint being written: at most one (the sprints_one_writing index). */
+export const writingSprintSql = (): Fragment => sql`select * from sprints where status = 'writing'`;
 
-export async function liveSprint(): Promise<Sprint | null> {
-  const [row] = await sql<Sprint[]>`${liveSprintSql()}`;
+export async function writingSprint(): Promise<Sprint | null> {
+  const [row] = await sql<Sprint[]>`${writingSprintSql()}`;
   return row ?? null;
 }
 
@@ -278,7 +279,8 @@ export async function removeAssignment(adminId: string, assignmentId: number): P
 export async function startWriting(adminId: string, sprintId: number): Promise<Result> {
   const sprint = await getSprint(sprintId);
   if (sprint?.status !== "setup") return fail("Only a sprint being set up can start writing.");
-  if (await liveSprint()) return fail("Another sprint is still live. Close or pause it first.");
+  const writing = await writingSprint();
+  if (writing) return fail(`“${writing.name}” is still being written. Start its verification or pause it first.`);
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from assignments where sprint_id = ${sprintId}`;
   if (n === 0) return fail(sprint.kind === "expert" ? "Add at least one expert first." : "Assign at least one topic first.");
   await sql.begin(async (tx) => {
@@ -393,8 +395,8 @@ export async function syncWrittenVerifiability(adminId: string, sprintId: number
 
 /**
  * A grounder only checks in the sprint they were added to: they can't be given a
- * topic there, and don't see the Write page while it's live. The same person can
- * write in another sprint. Adding a grounder also puts them on the sprint's
+ * topic there, and don't see the Write page while it's live, unless they have a
+ * topic in another live sprint. Adding a grounder also puts them on the sprint's
  * grounding team.
  */
 export interface SprintGrounder {
@@ -416,14 +418,20 @@ export async function isGrounder(sprintId: number, userId: string): Promise<bool
   return Boolean(row);
 }
 
-/** Whether this person is only checking in the live sprint, so has nothing to write. */
-// Memoised per request: the layout's nav and the page both ask.
-export const groundingInLiveSprint = cache(async (userId: string): Promise<boolean> => {
-  const [row] = await sql`
-    select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
-    where g.user_id = ${userId} and s.status in ('writing', 'verifying')`;
-  return Boolean(row);
-});
+/**
+ * Whether a person only checks in the live sprints, so has nothing to write: a
+ * grounder in one of them, with no topic in any. `userId` is an SQL expression.
+ */
+export const groundsOnlySql = (userId: Fragment): Fragment => sql`(
+    exists (select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
+            where g.user_id = ${userId} and s.status in ('writing', 'verifying'))
+    and not exists (select 1 from assignments a join sprints s on s.id = a.sprint_id
+            where a.annotator_id = ${userId} and s.status in ('writing', 'verifying')))`;
+
+export async function groundsOnly(userId: string): Promise<boolean> {
+  const [row] = await sql<{ only: boolean }[]>`select ${groundsOnlySql(sql`${userId}::uuid`)} as only`;
+  return row.only;
+}
 
 export async function addSprintGrounder(adminId: string, sprintId: number, userId: string): Promise<Result> {
   const sprint = await getSprint(sprintId);
@@ -729,27 +737,29 @@ export async function pauseSprint(adminId: string, sprintId: number): Promise<Re
   });
 }
 
-/** Puts a paused sprint back in the stage it was paused in. Refused while another sprint is live. */
+/** Puts a paused sprint back in the stage it was paused in. Refused if that's writing and another sprint is being written. */
 export async function resumeSprint(adminId: string, sprintId: number): Promise<Result> {
   try {
     return await sql.begin(async (tx) => {
       const [sprint] = await tx<Sprint[]>`select * from sprints where id = ${sprintId} for update`;
       if (sprint?.status !== "paused" || !sprint.paused_from) return fail("Only a paused sprint can be resumed.");
-      const [live] = await tx<{ name: string }[]>`select name from sprints where status in ('writing', 'verifying')`;
-      if (live) return fail(liveClash(live.name));
+      if (sprint.paused_from === "writing") {
+        const [writing] = await tx<{ name: string }[]>`${writingSprintSql()}`;
+        if (writing) return fail(writingClash(writing.name));
+      }
       await tx`update sprints set status = ${sprint.paused_from}, paused_from = null, paused_at = null where id = ${sprintId}`;
       await audit(adminId, "sprint.resume", sprintId, { to: sprint.paused_from, pausedAt: sprint.paused_at }, tx);
       return { ok: true } as Result;
     });
   } catch (error) {
-    // Another sprint went live at the same moment: the one-live-sprint index refused this one.
-    if ((error as { code?: string }).code === "23505") return fail(liveClash());
+    // Another sprint started writing at the same moment: the one-writing-sprint index refused this one.
+    if ((error as { code?: string }).code === "23505") return fail(writingClash());
     throw error;
   }
 }
 
-const liveClash = (name?: string) =>
-  `${name ? `“${name}”` : "Another sprint"} is live right now. Pause or close it before resuming this sprint, so only one sprint is live at a time.`;
+const writingClash = (name?: string) =>
+  `${name ? `“${name}”` : "Another sprint"} is being written right now. Start its verification or pause it before resuming this sprint: only one sprint is written at a time.`;
 
 /**
  * Picks the model-check sample: the sprint's percentage of questions, drawn at

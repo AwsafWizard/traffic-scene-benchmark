@@ -6,6 +6,7 @@ import type { Fragment } from "postgres";
 import { cache } from "react";
 import { sql } from "./db";
 import { hashPassword, normalizeUsername, verifyPassword } from "./password";
+import { groundsOnlySql } from "./sprints";
 
 /**
  * Our own login: usernames and passwords issued by the admin, sessions stored in
@@ -93,13 +94,11 @@ export function annotatorOr(me: SessionUser | null): SessionUser {
   return me;
 }
 
-/** The signed-in user and whether they only check (ground) in the live sprint: one statement, for the nav. */
+/** The signed-in user and whether they only check (ground) in the live sprints: one statement, for the nav. */
 export async function navUser(): Promise<(SessionUser & { grounder: boolean }) | null> {
   const [row] = await sql<(SessionUser & { grounder: boolean })[]>`
     with me as (${meSql(await meQuery())})
-    select me.*, exists (
-      select 1 from sprint_grounders g join sprints s on s.id = g.sprint_id
-      where g.user_id = me.id and s.status in ('writing', 'verifying')) as grounder
+    select me.*, ${groundsOnlySql(sql`me.id`)} as grounder
     from me`;
   return row ?? null;
 }

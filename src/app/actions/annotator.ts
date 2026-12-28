@@ -151,8 +151,8 @@ export async function submitJudgmentAction(
   }
 }
 
-export async function goToNextTaskAction(): Promise<void> {
+export async function goToNextTaskAction(checkId: string): Promise<void> {
   // One statement; signed out, the queue is empty and the check page sends them to log in.
-  const next = await nextTaskId(await meQuery());
+  const next = await nextTaskId(await meQuery(), String(checkId));
   redirect(next ? `/check/${next}` : "/check?done=1");
 }

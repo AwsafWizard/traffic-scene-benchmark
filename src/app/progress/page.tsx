@@ -118,12 +118,13 @@ const MEDALS = [
 ];
 
 /**
- * Where this person stands: on the current sprint's board (the live one, else the
+ * Where this person stands: on the current sprints' boards (the live ones, else the
  * latest) and overall, under the stand-in name others see them by.
  */
 function MyRanking({ facts, userId }: { facts: StandingsFacts; userId: string }) {
-  const current = facts.sprints.find((s) => s.status === "writing" || s.status === "verifying") ?? facts.sprints[0];
-  const boards = [current && buildBoard(facts, current.id), buildBoard(facts, "overall")].filter((b): b is Board => !!b);
+  const live = facts.sprints.filter((s) => s.status === "writing" || s.status === "verifying");
+  const current = live.length ? live : facts.sprints.slice(0, 1);
+  const boards = [...current.map((s) => buildBoard(facts, s.id)), buildBoard(facts, "overall")].filter((b): b is Board => !!b);
   if (boards.length === 0) return null;
   // The admin has left them off the rankings.
   if (facts.users.some((u) => u.id === userId && !u.in_standings)) return null;

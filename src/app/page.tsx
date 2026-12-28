@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { homeData } from "@/server/pages";
 import Countdown from "./ui/Countdown";
@@ -7,22 +8,36 @@ import { button, buttonSecondary, card, icon } from "./ui/styles";
 
 export default async function Home() {
   // The whole page in one database round trip (see server/pages).
-  const { user, sprint, topics, grounder, returned, dropped, queue, paused } = await homeData();
+  const { user, live, writing, checking, topics, grounder, returned, dropped, paused } = await homeData();
+  // Next to a sprint being written, one with no checks for this person has nothing to say.
+  const checks = checking.filter((c) => !writing || c.todo.length + c.done > 0);
+  // Each part names its sprint once more than one is running.
+  const several = live.length > 1;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={`Hello, ${user.display_name}`}
-        sub={sprint ? <>Current sprint: <b>{sprint.name}</b> <StatusBadge status={sprint.status} /></> : undefined}
+        sub={live.length > 0 ? (
+          <>
+            Current sprint{live.length > 1 && "s"}:{" "}
+            {live.map((s, i) => <Fragment key={s.id}>{i > 0 && " · "}<b>{s.name}</b> <StatusBadge status={s.status} /></Fragment>)}
+          </>
+        ) : undefined}
       />
 
-      {/* The deadline for the stage this person is in: writing, or checking. */}
-      {sprint?.status === "writing" && !grounder && sprint.writing_deadline && (
-        <Countdown label="Writing deadline" deadline={sprint.writing_deadline} endedAt={sprint.writing_ended_at} endedLabel="writing stopped" />
+      {/* The deadline for each stage this person is in: writing, checking, or both. */}
+      {writing && !grounder && writing.writing_deadline && (
+        <Countdown
+          label={several ? `Writing deadline · ${writing.name}` : "Writing deadline"}
+          deadline={writing.writing_deadline}
+          endedAt={writing.writing_ended_at}
+          endedLabel="writing stopped"
+        />
       )}
-      {(sprint?.status === "verifying" || (sprint?.status === "writing" && grounder)) && sprint.checking_deadline && (
-        <Countdown label="Checking deadline" deadline={sprint.checking_deadline} />
-      )}
+      {[...checks.map((c) => c.sprint), ...(writing && grounder ? [writing] : [])].map((s) => s.checking_deadline && (
+        <Countdown key={s.id} label={several ? `Checking deadline · ${s.name}` : "Checking deadline"} deadline={s.checking_deadline} />
+      ))}
 
       {returned > 0 && (
         <Notice tone="warn">
@@ -57,7 +72,7 @@ export default async function Home() {
         </section>
       )}
 
-      {!sprint && (
+      {live.length === 0 && (
         <Notice>
           {paused
             ? "Your sprint is paused for now. You can carry on writing or checking once the admin resumes it."
@@ -65,18 +80,44 @@ export default async function Home() {
         </Notice>
       )}
 
-      {sprint?.status === "writing" && grounder && (
-        <Notice>Writing is under way. Your checks will appear here once verification starts.</Notice>
+      {checks.map(({ sprint, todo, done }) => (
+        <section key={sprint.id} className={`${card} space-y-3 p-5`}>
+          <h2 className="flex items-center gap-2 font-medium">
+            <CircleCheckBig className={`${icon} text-accent`} aria-hidden="true" /> Checking{several && ` · ${sprint.name}`}
+          </h2>
+          {todo.length === 0 ? (
+            <p className="text-sm text-muted">
+              {done > 0 ? `All done — you've checked ${done} questions. Thanks!` : "Nothing to check right now."}
+            </p>
+          ) : (
+            <>
+              <p className="text-sm text-muted">
+                {todo.length} to go · {done} done
+              </p>
+              <Progress value={done} max={done + todo.length} />
+              <Link href={`/check/${todo[0].check_id}`} className={button}>
+                <Play className={icon} aria-hidden="true" /> {done === 0 ? "Start checking" : "Continue"}
+              </Link>
+            </>
+          )}
+        </section>
+      ))}
+
+      {writing && grounder && (
+        <Notice>Writing is under way{several && <> in <b>{writing.name}</b></>}. Your checks will appear here once verification starts.</Notice>
       )}
 
-      {sprint?.status === "writing" && !grounder && sprint.writing_stopped && (
-        <Notice>The admin has stopped writing for this sprint. Your checks will appear here once verification starts.</Notice>
+      {writing && !grounder && writing.writing_stopped && (
+        <Notice>
+          The admin has stopped writing for {several ? <b>{writing.name}</b> : "this sprint"}. Your checks will appear here once verification starts.
+        </Notice>
       )}
 
-      {sprint?.status === "writing" && !grounder && (
+      {/* Someone busy checking another sprint doesn't need telling they have no topic in this one. */}
+      {writing && !grounder && (topics.length > 0 || checks.length === 0) && (
         <section className="space-y-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted">
-            <Target className={`${icon} text-accent`} aria-hidden="true" /> Your topics
+            <Target className={`${icon} text-accent`} aria-hidden="true" /> Your topics{several && ` · ${writing.name}`}
           </h2>
           {topics.length === 0 ? (
             <Notice>You don&apos;t have a topic in this sprint yet.</Notice>
@@ -97,7 +138,7 @@ export default async function Home() {
                     <span className="text-muted">
                       {t.written} of {t.target} written
                     </span>
-                    {!sprint.writing_stopped && (t.category_code !== null || t.written < t.target) && (
+                    {!writing.writing_stopped && (t.category_code !== null || t.written < t.target) && (
                       <Link href={`/write?topic=${t.id}`} className={button}>
                         <PenLine className={icon} aria-hidden="true" /> Write
                       </Link>
@@ -106,29 +147,6 @@ export default async function Home() {
                 </div>
               ))}
             </div>
-          )}
-        </section>
-      )}
-
-      {sprint?.status === "verifying" && queue && (
-        <section className={`${card} space-y-3 p-5`}>
-          <h2 className="flex items-center gap-2 font-medium">
-            <CircleCheckBig className={`${icon} text-accent`} aria-hidden="true" /> Checking
-          </h2>
-          {queue.todo.length === 0 ? (
-            <p className="text-sm text-muted">
-              {queue.done > 0 ? `All done — you've checked ${queue.done} questions. Thanks!` : "Nothing to check right now."}
-            </p>
-          ) : (
-            <>
-              <p className="text-sm text-muted">
-                {queue.todo.length} to go · {queue.done} done
-              </p>
-              <Progress value={queue.done} max={queue.done + queue.todo.length} />
-              <Link href={`/check/${queue.todo[0].check_id}`} className={button}>
-                <Play className={icon} aria-hidden="true" /> {queue.done === 0 ? "Start checking" : "Continue"}
-              </Link>
-            </>
           )}
         </section>
       )}

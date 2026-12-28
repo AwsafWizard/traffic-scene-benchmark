@@ -1,9 +1,9 @@
 import "server-only";
 import type { Fragment } from "postgres";
 import { annotatorOr, meQuery, meSql, type SessionUser } from "./auth";
-import { markOpenedSql, queueFrom, queueSql, taskFrom, taskSql, type QueueRow, type TaskView } from "./checks";
+import { markOpenedSql, queueFrom, queueSql, sameSprint, taskFrom, taskSql, type QueueItem, type QueueRow, type TaskView } from "./checks";
 import { sql } from "./db";
-import { setterStageSql } from "./sprints";
+import { groundsOnlySql, setterStageSql } from "./sprints";
 import { RULES, type BaselineCell, type ExpertAnswer } from "@/app/standings/score";
 import { jsonColumns } from "./one";
 import { revive } from "./revive";
@@ -21,15 +21,17 @@ import { splitPath } from "./videos";
  * statements, and expect a `me` CTE (the signed-in user) and, where noted, `live`.
  */
 
-/** The live sprint (at most one is in writing or verifying). */
+/** The live sprints: at most one being written, and any number being verified. */
 const liveSql = (): Fragment =>
   sql`select id, name, status, kind, expert_quota, writing_deadline, checking_deadline, writing_ended_at,
         writing_ended_at is not null as writing_stopped
       from sprints where status in ('writing', 'verifying')`;
 
-/** Whether the signed-in user only checks (grounds) in the live sprint. Needs `live`. */
-const grounderSql = (): Fragment =>
-  sql`exists (select 1 from sprint_grounders g where g.sprint_id = (select id from live) and g.user_id = (select id from me))`;
+/** The live sprint being written, if any. Needs `live`. */
+const writingSql = (): Fragment => sql`(select row_to_json(live) from live where status = 'writing')`;
+
+/** Whether the signed-in user only checks (grounds) in the live sprints. */
+const grounderSql = (): Fragment => groundsOnlySql(sql`(select id from me)`);
 
 export interface TopicView {
   id: number;
@@ -73,7 +75,7 @@ const topicSubtypesSql = (own?: Fragment): Fragment => {
         where ${where}), '[]')`;
 };
 
-/** The signed-in setter's topics in the live sprint, each with the subtypes it allows. Needs `live`. */
+/** The signed-in setter's topics in the sprint being written, each with the subtypes it allows. Needs `live`. */
 const topicsSql = (): Fragment => sql`coalesce((
   select json_agg(t order by t.category_sort nulls first, t.category_code nulls first, t.subtype_sort nulls first) from (
     select a.id, c.code as category_code, c.name as category_name, c.sort as category_sort,
@@ -81,7 +83,7 @@ const topicsSql = (): Fragment => sql`coalesce((
       (select count(*) from questions q where q.assignment_id = a.id and q.status <> 'dropped')::int as written,
       ${topicSubtypesSql()} as subtypes
     from assignments a left join categories c on c.id = a.category_id left join subtypes st on st.id = a.subtype_id
-    where a.sprint_id = (select id from live) and a.annotator_id = (select id from me)) t), '[]')`;
+    where a.sprint_id = (select id from live where status = 'writing') and a.annotator_id = (select id from me)) t), '[]')`;
 
 export interface ImageRow extends StoredImage {
   source_video: string | null;
@@ -130,15 +132,29 @@ type LiveSprint = {
   writing_stopped: boolean;
 };
 
+/** A sprint being verified, with the signed-in checker's part in it. */
+export type CheckingSprint = { sprint: LiveSprint; todo: QueueItem[]; done: number };
+
+/** The verifying sprints this person has checks in, or just the first one if they have none. */
+function checkingFrom(live: LiveSprint[], rows: QueueRow[]): CheckingSprint[] {
+  const all = live
+    .filter((s) => s.status === "verifying")
+    .map((sprint) => ({ sprint, ...queueFrom(rows.filter((r) => r.sprint_id === sprint.id)) }));
+  const mine = all.filter((c) => c.todo.length + c.done > 0);
+  return mine.length ? mine : all.slice(0, 1);
+}
+
+const allLiveSql = (): Fragment => sql`coalesce((select json_agg(live order by live.id) from live), '[]')`;
+
 // Pages ---------------------------------------------------------------------------------
 
 export async function homeData() {
   const [row] = await sql<{
-    me: SessionUser | null; sprint: LiveSprint | null; topics: TopicView[]; grounder: boolean; returned: number;
+    me: SessionUser | null; live: LiveSprint[]; topics: TopicView[]; grounder: boolean; returned: number;
     dropped: { id: string; code: string; prompt: string; admin_note: string | null }[]; queue: QueueRow[]; paused: boolean;
   }[]>`
     with me as (${meSql(await meQuery())}), live as (${liveSql()})
-    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint,
+    select (select row_to_json(me) from me) as me, ${allLiveSql()} as live,
       ${topicsSql()} as topics, ${grounderSql()} as grounder,
       (select count(*) from questions where author_id = (select id from me) and status = 'returned')::int as returned,
       coalesce((select json_agg(json_build_object('id', id, 'code', code, 'prompt', prompt, 'admin_note', admin_note)
@@ -152,7 +168,8 @@ export async function homeData() {
           or exists (select 1 from checks c join questions q on q.id = c.question_id
                      where q.sprint_id = s.id and c.checker_id = (select id from me)))) as paused`;
   const user = annotatorOr(row.me);
-  return { ...row, user, queue: row.sprint?.status === "verifying" ? queueFrom(row.queue) : null };
+  const writing = row.live.find((s) => s.status === "writing") ?? null;
+  return { ...row, user, writing, checking: checkingFrom(row.live, row.queue) };
 }
 
 export async function writeData() {
@@ -161,7 +178,7 @@ export async function writeData() {
     images: ImageRow[]; videos: VideoRow[]; tagGroups: TagGroupRow[];
   }[]>`
     with me as (${meSql(await meQuery())}), live as (${liveSql()})
-    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint,
+    select (select row_to_json(me) from me) as me, ${writingSql()} as sprint,
       ${topicsSql()} as topics, ${grounderSql()} as grounder,
       ${imagesSql()} as images, ${videosSql()} as videos, ${tagGroupsSql()} as "tagGroups"`;
   return { ...row, user: annotatorOr(row.me), videos: withNames(row.videos) };
@@ -196,11 +213,11 @@ export async function myQuestionsData() {
 }
 
 export async function checkQueueData() {
-  const [row] = await sql<{ me: SessionUser | null; sprint: LiveSprint | null; queue: QueueRow[] }[]>`
+  const [row] = await sql<{ me: SessionUser | null; live: LiveSprint[]; queue: QueueRow[] }[]>`
     with me as (${meSql(await meQuery())}), live as (${liveSql()})
-    select (select row_to_json(me) from me) as me, (select row_to_json(live) from live) as sprint, ${queueSql()} as queue`;
+    select (select row_to_json(me) from me) as me, ${allLiveSql()} as live, ${queueSql()} as queue`;
   annotatorOr(row.me);
-  return { sprint: row.sprint, ...queueFrom(row.queue) };
+  return { checking: checkingFrom(row.live, row.queue) };
 }
 
 export async function checkTaskData(checkId: string): Promise<{ task: TaskView | null } & ReturnType<typeof queueFrom>> {
@@ -208,7 +225,7 @@ export async function checkTaskData(checkId: string): Promise<{ task: TaskView |
     with me as (${meSql(await meQuery())}), opened as (${markOpenedSql(checkId)})
     select (select row_to_json(me) from me) as me, ${taskSql(checkId)} as task, ${queueSql()} as queue`;
   annotatorOr(row.me);
-  return { task: taskFrom(row.task), ...queueFrom(row.queue) };
+  return { task: taskFrom(row.task), ...queueFrom(sameSprint(row.queue, checkId)) };
 }
 
 export interface EditQuestion {

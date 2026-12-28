@@ -56,21 +56,20 @@ export interface QueueItem {
   image: StoredImage;
 }
 
-/** Everything this person still has to do in the live sprint, blind steps first. */
-/** One of a checker's checks in the live sprint, as queueSql returns it. */
+/** One of a checker's checks in a verifying sprint, as queueSql returns it. */
 export type QueueRow = CheckFacts & {
-  id: string; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
+  id: string; sprint_id: number; verifiability: Verifiability; question_type: QuestionType; correct_option: string;
   subtype_code: string; subtype_name: string; prompt: string; image: StoredImage;
 };
 
 /**
- * A JSON array of the checker's checks in the live (verifying) sprint, for use as a
+ * A JSON array of the checker's checks in every verifying sprint, for use as a
  * column in a page's own statement. `me` must be a CTE in that statement.
  */
 export function queueSql(): Fragment {
   return sql`coalesce((
     select json_agg(json_build_object(
-        'id', c.id, 'role', c.role, 'blind_choice', c.blind_choice, 'judgment', c.judgment,
+        'id', c.id, 'sprint_id', q.sprint_id, 'role', c.role, 'blind_choice', c.blind_choice, 'judgment', c.judgment,
         'verifiability', q.verifiability, 'question_type', q.question_type, 'correct_option', q.correct_option,
         'prompt', q.prompt, 'subtype_code', st.code, 'subtype_name', st.name,
         'image', json_build_object('id', i.id, 'storage', i.storage, 'storage_key', i.storage_key, 'version', i.version))
@@ -104,10 +103,21 @@ export function queueFrom(rows: QueueRow[]): { todo: QueueItem[]; done: number }
   return { todo, done };
 }
 
-/** Everything this person still has to do in the live sprint, blind steps first. */
+/**
+ * The rows in the same sprint as one check, so a checker with work in two sprints
+ * finishes the one they're in. All of them if that check isn't in the queue.
+ */
+export function sameSprint(rows: QueueRow[], checkId: string): QueueRow[] {
+  const sprintId = rows.find((r) => r.id === checkId)?.sprint_id;
+  return sprintId === undefined ? rows : rows.filter((r) => r.sprint_id === sprintId);
+}
+
+const queueRows = async (who: Who): Promise<QueueRow[]> =>
+  (await sql<{ queue: QueueRow[] }[]>`with me as (${meSql(who)}) select ${queueSql()} as queue`)[0].queue;
+
+/** Everything this person still has to do in the verifying sprints, second steps first. */
 export async function myQueue(who: Who): Promise<{ todo: QueueItem[]; done: number }> {
-  const [{ queue }] = await sql<{ queue: QueueRow[] }[]>`with me as (${meSql(who)}) select ${queueSql()} as queue`;
-  return queueFrom(queue);
+  return queueFrom(await queueRows(who));
 }
 
 export interface ChoiceView {
@@ -405,8 +415,8 @@ export function submitJudgment(
   });
 }
 
-/** The next unfinished task after this one, if any. */
-export async function nextTaskId(who: Who): Promise<string | null> {
-  const { todo } = await myQueue(who);
+/** The next unfinished task in the same sprint as this one, if any. */
+export async function nextTaskId(who: Who, checkId: string): Promise<string | null> {
+  const { todo } = queueFrom(sameSprint(await queueRows(who), checkId));
   return todo[0]?.check_id ?? null;
 }
