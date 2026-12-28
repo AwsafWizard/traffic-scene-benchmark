@@ -304,7 +304,7 @@ export default function CheckTask({ task: initial, done, todo }: { task: View; d
       <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-700 dark:text-emerald-400">
         {task.summary}
       </p>
-      <form action={goToNextTaskAction}>
+      <form action={goToNextTaskAction.bind(null, task.check_id)}>
         {/* Focused as soon as the step is done, so Enter moves straight on. */}
         <SubmitButton pending="Opening the next question…" autoFocus>
           Next question <ArrowRight className={icon} aria-hidden="true" />

@@ -26,7 +26,7 @@ export function scopeRef(param: ScopeParam): Fragment | null {
  * Runs the page's parts as one statement, with `me` and `scope` CTEs they can use.
  * Redirects like requireAdmin when nobody, or a non-admin, is signed in. `scope`
  * resolves the sprint picker the way it always has: the chosen sprint, else the
- * live one, else the newest.
+ * newest live one, else the newest.
  */
 export async function adminStatement<K extends string>(parts: Record<K, Fragment>, scope?: ScopeParam) {
   const value = scopeValue(scope);

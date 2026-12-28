@@ -17,7 +17,7 @@ export default async function SprintsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Sprints"
-        sub="A sprint runs set up → writing → verifying → closed. Only one sprint can be writing or verifying at a time."
+        sub="A sprint runs set up → writing → verifying → closed. Only one sprint is written at a time; any number can be verified together."
       />
 
       <ActionForm action={createSprintAction} className={`${card} grid gap-3 p-5 sm:grid-cols-[1fr_12rem_10rem_auto] sm:items-end`}>

@@ -27,7 +27,7 @@ export const ANNOTATOR_NAV: NavItem[] = [
   { href: "/standings", label: "Standings" },
 ];
 
-// A grounder in the live sprint only checks, so has nothing to write and no questions of their own.
+// Someone who only checks in the live sprints (see groundsOnlySql) has nothing to write and no questions of their own.
 export const GROUNDER_NAV: NavItem[] = [
   { href: "/", label: "Home" },
   { href: "/check", label: "Check" },
